@@ -222,6 +222,9 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
   6. トラッカー別の権限（`roles.settings` の `permissions_all_trackers` / `permissions_tracker_ids`）を、チケット系の権限で考慮する。
 - **可視性 SQL**：チケット一覧などは `ProjectScope` が「ユーザーが権限を持つプロジェクト」を SQL 条件に変換する。チケットはさらにロールの `issues_visibility`（`all` / `default`（非公開チケットを除く）/ `own`（作成者・担当者のみ））、`is_private` を適用する。作業時間は `time_entries_visibility`、ユーザー一覧は `users_visibility`。
 - **ログイン必須設定**（`Setting.login_required`）、**自己登録**（`self_registration`）の設定を尊重する。
+- 実装（T-101、`org.tamacat.tickets.permission`）：権限の一覧は Redmine 7.0.3 から取り出したデータ（`redmine-7.0.3-permissions.txt`：81 権限、モジュール・公開・読み取り・require）。`AccessControl` が 1 リクエスト 1 ユーザーで、`allowedTo`（Redmine の `allowed_to?`）、`allowedToGlobally`、`projectCondition`（`Project.allowed_to_condition` 相当の SQL）、`issueVisibleCondition`（`Issue.visible_condition` 相当の SQL）を返す。SQL はすべて bind。
+  - 観察で確かめた細部：グループ経由・継承のメンバーは Redmine が利用者自身の `members` 行として保存している（読むのは `members.user_id` だけでよい）。アーカイブされたプロジェクトのメンバーは数えない。メンバー行があればロールが空でも組み込みロールは使わない。組み込みロールは公開プロジェクトでだけ効き、「Non member users」/「Anonymous users」グループにロールがあればそれに置き換わる。全体での判定（`global: true`）では、メンバーのロールが 1 つもない利用者は組み込みグループのロール（公開・非アーカイブのプロジェクト）を持つものとして扱う。閉鎖プロジェクトでは読み取り権限だけ、管理者でもアーカイブと無効なモジュールは不可。
+  - 正解比較（`PermissionCompatTest`）：Redmine のモデルで作った場面（公開・非公開・閉鎖・アーカイブ・モジュール無効・継承サブプロジェクト・グループ・all / default / own・トラッカー限定・空のロール・組み込みグループの置き換え・非公開チケットの担当がグループ）で、7 人（管理者・匿名を含む）× 全プロジェクト × 81 権限の `allowed_to?`、権限ごとの `Project.allowed_to`、`Issue.visible`、全体での判定がすべて Redmine と一致（2026-11-28）。
 
 ### 5.2 チケット
 - 作成・更新・削除・コピー・一括更新（Phase 2）・親子・関連・ウォッチ・非公開注記。

@@ -329,7 +329,7 @@ journal_details
 |---|---|---|
 | C-01 | 主要テーブル（issues、projects、users、journals、attachments、time_entries、versions、members）の新規作成時の全列の値 | P1 |
 | C-02 | `settings.yml` のシリアライズ対象と既定値の一覧 | P1 |
-| C-03 | 権限の一覧（モジュール、公開権限、`require`） | P1 |
+| C-03 | 権限の一覧（モジュール、公開権限、`require`） | P1 ✅（T-101。`redmine-7.0.3-permissions.txt`、DESIGN.md 5.1） |
 | C-04 | `user_format` ごとの表示名、`users_visibility` | P1 |
 | C-05 | ワークフローの author / assignee 遷移、複数ロール時の項目権限 | P1 |
 | C-06 | 親チケットの再計算、`closed_on`、削除の連鎖 | P1〜P2 |
