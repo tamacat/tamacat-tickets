@@ -1,0 +1,327 @@
+# tamacat-tickets 設計書
+
+Redmine 7.0 とデータ互換のある課題管理 Web アプリケーションを、Spring を使わない低依存の Java で実装する。
+
+- 製品名・リポジトリ: `tamacat-tickets`（名称と商標の方針は 1.5）
+- ベースパッケージ: `org.tamacat.tickets`
+- ステータス: 設計（v0.0 / 2026-11-27）
+- 互換対象: **Redmine 7.0.3**（2026-11-24 公開、Rails 8.1.4 / Ruby 4.0.10）。検証環境で確認した内容は [COMPATIBILITY.md](COMPATIBILITY.md)
+- 段階的な実装計画: [ROADMAP.md](ROADMAP.md)
+
+---
+
+## 1. 目的とスコープ
+
+### 1.1 目的
+- Ruby / Rails の脆弱性対応やバージョンアップ時の依存関係の解消に追われないよう、**Redmine と同じ DB をそのまま読み書きできる** Java 製の Web アプリを用意する。
+- 依存 OSS を最小にし、JDK と Jakarta 標準 API を中心に長期保守できる構成にする。
+- 既存の Redmine から**データ移行なしで切り替えられ、いつでも Redmine に戻せる**ことを互換性の基準にする。
+
+### 1.2 互換性の基準
+| 区分 | 基準 |
+|---|---|
+| DB スキーマ | Redmine 7.0.3 のテーブル定義をそのまま使う。**Redmine のテーブルに DDL を実行しない**（列・索引・テーブルを追加しない） |
+| データ | tamacat-tickets が書いた行を Redmine 7.0.3 が正しく読める。逆も同じ（シリアライズ形式、ネストセット、ジャーナル、日時の扱いまで合わせる） |
+| 添付ファイル | Redmine の `files/YYYY/MM/<timestamp>_<name>` の配置と `digest`（SHA-256）を守る。S3 互換ストレージは拡張（Redmine からは読めない。2.4） |
+| 認証情報 | Redmine のパスワードハッシュ、API キー、2 段階認証（TOTP 鍵の暗号化、バックアップコード）をそのまま使える |
+| 同時運用 | 同じ DB に Redmine と tamacat-tickets を同時につないでも壊れないこと（共存モード）を目標にする |
+| URL | 主要画面の URL は Redmine と同じ形にする（`/projects/:identifier/issues`、`/issues/:id` など）。ブックマークや本文中のリンクを生かすため |
+| REST API | Redmine REST API（JSON）の主要部分を後半のフェーズで互換実装する |
+
+### 1.3 対象外（当面）
+- Redmine のプラグイン（Ruby）の実行。プラグインが作ったテーブルは触らない。
+- リポジトリ（SCM）連携、メール受信（MailHandler）、LDAP 認証、OAuth2 プロバイダ（Doorkeeper）、Webhook、リアクション、インポート、ガントチャート。段階的に検討する（[ROADMAP.md](ROADMAP.md)）。
+- Redmine のテーマ・画面の再現。UI は Cloudscape で作り直す。
+
+### 1.4 ライセンス上の注意
+Redmine は GPL-2.0。tamacat-tickets は Apache-2.0（予定）とし、**Redmine のソースコード・ビュー・CSS・翻訳ファイル（`config/locales/*.yml`）を複製しない**。互換性はスキーマ・保存形式・外部仕様（REST API、URL）の観察に基づいて自前で実装する（ISSUES.md Q-02）。
+
+### 1.5 名称と商標
+tamacat-monitor が「Zabbix」を製品名に含めないのと同じ方針で、**「Redmine」を製品名・識別子・ロゴ・ドメインに使わない**。
+
+| 項目 | 決定 |
+|---|---|
+| 製品名 | **tamacat-tickets** |
+| リポジトリ / フォルダ | `tamacat-tickets` |
+| モジュール | `tamacat-tickets-*`（dao / core / format / storage / storage-s3 / ui / web / compat-test） |
+| パッケージ | `org.tamacat.tickets` |
+| 識別子の接頭辞 | 環境変数 `TTKT_`、設定キー・`localStorage`・セッション属性 `ttkt.`、Cookie `TTKTSESSION`、拡張テーブル `ttkt_*` |
+| 配備 | `tickets.war`（URL は `/tickets/`）。Redmine と同じ URL（`/issues/123` など）を生かす場合はルート（`ROOT.war`）に配備する |
+| Maven groupId | `org.tamacat.tickets` |
+
+Redmine の名前は、**互換対象を説明する場合にだけ**使う。
+- 使ってよい：「Redmine 7.0 のデータベースと互換」「Redmine 互換 REST API」のような説明文、ドキュメントの互換仕様、検証環境のコンテナ名（本物の Redmine を動かすもの）。
+- 使わない：製品名、画面のタイトル・ロゴ・ファビコン、パッケージ名・クラス名の接頭辞、環境変数・テーブル・Cookie の名前、ドメイン。Redmine のロゴや配色・画面デザインも使わない。
+- ソースコード中で互換対象を指す記述的な名前（`RedmineSchemaVersion`、`RedmineYaml` など）は、接続先を示す用途として許容する（tamacat-monitor の `ZabbixQueryService` と同じ扱い）。
+- README・画面のフッター・ドキュメントに非公式であることを書く：「tamacat-tickets は Redmine プロジェクトとは関係のない非公式のソフトウェアです。」（英語：「tamacat-tickets is an independent project and is not affiliated with or endorsed by the Redmine project.」）
+
+---
+
+## 2. 技術スタック
+
+tamacat-monitor の構成を踏襲する。
+
+| 層 | 採用 | 備考 |
+|---|---|---|
+| 言語 | Java 25 | 仮想スレッド、record、sealed |
+| Web/AP | tamacat-httpd 1.7 + Tomcat Embedded 11（tamacat-secure-embed） | Jakarta Servlet 6.1 / JSP 4.0。WAR を `webapps/` に配置 |
+| View | JSP + JSTL | 画面シェル、認証状態、CSRF、i18n 初期化 |
+| UI | Cloudscape Design System（React） | 画面ごとのアイランドを JSP に埋め込む（npm / esbuild はビルド時のみ） |
+| JSON | Jakarta JSON-P（Eclipse Parsson） | |
+| DB アクセス | tamacat-dao 2.0 改良版（tamacat-monitor-dao を流用） | bind 専用 SQL、方言、トランザクション、独自コネクションプール |
+| DB | MySQL 8.4 互換（本番）、H2 2.x MySQL モード（ローカル開発・テスト） | |
+| ロギング | tamacat-logging 1.0 | 標準出力、text / ECS JSON |
+| 暗号・ハッシュ | JDK 標準 | SHA-1/SHA-256、AES-CBC/GCM、HMAC、PBKDF2 |
+| Markdown | commonmark-java（候補、ISSUES.md Q-04） | 依存なしの小さなライブラリ。出力は自前の許可リストでサニタイズ |
+| S3 互換ストレージ | JDK `HttpClient` + 自前の SigV4 署名 | AWS SDK は使わない（依存が大きい） |
+| メール送信 | Jakarta Mail（Angus Mail）を検討（Phase 3） | ISSUES.md Q-06 |
+
+**使わないもの**: Spring、ORM（JPA / Hibernate）、Flyway / Liquibase、Logback / Log4j、AWS SDK、YAML ライブラリ（必要な形式だけ自前実装。2.3）。
+
+依存を 1 つ加えるときは、この表に理由を書く（tamacat-monitor と同じ運用）。
+
+---
+
+## 3. 全体アーキテクチャ
+
+```
+[Browser]  Cloudscape (React islands) + JSP
+    │ HTTPS
+[tamacat-httpd 1.7 + Tomcat 11 Embed (secure-embed)]   ※同一プロセス
+    └ tickets.war
+        ├ web       : Servlet / JSP / Filter（認証, CSRF, i18n, セキュリティヘッダ）, 画面 JSON API, Redmine 互換 REST API
+        ├ service   : ユースケース（チケット更新 + ジャーナル生成 + ネストセット + 親の再計算 ...）
+        ├ security  : 権限判定（Redmine のロール / 権限モデル）, パスワード, TOTP, パスキー
+        ├ format    : テキスト整形（CommonMark / Textile）, Redmine 記法（#123, [[Wiki]], {{macro}}）, サニタイズ
+        ├ store     : Redmine テーブルのリポジトリ, 拡張テーブル（ttkt_*）, YAML サブセット
+        ├ storage   : AttachmentStorage SPI（local / s3）
+        └ dao       : tamacat-dao 改良版 + コネクションプール
+    │                                   │
+[Redmine 7.0.3 DB: MySQL / H2]     [添付: ローカル FS or S3 互換]
+    ▲
+    └（共存モード）Redmine 7.0.3 本体も同じ DB・同じ files/ を使える
+```
+
+### 3.1 Maven モジュール構成
+| モジュール | 役割 | 流用元 |
+|---|---|---|
+| `tamacat-tickets-dao` | bind 専用 SQL、方言（MySQL / H2）、トランザクション、コネクションプール | `tamacat-monitor-dao` をほぼそのまま |
+| `tamacat-tickets-core` | 設定、ドメインモデル（record）、リポジトリ、YAML サブセット、権限判定、ワークフロー、サービス、拡張テーブルの移行 | `tamacat-monitor-core`（config / security / webauthn / migration / audit） |
+| `tamacat-tickets-format` | CommonMark / Textile の HTML 変換、Redmine 記法、サニタイズ | 新規 |
+| `tamacat-tickets-storage` | `AttachmentStorage` SPI と `local` 実装 | 新規 |
+| `tamacat-tickets-storage-s3` | S3 互換実装（SigV4 自前） | 新規。別 JAR で、使わない環境には入れない |
+| `tamacat-tickets-ui` | Cloudscape React バンドル | `tamacat-monitor-ui`（DataTable、テーマ切替、パンくず、i18n） |
+| `tamacat-tickets-web` | Servlet / JSP / Filter / JSON API / REST API。WAR を生成 | `tamacat-monitor-admin`（Filter 群、ApiServlet 基盤、ログイン・MFA・パスキー API） |
+| `tamacat-tickets-compat-test` | Redmine 7.0.3 コンテナとの正解比較テスト（4 章） | tamacat-monitor の `GoldenMaster` の考え方 |
+| `docker/` | アプリのイメージ、MySQL、検証用 Redmine 7.0.3 の compose | `tamacat-monitor/docker` |
+
+- core / format / storage は Servlet API にも Tomcat にも依存しない。web も Jakarta 標準 API（`provided`）だけを使う。
+- tamacat-secure-embed の Tomcat はコンテナ管理セキュリティが無いため、`<security-constraint>` は書かず、認証・認可は Filter で行う（tamacat-monitor と同じ）。
+- tamacat-httpd の `TomcatHandler` は既定で GET / HEAD / POST / OPTIONS だけを通す。REST API の PUT / DELETE のため `allowMethods` を広げる。
+- 公開ポートと待ち受けポートをそろえる（tamacat-httpd 1.7 の Host ヘッダ書き換えの制約。tamacat-monitor ISSUES Q-07）。
+
+### 3.2 パッケージ構成（core）
+```
+org.tamacat.tickets
+  ├ config        設定（環境変数 > 設定ファイル）、Redmine の configuration.yml 相当の値
+  ├ model         record: Project, Issue, Journal, JournalDetail, User, Group, Member, Role, Tracker, IssueStatus,
+  │               Enumeration, Version, IssueCategory, CustomField, CustomValue, Attachment, WikiPage, ...
+  ├ store         *Repository（Redmine テーブル）、ext（ttkt_* テーブル）、migration（ttkt_* のみ）
+  ├ yaml          Redmine が使う YAML の読み書き（2.3）
+  ├ setting       settings テーブル + 既定値（Redmine の settings.yml 相当を自前で定義）
+  ├ permission    Permission 定義、AccessControl、ProjectScope（可視性 SQL の生成）
+  ├ workflow      WorkflowTransition / WorkflowPermission の評価
+  ├ issue         IssueService（作成・更新・削除・コピー・親子・関連・ウォッチ）、NestedSet、IssueQuery
+  ├ journal       JournalBuilder（変更前後の差分 → journals / journal_details）
+  ├ wiki          WikiService（版管理、gzip、リダイレクト）
+  ├ attachment    AttachmentService（storage SPI 呼び出し、digest、サムネイル）
+  ├ security      PasswordService（Redmine 方式）, Ciphering（aes-256-cbc 互換）, Totp, webauthn, Token
+  ├ mail          通知メール（Phase 3）
+  └ audit         監査ログ（ttkt_audit_log）
+```
+
+---
+
+## 4. 互換性を保つための設計
+
+詳細な仕様（列の意味、保存形式、確認結果）は [COMPATIBILITY.md](COMPATIBILITY.md)。ここでは方針だけを書く。
+
+### 4.1 スキーマの所有権
+| 対象 | 所有 | 扱い |
+|---|---|---|
+| Redmine の 60 テーブル | Redmine | **DDL を実行しない**。起動時に `schema_migrations` を検査する（4.2） |
+| `ttkt_*` テーブル | tamacat-tickets | 自前の簡易マイグレーション（tamacat-monitor の `db/migration/V*.sql` 方式）。バージョンは `ttkt_schema_version` |
+| Redmine プラグインのテーブル | 各プラグイン | 読まない・書かない |
+
+- 新規構築時：MySQL では、同梱の Redmine 7.0.3 互換 DDL（`docs/reference/redmine-7.0.3-schema-mysql.sql` を元にしたもの）と `schema_migrations`（327 行）、初期データを投入するコマンドを用意する。Redmine の `rake db:migrate` で作った DB もそのまま使える。
+- H2：同じ DDL を MySQL モード（`MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=...`）で流す。照合順序（MySQL の `utf8mb4_0900_ai_ci` は大文字小文字・アクセントを区別しない）の差は、比較を `LOWER()` で明示することで吸収する。
+- `ttkt_*` を作らずに使う「純互換モード」（パスキー・監査ログなどが使えない）も設定で選べるようにする（ISSUES.md Q-03）。
+
+### 4.2 スキーマバージョンの検査
+- 起動時に `schema_migrations` を読み、Redmine 7.0.3 の 327 件（`docs/reference/redmine-7.0.3-schema_migrations.txt`）と比べる。
+  - 一致：通常動作。
+  - 不足（古い Redmine）：起動しない（「Redmine 7.0.3 に移行してから使う」）。
+  - 余分（新しい Redmine やプラグインのマイグレーション）：**参照専用モード**で起動し、管理画面に差分を表示する。プラグインのマイグレーション（`<version>-<plugin>` 形式）は、設定で許可したものだけ無視できる。
+- tamacat-monitor が「対応表にない `dbversion` は参照専用」にしているのと同じ考え方。
+
+### 4.3 シリアライズ形式（YAML サブセット）
+Redmine はいくつかの列を Ruby の YAML（Psych）で保存している（`roles.permissions`、`settings.value`、`queries.filters` / `column_names` / `sort_criteria` / `options`、`custom_fields.possible_values` / `format_store`、`user_preferences.others`、`roles.settings`、`webhooks.events` など）。
+
+- 汎用の YAML ライブラリは使わず、**Redmine が実際に出力する形だけ**を読み書きする `RubyYaml` を自前で持つ。
+  - 対応する値：文字列（引用符あり / なし）、整数、真偽、null、配列、ハッシュ、**Ruby シンボル**（`:view_issues`、キーの `:operator`）、`!ruby/hash:ActiveSupport::HashWithIndifferentAccess` などのタグ（読み飛ばして通常のハッシュとして扱う）。
+  - 出力は Psych と**同じ文字列**にする（引用の規則、`---` ヘッダ、インデント）。Redmine 側が読めるだけでなく、正解比較テストで差分が出ないようにするため。
+- 読めない形式の値に出会ったら、その行を更新しない（元の文字列を保持して上書きしない）。
+
+### 4.4 日時
+- Redmine（ActiveRecord）は日時を **UTC** で保存する。列は `datetime` / `datetime(6)` / `timestamp` が混在する。
+- JDBC 接続のセッションタイムゾーンを常に UTC にする（MySQL Connector/J は `connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`）。`timestamp` 列がセッションのタイムゾーンで変換されるため、これを怠ると時刻がずれる。
+- 書き込む値は列の精度に合わせて丸める（`datetime` は秒、`datetime(6)` はマイクロ秒）。
+- 画面表示はユーザー設定（`user_preferences.time_zone`）→ 既定のタイムゾーンで変換する。
+
+### 4.5 ID と同時更新
+- ID は各テーブルの AUTO_INCREMENT に任せる（Redmine と同じ）。
+- チケットは `issues.lock_version` で楽観ロックする（Redmine と同じ。更新時に `lock_version = ?` を条件にして +1）。
+- ネストセット（`issues.root_id / lft / rgt`、`projects.lft / rgt`）の更新は、Redmine と同じくツリー単位で行ロックを取り（`SELECT ... FOR UPDATE`）、1 トランザクションで行う。ロックの順序を固定してデッドロックを避ける。
+
+### 4.6 共存モードでの注意
+同じ DB を Redmine と同時に使う場合：
+- **設定キャッシュ**：Redmine は `settings` をプロセス内にキャッシュし、`settings.updated_on` の最大値で古さを判定する。tamacat-tickets が設定を変えるときは `updated_on` を必ず更新する。tamacat-tickets 側のキャッシュも同じ方法で無効化する。
+- **セッション**：Redmine のセッション（Rails の Cookie セッション）は共有しない。ログインは各アプリで別。自動ログイン（`tokens.action = 'autologin'`）や `session` トークンは、それぞれのアプリの Cookie 名で扱い、他方のトークンを消さない。
+- **添付ファイル**：ローカルストレージ使用時は同じディレクトリをマウントする（Redmine の `attachments_storage_path`）。S3 を使う場合は Redmine から添付が見えなくなるため共存できない（2.4、ISSUES.md Q-05）。
+- **バックグラウンド処理**：Redmine 7.0 は ActiveJob（既定 async）でメール送信などを行う。tamacat-tickets はメール送信を自前で行い、二重送信しないよう、共存時はどちらか一方だけが通知を送る設定にする。
+- **Redmine の機能で tamacat-tickets に無いもの**（リポジトリ連携、Webhook など）は Redmine 側で動き続ける。tamacat-tickets はそれらのテーブルを読み取り専用で扱うか、触らない。
+
+---
+
+## 5. 主要機能の設計
+
+### 5.1 権限モデル（Redmine 互換）
+Redmine の権限判定を、Redmine のコードを参照せず挙動の観察に基づいて実装する。
+
+- **権限の定義**：`PermissionRegistry` に権限名（`view_issues`、`add_issues`、`edit_issues`、`add_issue_notes`、`manage_members` など）、所属モジュール（`issue_tracking`、`wiki` ...）、公開権限（`public`）、ログイン必須、`require: member` を定義する。名前は `roles.permissions` に保存される識別子と同じにする。
+- **判定** `allowedTo(user, permission, project)`：
+  1. プロジェクトがアーカイブ / 削除予定なら不可。読み取り専用（閉鎖）プロジェクトでは書き込み系の権限は不可。
+  2. 権限のモジュールがプロジェクトで有効（`enabled_modules`）でなければ不可。
+  3. 管理者（`users.admin`）は可。
+  4. メンバーならそのロール（`member_roles`。グループ経由は `inherited_from`）のいずれかが権限を持てば可。
+  5. 非メンバーは、公開プロジェクトなら組み込みロール「Non member」（builtin=1）、未ログインは「Anonymous」（builtin=2）の権限で判定。グループ `GroupNonMember` / `GroupAnonymous` がメンバー登録されていればそのロールを使う。
+  6. トラッカー別の権限（`roles.settings` の `permissions_all_trackers` / `permissions_tracker_ids`）を、チケット系の権限で考慮する。
+- **可視性 SQL**：チケット一覧などは `ProjectScope` が「ユーザーが権限を持つプロジェクト」を SQL 条件に変換する。チケットはさらにロールの `issues_visibility`（`all` / `default`（非公開チケットを除く）/ `own`（作成者・担当者のみ））、`is_private` を適用する。作業時間は `time_entries_visibility`、ユーザー一覧は `users_visibility`。
+- **ログイン必須設定**（`Setting.login_required`）、**自己登録**（`self_registration`）の設定を尊重する。
+
+### 5.2 チケット
+- 作成・更新・削除・コピー・一括更新（Phase 2）・親子・関連・ウォッチ・非公開注記。
+- **ワークフロー**：`workflows` の `WorkflowTransition`（トラッカー × ロール × 旧ステータス → 新ステータス、`author` / `assignee` フラグ）で遷移できるステータスを求める。`WorkflowPermission`（`field_name` に属性名またはカスタムフィールド ID、`rule` = `readonly` / `required`）で項目の読み取り専用・必須を決める。複数ロールのときは「どれか 1 つのロールで書ける項目は書ける」「すべてのロールで必須なら必須」。
+- **トラッカーの有効項目**：`trackers.fields_bits`（無効にした標準項目のビット）と `core_fields`。
+- **ジャーナル**：更新ごとに `journals` 1 行と、変わった項目ごとに `journal_details`（`property` = `attr` / `cf` / `attachment` / `relation`、`prop_key`、`old_value`、`value`）を作る。値は Redmine と同じ文字列表現（ID は数値の文字列、日付は `YYYY-MM-DD`、真偽は `0` / `1`、空は NULL）。
+- **親チケットの再計算**：子の変更時に、設定（`parent_issue_dates`、`parent_issue_priority`、`parent_issue_done_ratio`：`derived` / `independent`）に従って親の開始日・期日・優先度・進捗率・予定工数の合計を更新する。親の更新でもジャーナルを作る（`child_id` の追加・削除もジャーナルに記録される。COMPATIBILITY.md 6.2）。
+- **関連**：`issue_relations`（`relates` / `duplicates` / `blocks` / `precedes` / `copied_to` と逆方向）。`precedes` の遅延日数による日付の自動調整は Phase 2。
+- **closed_on**：終了ステータスに変わった時刻を入れ、再オープンで残す（Redmine と同じ規則は COMPATIBILITY.md で確認する）。
+- **一覧（クエリ）**：`queries` の保存済みクエリ（filters / columns / sort / group_by / totals）を読み、SQL に変換する。演算子（`=`、`!`、`o`、`c`、`*`、`!*`、`>=`、`<=`、`><`、`~`、`!~`、`^`、`$`、`t`、`ld`、`w`、`m` などの日付演算子）、特殊値（`me`、`mine`、`bookmarks`）。Phase 1 は主要フィルターに絞る（ROADMAP.md）。
+
+### 5.3 カスタムフィールド
+- 形式（`field_format`）：`string`、`text`、`int`、`float`、`date`、`bool`、`list`、`enumeration`、`user`、`version`、`link`、`attachment`。複数値（`multiple`）は `custom_values` を複数行。
+- 対象：`IssueCustomField`、`ProjectCustomField`、`UserCustomField`、`TimeEntryCustomField`、`VersionCustomField`、`GroupCustomField`、各 Enumeration 用。
+- 表示条件：`is_for_all` / `custom_fields_projects`、`custom_fields_trackers`、`visible` / `custom_fields_roles`。
+
+### 5.4 Wiki
+- `wikis` / `wiki_pages`（親子、保護）/ `wiki_contents`（最新）/ `wiki_content_versions`（全版。`compression` が `gzip` なら zlib deflate）/ `wiki_redirects`（名前変更）。
+- 版の比較（差分）と注釈（annotate）は Phase 2。
+
+### 5.5 テキスト整形
+- `Setting.text_formatting`：Redmine 7.0 の既定は `common_mark`（`markdown` は 2024-10 のマイグレーションで `common_mark` に置き換え済み）。古い DB には `textile` の本文が多い。
+- CommonMark：commonmark-java（GFM のテーブル・取り消し線・自動リンク・タスクリスト拡張）で HTML にし、**許可リスト方式のサニタイザ**（自前）で無害化する。Redmine の CommonMark 実装（commonmarker + 独自サニタイズ）との出力差は正解比較テストで管理する。
+- Redmine 記法：`#123`（チケット）、`r123`、`[[Wiki]]` / `[[project:Wiki|表示名]]`、`version#3`、`attachment:file.png`、`@user`、`{{toc}}` / `{{child_pages}}` / `{{include}}` / `{{collapse}}` などのマクロは、構文木の後処理として実装する（コード部分には適用しない）。
+- Textile：Phase 1 は「整形しない（エスケープして改行だけ反映）」表示とし、Phase 3 で自前の Textile サブセット変換を実装する（ISSUES.md Q-04）。
+- 変換結果は本文のハッシュをキーにメモリキャッシュする（Redmine の `cache_formatted_text` 相当）。
+
+### 5.6 添付ファイルとストレージプラグイン
+```java
+public interface AttachmentStorage {
+    String id();                                           // "local", "s3"
+    StoredFile store(String filename, LocalDateTime createdOn, InputStream in);  // disk_directory, disk_filename, size, sha256
+    InputStream open(String diskDirectory, String diskFilename) throws IOException;
+    void delete(String diskDirectory, String diskFilename) throws IOException;
+    boolean exists(String diskDirectory, String diskFilename);
+    default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String downloadName, Duration ttl) { return Optional.empty(); }
+}
+```
+- 実装は `java.util.ServiceLoader` で読み込み、設定 `TTKT_ATTACHMENT_STORAGE=local|s3` で選ぶ。新しいストレージは JAR を追加するだけで増やせる。
+- **local**：Redmine と同じ配置。`disk_directory` = 作成日時の `YYYY/MM`、`disk_filename` = `yyMMddHHmmss_` + 名前（`[A-Za-z0-9_.-]` だけで 50 文字以内なら元の名前、そうでなければ名前の MD5 16 進 + 拡張子）。同名があれば時刻を進めて再試行（`O_EXCL` 相当の `CREATE_NEW`）。`digest` は SHA-256。同じ `disk_filename` を参照する別の行が残っていれば実体を消さない。
+- **s3**：オブジェクトキーは `<prefix>/<disk_directory>/<disk_filename>`。キーの組み立てを local と同じにしておくことで、ローカル → S3 の移行（ファイルのコピーだけ）と S3 → ローカルへの戻しができる。エンドポイント・リージョン・パス形式（MinIO 等）・バケット・認証情報（環境変数またはファイル。IAM ロールは Phase 4）を設定する。ダウンロードはアプリ経由のストリーミングを既定とし、署名付き URL へのリダイレクトは設定で選べる（権限確認は必ずアプリで行う）。
+- アップロード：Redmine と同じく「先にアップロードしてトークンを受け取り、チケット保存時に関連付ける」2 段階（`attachments.container_id` が NULL の仮登録）。期限切れの仮登録は定期的に消す。
+- 上限：`Setting.attachment_max_size`（KB）、`attachment_extensions_allowed` / `denied`。
+- サムネイル（画像）：JDK の `ImageIO` で生成し、ローカルの作業ディレクトリにキャッシュ（Phase 2）。
+
+### 5.7 認証
+| 項目 | 方針 |
+|---|---|
+| パスワード | Redmine と同じ `SHA1(salt + SHA1(password))`（`users.salt` は 16 バイトの 16 進）で検証・保存する。互換のため強いハッシュに置き換えられない点は ISSUES.md Q-07 |
+| ログイン ID | 大文字小文字を区別しない（Redmine 7.0 は `LOWER(login)` の索引を追加済み） |
+| ロックアウト | Redmine には無い。`ttkt_login_attempts` で連続失敗・接続元ごとの制限を行う（tamacat-monitor の実装を流用） |
+| 2 段階認証（TOTP） | Redmine 互換：`users.twofa_scheme = 'totp'`、`twofa_totp_key` は `database_cipher_key` 由来の鍵で `aes-256-cbc:<base64>--<base64iv>` 形式に暗号化、`twofa_totp_last_used_at` より後のコードだけ受け付ける。バックアップコードは `tokens.action = 'twofa_backup_code'`（10 個）。`twofa_required`（ユーザー / グループ / 全体設定）を尊重する |
+| パスキー | 拡張（`ttkt_user_passkeys`）。tamacat-monitor の `security.webauthn`（自前の CBOR / COSE 検証）を流用。パスキーだけのサインインと 2 段階目の両方 |
+| API キー | `tokens.action = 'api'`（40 桁の 16 進）。`X-Redmine-API-Key` ヘッダ、`key` パラメータ、Basic 認証（ユーザー名に API キー）を受け付ける |
+| 自動ログイン | `tokens.action = 'autologin'`、有効日数は `Setting.autologin` |
+| パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
+| セッション | サーバー側セッション、Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。ログイン時に `changeSessionId()`。セッションにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する |
+| LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
+
+### 5.8 画面（UI）
+- tamacat-monitor と同じく **JSP がシェル、Cloudscape React のアイランドが各画面**。データは画面用 JSON API（`/api/ui/...`）から取得する。
+- 主要画面と URL（Redmine と同じ形）：
+
+| 画面 | URL |
+|---|---|
+| ホーム / マイページ | `/`、`/my/page` |
+| プロジェクト一覧・概要 | `/projects`、`/projects/:id` |
+| チケット一覧・作成 | `/projects/:id/issues`、`/issues`、`/projects/:id/issues/new` |
+| チケット詳細・編集 | `/issues/:id` |
+| 作業時間 | `/projects/:id/time_entries`、`/time_entries` |
+| Wiki | `/projects/:id/wiki`、`/projects/:id/wiki/:title`、`/history` |
+| ロードマップ・バージョン | `/projects/:id/roadmap`、`/versions/:id` |
+| 活動 | `/projects/:id/activity` |
+| 添付 | `/attachments/:id`、`/attachments/download/:id/:filename` |
+| 管理 | `/admin`、`/users`、`/groups`、`/roles`、`/trackers`、`/issue_statuses`、`/workflows`、`/custom_fields`、`/enumerations`、`/settings` |
+| アカウント | `/login`、`/logout`、`/my/account`、`/my/twofa/...` |
+
+- 一覧は tamacat-monitor の `DataTable`（プロパティフィルター、列設定、ページ分割）を基本にしつつ、**チケット一覧は件数が多いのでサーバー側で絞り込み・並べ替え・ページ分割**する（Redmine のクエリと同じ条件を API に渡す）。
+- テキスト入力は Markdown のプレビュー付きエディタ（サーバーで整形した HTML を表示）。
+- i18n：英語・日本語。文言は `messages*.properties` に自前で用意する（Redmine の翻訳ファイルは複製しない）。ただし**ステータス名・トラッカー名などは DB の値をそのまま表示する**。
+- 表示設定（テーマ・密度・ダークモード）は tamacat-monitor と同じ。
+
+### 5.9 Redmine 互換 REST API（Phase 4）
+- `/issues.json`、`/issues/:id.json`、`/projects.json`、`/projects/:id.json`、`/users/current.json`、`/time_entries.json`、`/projects/:id/wiki/:title.json`、`/uploads.json`、`/attachments/:id.json`、`/issue_statuses.json`、`/trackers.json`、`/enumerations/issue_priorities.json`、`/custom_fields.json`、`/projects/:id/memberships.json`、`/projects/:id/versions.json` から始める。
+- レスポンスの JSON は Redmine 7.0.3 と同じ構造・キー順・日時形式（`2026-11-27T13:49:53Z`）にし、正解比較テストで確認する（COMPATIBILITY.md 9）。XML は対象外（要望があれば検討）。
+- `Setting.rest_api_enabled` が有効なときだけ受け付ける。
+
+---
+
+## 6. セキュリティ
+tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
+
+- CSRF：状態を変える画面 API は `X-CSRF-Token` 必須。REST API は API キー認証のときだけ CSRF を免除する（Cookie セッションでの REST 呼び出しは CSRF 必須）。
+- レスポンスヘッダ：CSP（`script-src 'self'; style-src 'self'`）、X-Frame-Options DENY、X-Content-Type-Options、Referrer-Policy、Permissions-Policy、HSTS。
+- 利用者が書いた HTML（本文・Wiki）は必ずサニタイズして表示する。添付ファイルのインライン表示は、画像・PDF・テキストなど許可した種類だけ、`Content-Disposition` と `X-Content-Type-Options: nosniff` を付け、HTML / SVG は常にダウンロード扱いにする。
+- SQL は bind 専用（tamacat-dao 改良版）。クエリのフィルター（列名・演算子）は許可リストで SQL に変換する。
+- 秘密情報：`database_cipher_key`（Redmine と共通の値が必要）、DB パスワード、S3 の認証情報は `*_FILE`（コンテナのシークレット）で受け取る。ログに出さない。
+- 監査ログ：管理操作・認証イベントを `ttkt_audit_log` に記録する（拡張）。
+
+---
+
+## 7. 運用・コンテナ
+
+- イメージ：tamacat-httpd 1.7 イメージ（distroless、jlink 済み Java 25、UID 65532）に WAR と設定を追加する（tamacat-monitor と同じ Dockerfile 構成）。
+- 添付のローカルストレージはボリューム（`/app/files`）をマウントする。Redmine と共存するときは Redmine コンテナの `/usr/src/redmine/files` と同じボリュームを使う（UID の違いに注意。Redmine 公式イメージは UID 999）。
+- 設定：環境変数（接頭辞 `TTKT_`、仮）> 設定ファイル。主な項目：DB 接続、`TTKT_DATABASE_CIPHER_KEY(_FILE)`、ストレージ種別と各設定、SMTP、WebAuthn の RP ID。
+- ヘルスチェック：`/health`（DB、ストレージ、スキーマ検査の結果）。
+- ローカル開発：H2（ファイルモード）+ ローカルストレージで `mvn` だけで起動できるようにする。互換性検証は podman で Redmine 7.0.3 + MySQL 8.4 を起動する（[reference/README.md](reference/README.md)）。
+
+---
+
+## 8. テスト方針
+
+- **単体テスト**：YAML サブセット（Psych の出力との一致）、パスワード・暗号化・TOTP（Redmine で作った値を検証できる）、権限判定、ワークフロー、ネストセット、クエリの SQL 変換、テキスト整形。H2 で動かす。
+- **正解比較テスト（compat-test）**：podman の Redmine 7.0.3 + MySQL に対して、**同じ操作を Redmine（REST API / rails runner）と tamacat-tickets の両方で行い、DB の行を比較する**。ID・時刻・乱数（salt、トークン）は正規化する。tamacat-monitor の `GoldenMaster`（全テーブルのチェックサム → 変わったテーブルを行単位で比較）を流用する。
+- **相互運用テスト**：tamacat-tickets で作ったデータを Redmine の画面・REST API で開けること、Redmine で作ったデータを tamacat-tickets で開けることを確認する。
+- **REST API 比較**：同じ DB に対する Redmine と tamacat-tickets の JSON 応答を比較する。
