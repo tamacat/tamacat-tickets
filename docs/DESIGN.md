@@ -179,6 +179,10 @@ Redmine はいくつかの列を Ruby の YAML（Psych）で保存している�
   - 対応する値：文字列（引用符あり / なし）、整数、真偽、null、配列、ハッシュ、**Ruby シンボル**（`:view_issues`、キーの `:operator`）、`!ruby/hash:ActiveSupport::HashWithIndifferentAccess` などのタグ（読み飛ばして通常のハッシュとして扱う）。
   - 出力は Psych と**同じ文字列**にする（引用の規則、`---` ヘッダ、インデント）。Redmine 側が読めるだけでなく、正解比較テストで差分が出ないようにするため。
 - 読めない形式の値に出会ったら、その行を更新しない（元の文字列を保持して上書きしない）。
+- 実装（T-007）：`org.tamacat.tickets.yaml.RubyYaml`（`load` / `dump`）。値は `String`、`Long`、`Boolean`、`null`、`RubySymbol`、`List`、`Map`（順序を保持）、`RubyHash`（タグ付きの Hash のサブクラス）。
+  - 出力は Psych 5.3（Ruby 4.0、libyaml 0.2.5）の規則を移植した：Psych が求める形式（`YAMLTree#visit_String`、`ScalarScanner#tokenize` を Ruby の正規表現の意味のまま）と、libyaml の判定・書き出し（スカラーの分析、80 桁での折り返し、`|-` などのヒント、単純キー / `? ` キー、`! ''` のタグ）。
+  - 正解は Psych 自身が作る：`docs/reference/yaml-golden.rb`（検証環境で実行）が、Redmine が保存した値・選んだ値・乱数の文字列と構造について `Psych.dump` の結果を出力し、`PsychGoldenTest` が読み書きの両方で一致を確かめる（同梱 5,554 件。別の乱数 25,554 件でも全件一致、2026-11-28）。
+  - 読み込みは Syck 時代の形（`--- ` の後ろの空白、`!map:`、`HashWithIndifferentAccess`）も読む。アンカー・エイリアス、浮動小数点、日時・日付、`!binary`、その他の Ruby オブジェクト、複数文書は `UnsupportedYamlException`（その行は更新しない）。
 
 ### 4.4 日時
 - Redmine（ActiveRecord）は日時を **UTC** で保存する。列は `datetime` / `datetime(6)` / `timestamp` が混在する。

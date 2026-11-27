@@ -7,6 +7,7 @@ COMPATIBILITY.md の内容を確認した環境の作り方。podman（Windows �
 |---|---|
 | `redmine-7.0.3-schema-mysql.sql` | `mysqldump --no-data`（AUTO_INCREMENT 値は除去）。60 テーブル |
 | `redmine-7.0.3-schema_migrations.txt` | `schema_migrations.version` の一覧（327 件、数値順） |
+| `yaml-golden.rb` | `RubyYaml` の正解（Psych の出力）を作る `rails runner` スクリプト。出力は `tamacat-tickets-core/src/test/resources/yaml/psych-golden.txt` |
 | `sample-data.rb` | 確認用のサンプルデータを作る `rails runner` スクリプト（プロジェクト、ユーザー、カスタムフィールド、親子チケット、注記、添付、Wiki 2 版、クエリ、作業時間、バージョン、ウォッチャー） |
 
 ## 起動
@@ -56,6 +57,14 @@ podman exec redmine70 sh -c 'cp -p /tmp/schema.rb.bak db/schema.rb; rm -f db/sch
 ```
 
 tamacat-tickets で作った DB（`InitDatabaseCommand`、ルートの README.md）と比べる：スキーマは `mysqldump --no-data` が参照 DDL と一致、行は `mysqldump --no-create-info --skip-extended-insert` の日時・admin の salt / hashed_password を正規化して一致（2026-11-28、ja で 512 行）。作った DB は Redmine 7.0.3 で開けて（`needs_migration? = false`）、admin でログインでき、プロジェクトとチケットを作れた。
+
+## YAML の正解データ（T-007）
+```bash
+podman cp docs/reference/yaml-golden.rb redmine70:/tmp/yaml-golden.rb
+MSYS_NO_PATHCONV=1 podman exec -e RAILS_ENV=production -e SECRET_KEY_BASE=devsecretdevsecretdevsecretdevsecret   -e GOLDEN_DB_USER=root -e GOLDEN_DB_PASSWORD=rootpw redmine70   sh -c 'bin/rails runner /tmp/yaml-golden.rb > /tmp/yaml-golden.txt'
+podman cp redmine70:/tmp/yaml-golden.txt tamacat-tickets-core/src/test/resources/yaml/psych-golden.txt
+```
+`GOLDEN_SEED` / `GOLDEN_STRINGS` / `GOLDEN_VALUES` で乱数の種と件数を変えられる。違いは `tamacat-tickets-core/target/psych-golden-failures.txt` に全件出る。
 
 ## 確認に使ったコマンド
 ```bash
