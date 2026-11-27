@@ -1,0 +1,143 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web.api;
+
+import java.io.FilterReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Map;
+
+import jakarta.json.Json;
+import jakarta.json.JsonException;
+import jakarta.json.JsonNumber;
+import jakarta.json.JsonObject;
+import jakarta.json.JsonObjectBuilder;
+import jakarta.json.JsonReader;
+import jakarta.json.JsonString;
+import jakarta.json.JsonStructure;
+import jakarta.json.JsonValue;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+/** JSON reading / writing for the API servlets and filters. */
+public final class ApiSupport {
+
+	/** Upper bound of a request body. */
+	static final int MAX_BODY = 64 * 1024;
+
+	private ApiSupport() {
+	}
+
+	/** {@code {"error": "<message key>"}} with the status. */
+	public static void error(HttpServletResponse res, int status, String key) throws IOException {
+		write(res, status, Json.createObjectBuilder().add("error", key).build());
+	}
+
+	public static void write(HttpServletResponse res, int status, JsonStructure body) throws IOException {
+		res.setStatus(status);
+		res.setContentType("application/json");
+		res.setCharacterEncoding("UTF-8");
+		res.setHeader("Cache-Control", "no-store");
+		res.getWriter().write(body.toString());
+	}
+
+	public static void ok(HttpServletResponse res, JsonStructure body) throws IOException {
+		write(res, HttpServletResponse.SC_OK, body);
+	}
+
+	/** Reads a JSON object body: at most 64 KiB, {@code Content-Type: application/json}. */
+	public static JsonObject readObject(HttpServletRequest req) throws IOException {
+		if (req.getContentLengthLong() > MAX_BODY) {
+			throw new BadRequestException("body too large");
+		}
+		String ct = req.getContentType();
+		if (ct == null || !ct.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+			throw new BadRequestException("content type must be application/json");
+		}
+		req.setCharacterEncoding("UTF-8");
+		try (Reader r = new LimitedReader(req.getReader(), MAX_BODY); JsonReader jr = Json.createReader(r)) {
+			return jr.readObject();
+		} catch (JsonException | IllegalStateException e) {
+			throw new BadRequestException("invalid JSON");
+		}
+	}
+
+	// ---- field access ----
+
+	public static String str(JsonObject o, String key) {
+		JsonValue v = o.get(key);
+		return v instanceof JsonString s ? s.getString() : null;
+	}
+
+	public static boolean bool(JsonObject o, String key, boolean def) {
+		JsonValue v = o.get(key);
+		return v == JsonValue.TRUE ? true : v == JsonValue.FALSE ? false : def;
+	}
+
+	public static long longValue(JsonObject o, String key) {
+		JsonValue v = o.get(key);
+		if (v instanceof JsonNumber n && n.isIntegral()) {
+			return n.longValueExact();
+		}
+		throw new BadRequestException(key + " must be an integer");
+	}
+
+	// ---- representations ----
+
+	public static JsonObject fieldErrors(Map<String, String> errors) {
+		JsonObjectBuilder f = Json.createObjectBuilder();
+		errors.forEach(f::add);
+		return Json.createObjectBuilder().add("error", "error.validation").add("fields", f).build();
+	}
+
+	public static void addNullable(JsonObjectBuilder b, String key, String value) {
+		if (value == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, value);
+		}
+	}
+
+	/** UTC, ISO 8601 (as Redmine's REST API: seconds and "Z"). */
+	public static void addInstant(JsonObjectBuilder b, String key, Instant value) {
+		if (value == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, value.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString());
+		}
+	}
+
+	/** Stops reading after {@code max} characters. */
+	private static final class LimitedReader extends FilterReader {
+		private long remaining;
+
+		LimitedReader(Reader in, long max) {
+			super(in);
+			this.remaining = max;
+		}
+
+		@Override
+		public int read() throws IOException {
+			if (remaining-- <= 0) {
+				throw new BadRequestException("body too large");
+			}
+			return super.read();
+		}
+
+		@Override
+		public int read(char[] cbuf, int off, int len) throws IOException {
+			if (remaining <= 0) {
+				throw new BadRequestException("body too large");
+			}
+			int n = super.read(cbuf, off, (int) Math.min(len, remaining));
+			if (n > 0) {
+				remaining -= n;
+			}
+			return n;
+		}
+	}
+}

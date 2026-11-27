@@ -1,0 +1,143 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
+
+import org.tamacat.tickets.user.UserAccount;
+
+/**
+ * Session and request attributes (prefix {@code ttkt.}, DESIGN.md 1.5): the signed-in user id,
+ * the CSRF token and the language. The user row itself is read again on each request
+ * ({@link org.tamacat.tickets.web.filter.AuthFilter}), so a user locked or changed in Redmine
+ * is affected at once.
+ */
+public final class WebSession {
+
+	static final String USER_ID = "ttkt.userId";
+	static final String CSRF = "ttkt.csrf";
+	static final String LOCALE = "ttkt.locale";
+	/** Request attribute: the {@link UserAccount} set by AuthFilter. */
+	public static final String CURRENT_USER = "ttkt.currentUser";
+	/** Request attribute: the UI language set by LocaleFilter. */
+	public static final String REQUEST_LOCALE = "ttkt.requestLocale";
+
+	/** UI languages (messages*.properties). */
+	public static final Set<String> LOCALES = Set.of("en", "ja");
+
+	private static final SecureRandom RANDOM = new SecureRandom();
+
+	private WebSession() {
+	}
+
+	/** The user loaded by AuthFilter for this request, or null. */
+	public static UserAccount currentUser(HttpServletRequest req) {
+		return req.getAttribute(CURRENT_USER) instanceof UserAccount u ? u : null;
+	}
+
+	public static Long userId(HttpSession session) {
+		return session == null ? null : session.getAttribute(USER_ID) instanceof Long id ? id : null;
+	}
+
+	/** Starts an authenticated session: new session id (fixation protection) and new CSRF token. */
+	public static void login(HttpServletRequest req, long userId) {
+		HttpSession s = req.getSession(true);
+		req.changeSessionId();
+		s.setAttribute(USER_ID, userId);
+		s.setAttribute(CSRF, newToken());
+	}
+
+	public static void logout(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		if (s != null) {
+			s.invalidate();
+		}
+	}
+
+	/** The CSRF token of the session, created when missing (also for the anonymous login page). */
+	public static String csrfToken(HttpServletRequest req) {
+		HttpSession s = req.getSession(true);
+		if (!(s.getAttribute(CSRF) instanceof String t)) {
+			String token = newToken();
+			s.setAttribute(CSRF, token);
+			return token;
+		}
+		return t;
+	}
+
+	public static boolean csrfMatches(HttpServletRequest req, String presented) {
+		HttpSession s = req.getSession(false);
+		if (s == null || presented == null || !(s.getAttribute(CSRF) instanceof String expected)) {
+			return false;
+		}
+		return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
+				presented.getBytes(StandardCharsets.US_ASCII));
+	}
+
+	private static String newToken() {
+		byte[] b = new byte[32];
+		RANDOM.nextBytes(b);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+	}
+
+	/** Remembers the language chosen in the user menu for this session. */
+	public static void setLocale(HttpServletRequest req, String locale) {
+		if (!LOCALES.contains(locale)) {
+			throw new IllegalArgumentException("unsupported locale");
+		}
+		req.getSession(true).setAttribute(LOCALE, locale);
+	}
+
+	/** The UI language of this request (set by LocaleFilter; English before it ran). */
+	public static String locale(HttpServletRequest req) {
+		return req.getAttribute(REQUEST_LOCALE) instanceof String l ? l : "en";
+	}
+
+	/**
+	 * The language chosen in this session, then the user's {@code users.language}, then
+	 * Accept-Language, then English. Redmine languages other than en / ja fall back to English.
+	 */
+	public static String resolveLocale(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		if (s != null && s.getAttribute(LOCALE) instanceof String l && LOCALES.contains(l)) {
+			return l;
+		}
+		UserAccount u = currentUser(req);
+		if (u != null && !u.language().isEmpty()) {
+			String lang = u.language().toLowerCase(Locale.ROOT);
+			return lang.startsWith("ja") ? "ja" : "en";
+		}
+		Locale l = req.getLocale();
+		return l != null && l.getLanguage().equals("ja") ? "ja" : "en";
+	}
+
+	/**
+	 * Client address. X-Forwarded-For is trusted only from a loopback peer (a reverse proxy on the
+	 * same host), and only its last entry: proxies append the address they saw, so earlier entries
+	 * come from the client and could be forged.
+	 */
+	public static String clientIp(HttpServletRequest req) {
+		String remote = req.getRemoteAddr();
+		if (remote != null && (remote.equals("127.0.0.1") || remote.equals("::1") || remote.equals("0:0:0:0:0:0:0:1"))) {
+			String xff = req.getHeader("X-Forwarded-For");
+			if (xff != null && !xff.isBlank()) {
+				String[] hops = xff.split(",");
+				String last = hops[hops.length - 1].strip();
+				if (last.length() <= 45 && last.matches("[0-9A-Fa-f:.]+")) {
+					return last;
+				}
+			}
+		}
+		return remote;
+	}
+}

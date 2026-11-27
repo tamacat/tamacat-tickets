@@ -1,0 +1,97 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web.page;
+
+import java.io.IOException;
+import java.util.Map;
+
+import jakarta.json.Json;
+import jakarta.json.JsonObjectBuilder;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.web.AppContext;
+import org.tamacat.tickets.web.Messages;
+import org.tamacat.tickets.web.WebSession;
+
+/**
+ * Renders the page shell ({@code /WEB-INF/jsp/page.jsp}) that loads the Cloudscape bundle of a
+ * page (DESIGN.md 5.8). Page data comes from the JSON APIs; the shell passes only the bootstrap
+ * object (user, CSRF token, language, read-only mode, messages).
+ * <p>
+ * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
+ * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
+ */
+@WebServlet(urlPatterns = { "", "/login" })
+public class PageServlet extends HttpServlet {
+
+	private static final long serialVersionUID = 1L;
+
+	/** bundle name, title key */
+	private record PageDef(String bundle, String titleKey) {
+	}
+
+	private static final Map<String, PageDef> PAGES = Map.of(
+			"", new PageDef("home", "nav.home"),
+			"/login", new PageDef("login", "login.title"));
+
+	@Override
+	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
+		PageDef page = PAGES.get(req.getServletPath());
+		if (page == null) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			return;
+		}
+		if (page.bundle().equals("login") && WebSession.userId(req.getSession(false)) != null) {
+			res.sendRedirect(req.getContextPath() + "/");
+			return;
+		}
+		AppContext app = AppContext.of(getServletContext());
+		UserAccount user = WebSession.currentUser(req);
+		String locale = WebSession.locale(req);
+		Map<String, String> messages = Messages.all(locale);
+
+		JsonObjectBuilder msg = Json.createObjectBuilder();
+		messages.forEach(msg::add);
+		JsonObjectBuilder boot = Json.createObjectBuilder()
+				.add("page", page.bundle())
+				.add("contextPath", req.getContextPath())
+				.add("csrfToken", WebSession.csrfToken(req))
+				.add("locale", locale)
+				.add("version", app.version())
+				.add("readOnly", !app.redmine().writable())
+				.add("messages", msg);
+		if (user != null) {
+			boot.add("user", Json.createObjectBuilder()
+					.add("id", user.id())
+					.add("login", user.login())
+					.add("name", user.displayName())
+					.add("admin", user.admin())
+					.add("mustChangePassword", user.mustChangePassword()));
+		}
+
+		req.setAttribute("page", page.bundle());
+		req.setAttribute("locale", locale);
+		req.setAttribute("version", app.version());
+		req.setAttribute("pageTitle", messages.getOrDefault(page.titleKey(), page.titleKey()));
+		req.setAttribute("appTitle", messages.getOrDefault("app.title", "tamacat-tickets"));
+		req.setAttribute("noscript", messages.getOrDefault("app.noscript", "JavaScript is required."));
+		req.setAttribute("bootstrapJson", scriptSafe(boot.build().toString()));
+		req.getRequestDispatcher("/WEB-INF/jsp/page.jsp").forward(req, res);
+	}
+
+	/**
+	 * Makes JSON safe inside a {@code <script type="application/json">} element: "<", ">", "&"
+	 * and line separators only occur inside JSON strings, where their \\u escapes are equivalent.
+	 */
+	static String scriptSafe(String json) {
+		return json.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+				.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+	}
+}

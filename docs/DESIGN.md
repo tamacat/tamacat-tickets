@@ -119,6 +119,8 @@ tamacat-monitor の構成を踏襲する。
 - tamacat-secure-embed の Tomcat はコンテナ管理セキュリティが無いため、`<security-constraint>` は書かず、認証・認可は Filter で行う（tamacat-monitor と同じ）。
 - tamacat-httpd の `TomcatHandler` は既定で GET / HEAD / POST / OPTIONS だけを通す。REST API の PUT / DELETE のため `allowMethods` を広げる。
 - 公開ポートと待ち受けポートをそろえる（tamacat-httpd 1.7 の Host ヘッダ書き換えの制約。tamacat-monitor ISSUES Q-07）。
+- Web 基盤（T-008）の Filter の順序：セキュリティヘッダ → CSRF → 参照専用（状態を変える要求を 503 `error.readOnly`。サインイン・サインアウト・言語の変更はセッションしか変えないので通す）→ 認証（`users` を要求ごとに読み直す。Redmine でロックされたユーザーはすぐにサインアウト。`must_change_passwd` ならパスワード変更画面だけ）→ 言語（セッションで選んだ言語 → `users.language` → Accept-Language → 英語）。
+- 画面はページごとの Cloudscape バンドルを JSP のシェル（`page.jsp`）が読み込む。データは JSON API から取り、シェルは起動用 JSON（ユーザー、CSRF トークン、言語、参照専用か、メッセージ）だけを `<script type="application/json">` で渡す（インラインスクリプトなし、CSP `script-src 'self'`）。画面の文言は自前で書き、Redmine の翻訳ファイルは使わない（1.4）。
 
 ### 3.2 パッケージ構成（core）
 ```

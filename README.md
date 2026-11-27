@@ -13,12 +13,17 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | モジュール | 役割 |
 |---|---|
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
+| tamacat-tickets-ui | Cloudscape（React）の画面バンドル（esbuild。ビルド時だけ npm を使う） |
+| tamacat-tickets-web | Servlet / JSP / Filter / JSON API。`tickets.war` を作る |
 | tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`）、拡張テーブルのマイグレーション（`Migrator`）、Redmine の YAML の読み書き（`RubyYaml`） |
 
 ## ビルド
 
+Java 25、Maven 3.9、Node.js 24（UI のビルド）。
+
 ```
-mvn verify
+mvn verify                       # tamacat-tickets-web/target/tickets.war
+mvn verify -Dskip.ui             # npm を動かさない（既存の dist/ を使う）
 mvn -Psbom -DskipTests package   # target/bom.json（CycloneDX SBOM）
 ```
 
@@ -81,3 +86,15 @@ TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_F
 - 参照専用モードでは適用しない
 
 MySQL を使うテスト（`MySqlSchemaIT`）は通常のビルドでは動かない。空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡し、`mvn verify -Dtest=MySqlSchemaIT -Dsurefire.failIfNoSpecifiedTests=false` で動かす（正解比較テストの基盤 T-011 で compat-test に移す予定）。
+
+## 動かす
+
+`tickets.war` を tamacat-httpd 1.7 の `webapps/` に置く（`/tickets/`。Redmine と同じ URL にするなら `ROOT.war`）。設定例は `docker/tickets/conf/`（コンテナ一式は T-010）。
+
+```
+podman run -d --name tickets -p 127.0.0.1:8080:8080   -v ./docker/tickets/conf/url-config.xml:/app/conf/url-config.xml:ro   -v ./docker/tickets/conf/tomcat/components.xml:/app/conf/tomcat/components.xml:ro   -v ./tamacat-tickets-web/target/tickets.war:/app/webapps/tickets.war:ro   -e TTKT_DB_URL=jdbc:mysql://db:3306/redmine -e TTKT_DB_USER=redmine -e TTKT_DB_PASSWORD_FILE=/run/secrets/db   -e TTKT_SESSION_COOKIE_SECURE=false docker.io/tamacat/tamacat-httpd:1.7
+```
+
+- `GET /tickets/health`：`{"status":"UP","readOnly":false}`
+- `TTKT_SESSION_COOKIE_SECURE=false` は HTTP で試すときだけ（既定は Secure）。セッションの Cookie は `TTKTSESSION`（Redmine とは別にサインインする）。
+- 公開ポートと待ち受けポート（`server.properties` の `Port`）は同じ番号にする（tamacat-httpd 1.7 の制約）。

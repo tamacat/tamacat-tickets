@@ -18,6 +18,14 @@ jobs:
           distribution: corretto
           java-version: '25'
           cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tamacat-tickets-ui/package-lock.json
+      - name: Audit UI runtime dependencies
+        working-directory: tamacat-tickets-ui
+        run: npm audit --omit=dev --audit-level=moderate
       - name: Build and test
         run: mvn -B -ntp verify
       - name: SBOM (CycloneDX)
@@ -26,6 +34,10 @@ jobs:
         with:
           name: sbom
           path: target/bom.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tickets-war
+          path: tamacat-tickets-web/target/tickets.war
 
   # Fails a pull request that adds a dependency with a known vulnerability
   dependency-review:

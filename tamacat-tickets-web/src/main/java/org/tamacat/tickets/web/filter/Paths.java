@@ -1,0 +1,36 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web.filter;
+
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+/** Request paths shared by the filters. */
+final class Paths {
+
+	/** Reachable without signing in (logout and the language change only touch the session). */
+	static final Set<String> PUBLIC = Set.of("/login", "/api/login", "/api/logout", "/api/session/locale", "/health",
+			"/favicon.ico");
+
+	/** Methods that do not change state. */
+	static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+
+	private Paths() {
+	}
+
+	/** The path inside the application ("/tickets/issues/1" gives "/issues/1"). */
+	static String path(HttpServletRequest req) {
+		return req.getRequestURI().substring(req.getContextPath().length());
+	}
+
+	static boolean isPublic(String path) {
+		return PUBLIC.contains(path) || path.startsWith("/static/");
+	}
+
+	static boolean isApi(String path) {
+		return path.startsWith("/api/");
+	}
+}

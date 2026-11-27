@@ -1,0 +1,97 @@
+import { useState } from 'react';
+import Alert from '@cloudscape-design/components/alert';
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import Form from '@cloudscape-design/components/form';
+import FormField from '@cloudscape-design/components/form-field';
+import Grid from '@cloudscape-design/components/grid';
+import Header from '@cloudscape-design/components/header';
+import Input from '@cloudscape-design/components/input';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+
+import { api, errorText, setCsrfToken } from '../lib/api';
+import { boot, t, url } from '../lib/boot';
+import { mount } from '../lib/mount';
+
+interface LoginResponse {
+  csrfToken?: string;
+  mustChangePassword?: boolean;
+}
+
+/** The language of this session; the page is reloaded in it. */
+async function changeLocale(locale: 'en' | 'ja') {
+  if (locale === boot.locale) return;
+  await api.put('/api/session/locale', { locale });
+  window.location.reload();
+}
+
+/** Sign in with a Redmine user (the API comes with T-009). */
+function LoginPage() {
+  const [login, setLogin] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<LoginResponse>('/api/login', { login, password });
+      if (r.csrfToken) setCsrfToken(r.csrfToken);
+      window.location.href = url(r.mustChangePassword ? '/my/password' : '/');
+    } catch (e) {
+      setError(errorText(e));
+      setPassword('');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Box padding={{ top: 'xxxl', horizontal: 'l' }}>
+      <Grid gridDefinition={[{ colspan: { default: 12, s: 6 }, offset: { default: 0, s: 3 } }]}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <Form
+            header={<Header variant="h1">{t('app.title')}</Header>}
+            actions={
+              <Button variant="primary" formAction="submit" loading={busy}>
+                {t('login.submit')}
+              </Button>
+            }
+          >
+            <Container
+              header={<Header variant="h2">{t('login.title')}</Header>}
+              footer={
+                <SpaceBetween size="xs">
+                  <SpaceBetween direction="horizontal" size="s">
+                    <Link onFollow={() => void changeLocale('en')} variant={boot.locale === 'en' ? 'secondary' : 'primary'}>English</Link>
+                    <Link onFollow={() => void changeLocale('ja')} variant={boot.locale === 'ja' ? 'secondary' : 'primary'}>日本語</Link>
+                  </SpaceBetween>
+                  <Box variant="small" color="text-body-secondary">{t('app.notice')}</Box>
+                </SpaceBetween>
+              }
+            >
+              <SpaceBetween size="l">
+                {error && <Alert type="error">{error}</Alert>}
+                <FormField label={t('field.login')}>
+                  <Input value={login} onChange={(e) => setLogin(e.detail.value)} autoComplete="username" autoFocus />
+                </FormField>
+                <FormField label={t('field.password')}>
+                  <Input type="password" value={password} onChange={(e) => setPassword(e.detail.value)} autoComplete="current-password" />
+                </FormField>
+              </SpaceBetween>
+            </Container>
+          </Form>
+        </form>
+      </Grid>
+    </Box>
+  );
+}
+
+mount(<LoginPage />);
