@@ -191,6 +191,8 @@ Redmine はいくつかの列を Ruby の YAML（Psych）で保存している�
 - JDBC 接続のセッションタイムゾーンを常に UTC にする（MySQL Connector/J は `connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`）。`timestamp` 列がセッションのタイムゾーンで変換されるため、これを怠ると時刻がずれる。
 - 書き込む値は列の精度に合わせて丸める（`datetime` は秒、`datetime(6)` はマイクロ秒）。
 - 画面表示はユーザー設定（`user_preferences.time_zone`）→ 既定のタイムゾーンで変換する。
+- `date` 列は **タイムゾーンなし**で扱う（`LocalDate` を `setObject(..., Types.DATE)` / `getObject(..., LocalDate.class)`）。`java.sql.Date` は JVM のタイムゾーンで変換されるため、セッションが UTC で JVM が JST だと 1 日ずれる。
+- 日付フィルター（作成日・更新日など日時列）は、ユーザーのタイムゾーン（Rails のゾーン名を IANA 名に置き換えたもの、未設定なら既定）で日の終わり（23:59:59.999999）を求めて UTC に直して比べる。週の始まりは設定 `start_of_week`、未設定なら日曜。
 
 ### 4.5 ID と同時更新
 - ID は各テーブルの AUTO_INCREMENT に任せる（Redmine と同じ）。
@@ -239,6 +241,9 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
 - **関連**：`issue_relations`（`relates` / `duplicates` / `blocks` / `precedes` / `copied_to` と逆方向）。`precedes` の遅延日数による日付の自動調整は Phase 2。
 - **closed_on**：終了ステータスに変わった時刻を入れ、再オープンで残す（Redmine と同じ規則は COMPATIBILITY.md で確認する）。
 - **一覧（クエリ）**：`queries` の保存済みクエリ（filters / columns / sort / group_by / totals）を読み、SQL に変換する。演算子（`=`、`!`、`o`、`c`、`*`、`!*`、`>=`、`<=`、`><`、`~`、`!~`、`^`、`$`、`t`、`ld`、`w`、`m` などの日付演算子）、特殊値（`me`、`mine`、`bookmarks`）。Phase 1 は主要フィルターに絞る（ROADMAP.md）。
+  - **T-104 で実装した範囲**：フィルター（ステータス、トラッカー、優先度、作成者、担当者、対象バージョン、カテゴリ、非公開、プロジェクト、プロジェクトのステータス、ウォッチャー、更新者、件名、開始日・期日・作成日・更新日・終了日、進捗率、予定工数）と各型の演算子。件名の `~` は語に分け（引用符の句はそのまま、2 文字以上・漢字は 1 文字以上、最大 5 語）、`lower() LIKE ... ESCAPE '!'` で比べる。並べ替えは最大 3 列＋`issues.id DESC`。対象外（カスタムフィールド、関連、件名の `=` / `!` など）は 400 `error.query.unsupported`。
+  - 表示範囲は Redmine の `Issue.visible` と `project_statement`（`display_subprojects_issues`、`subproject_id` フィルター）。保存済みクエリの可視性は `IssueQuery.visible.global_or_on_project`、既定クエリはユーザー設定 → プロジェクト既定（公開のみ）→ 設定 `default_issue_query`（公開のみ）。いずれも Redmine 7.0.3 と突き合わせ済み（IssueQueryCompatTest、SavedQueryCompatTest）。
+  - URL は Redmine と同じパラメーター（`set_filter`、`f[]`、`op[...]`、`v[...][]`、`sort=priority:desc,id`、`page`、`per_page`、`query_id`、短縮形 `tracker_id=1|2`）。画面 `/issues`、`/projects/{identifier}/issues`、API `GET /api/issues?project=...`、`GET /api/issues/options`。
 
 ### 5.3 カスタムフィールド
 - 形式（`field_format`）：`string`、`text`、`int`、`float`、`date`、`bool`、`list`、`enumeration`、`user`、`version`、`link`、`attachment`。複数値（`multiple`）は `custom_values` を複数行。

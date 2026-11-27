@@ -132,6 +132,11 @@ public final class AccessControl {
 		return List.of();
 	}
 
+	/** Projects where the user is a member (not archived): Redmine's {@code memberships.pluck(:project_id)}. */
+	public List<Long> memberProjectIds() {
+		return List.copyOf(memberships.keySet());
+	}
+
 	/** The user's roles in a project (Redmine's {@code roles_for_project}); empty for an unknown or archived project. */
 	public List<Role> rolesInProject(long projectId) {
 		return project(projectId).map(this::rolesForProject).orElse(List.of());
@@ -181,12 +186,22 @@ public final class AccessControl {
 
 	/** Redmine's {@code Project.allowed_to_condition(user, permission)} on table {@code projects}. */
 	public SqlFragment projectCondition(String permission) {
-		return condition(permission, null);
+		return condition(permission, null, false);
+	}
+
+	/** As {@link #projectCondition(String)}; {@code skipPreCondition} leaves out the module check (Redmine's option). */
+	public SqlFragment projectCondition(String permission, boolean skipPreCondition) {
+		return condition(permission, null, skipPreCondition);
+	}
+
+	/** The users.id the conditions use for this user (the AnonymousUser row for a visitor), or null. */
+	public Long userIdForConditions() {
+		return userId;
 	}
 
 	/** Redmine's {@code Issue.visible_condition(user)}: on {@code issues} joined with {@code projects}. */
 	public SqlFragment issueVisibleCondition() {
-		return condition("view_issues", this::issueCondition);
+		return condition("view_issues", this::issueCondition, false);
 	}
 
 	/**
@@ -195,13 +210,13 @@ public final class AccessControl {
 	 * ({@code trackerColumn}).
 	 */
 	public SqlFragment trackerVisibleCondition(String trackerColumn) {
-		return condition("view_issues", role -> {
+		return condition("view_issues", (Role role) -> {
 			if (role.permissionsAllTrackers("view_issues")) {
 				return null;
 			}
 			List<Long> ids = role.permissionsTrackerIds("view_issues");
 			return ids.isEmpty() ? SqlFragment.of("1=0") : SqlFragment.in(trackerColumn, ids);
-		});
+		}, false);
 	}
 
 	/** The visible issues' ids, in id order (for tests and simple lookups). */
@@ -217,12 +232,13 @@ public final class AccessControl {
 				.append("order by projects.id"), r -> r.getLong(1));
 	}
 
-	private SqlFragment condition(String permission, java.util.function.Function<Role, SqlFragment> perRole) {
+	private SqlFragment condition(String permission, java.util.function.Function<Role, SqlFragment> perRole,
+			boolean skipPreCondition) {
 		Optional<PermissionCatalog.Permission> perm = catalog.find(permission);
 		SqlFragment base = perm.isPresent() && perm.get().read()
 				? SqlFragment.of("projects.status IN (?, ?)", PROJECT_ACTIVE, PROJECT_CLOSED)
 				: SqlFragment.of("projects.status = ?", PROJECT_ACTIVE);
-		if (perm.isPresent() && perm.get().module() != null) {
+		if (!skipPreCondition && perm.isPresent() && perm.get().module() != null) {
 			base = new SqlFragment(base.sql() + " AND EXISTS (SELECT 1 FROM enabled_modules em"
 					+ " WHERE em.project_id = projects.id AND em.name = ?)", concat(base.args(), perm.get().module()));
 		}

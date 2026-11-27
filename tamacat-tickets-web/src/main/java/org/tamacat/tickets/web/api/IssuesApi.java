@@ -1,0 +1,343 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web.api;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import jakarta.json.Json;
+import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonObjectBuilder;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.tamacat.dao.PreparedSql;
+import org.tamacat.tickets.common.NotFoundException;
+import org.tamacat.tickets.issue.query.IssueQuery;
+import org.tamacat.tickets.issue.query.IssueQuery.Filter;
+import org.tamacat.tickets.issue.query.IssueQuery.Sort;
+import org.tamacat.tickets.issue.query.IssueQueryService;
+import org.tamacat.tickets.issue.query.QueryContext;
+import org.tamacat.tickets.issue.query.SavedQueryRepository;
+import org.tamacat.tickets.issue.query.SavedQueryRepository.SavedQuery;
+import org.tamacat.tickets.master.MasterRepository;
+import org.tamacat.tickets.permission.AccessControl;
+import org.tamacat.tickets.project.Project;
+import org.tamacat.tickets.project.ProjectOverviewService;
+import org.tamacat.tickets.user.UserAccount;
+
+/**
+ * The issue list (T-104), with Redmine's URL parameters so that Redmine links keep working.
+ * <pre>
+ * GET /api/issues?project=demo&amp;query_id=3
+ * GET /api/issues?set_filter=1&amp;f[]=status_id&amp;op[status_id]=o&amp;f[]=tracker_id&amp;op[tracker_id]==&amp;v[tracker_id][]=1
+ *                &amp;sort=priority:desc,id&amp;page=2&amp;per_page=50
+ * GET /api/issues?tracker_id=1&amp;assigned_to_id=me        (short form: "=" values, or o / c / * / !*)
+ * GET /api/issues/options?project=demo                  values for the filter form
+ * </pre>
+ * Without filter parameters the default query applies ({@code IssueQuery.default}), else the
+ * built-in default (open issues). A filter not supported yet answers 400 {@code error.query.unsupported}.
+ */
+@WebServlet(urlPatterns = { "/api/issues", "/api/issues/*" })
+public class IssuesApi extends ApiServlet {
+
+	private static final long serialVersionUID = 1L;
+
+	@Override
+	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		UserAccount user = user(req);
+		AccessControl access = app().access(user);
+		Project project = null;
+		String key = req.getParameter("project");
+		if (key != null && !key.isBlank()) {
+			project = new ProjectOverviewService(app().db(), app().settings()).visibleProject(key, access);
+		}
+		// Redmine: authorize (project) / authorize_global (all projects) for view_issues
+		if (project != null ? !access.allowedTo("view_issues", project.id()) : !access.allowedToGlobally("view_issues")) {
+			throw new org.tamacat.tickets.common.ForbiddenException();
+		}
+		String[] seg = segments(req);
+		if (seg.length == 1 && seg[0].equals("options")) {
+			options(res, project, access);
+			return;
+		}
+		if (seg.length > 0) {
+			throw new NotFoundException(req.getPathInfo());
+		}
+		Long projectId = project == null ? null : project.id();
+		SavedQueryRepository saved = new SavedQueryRepository(app().db(), app().settings());
+		List<SavedQuery> savedQueries = saved.visible(access, user, projectId);
+
+		SavedQuery selected = null;
+		List<Filter> filters;
+		List<String> columns = IssueQueryService.DEFAULT_COLUMNS;
+		String queryId = req.getParameter("query_id");
+		if (queryId != null && queryId.matches("\\d+")) {
+			selected = savedQueries.stream().filter(q -> q.id() == Long.parseLong(queryId)).findFirst()
+					.orElseThrow(() -> new NotFoundException("query " + queryId));
+		} else if (!hasFilterParams(req)) {
+			selected = saved.defaultQuery(access, user, projectId).orElse(null);
+		}
+		List<Sort> sort = parseSort(req.getParameter("sort"));
+		if (selected != null && !hasFilterParams(req)) {
+			filters = selected.filters();
+			if (sort.isEmpty()) {
+				sort = selected.sort();
+			}
+			if (!selected.columns().isEmpty()) {
+				columns = selected.columns();
+			}
+		} else {
+			filters = hasFilterParams(req) ? parseFilters(req) : IssueQuery.DEFAULT_FILTERS;
+		}
+		int page = parseInt(req.getParameter("page"), 1);
+		int perPage = parseInt(req.getParameter("per_page"), IssueQuery.PER_PAGE_OPTIONS.get(0));
+		if (!IssueQuery.PER_PAGE_OPTIONS.contains(perPage)) {
+			perPage = IssueQuery.PER_PAGE_OPTIONS.get(0);
+		}
+		IssueQuery query = new IssueQuery(projectId, filters, sort, page, perPage);
+		QueryContext ctx = QueryContext.of(app().db(), app().settings(), user, app().clock().getZone(), app().clock());
+		IssueQueryService.Result result;
+		try {
+			result = new IssueQueryService(app().db(), app().settings()).run(query, access, ctx);
+		} catch (IssueQueryService.UnsupportedFilterException e) {
+			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, Json.createObjectBuilder()
+					.add("error", "error.query.unsupported").add("detail", e.getMessage()).build());
+			return;
+		}
+
+		JsonArrayBuilder issues = Json.createArrayBuilder();
+		result.issues().forEach(r -> issues.add(row(r)));
+		JsonArrayBuilder savedJson = Json.createArrayBuilder();
+		savedQueries.forEach(q -> savedJson.add(Json.createObjectBuilder().add("id", q.id()).add("name", q.name())
+				.add("global", q.projectId() == null)));
+		JsonObjectBuilder q = Json.createObjectBuilder()
+				.add("filters", filtersJson(query.filters()))
+				.add("sort", sortJson(query.sort()))
+				.add("columns", strings(columns));
+		if (selected != null) {
+			q.add("id", selected.id()).add("name", selected.name());
+		}
+		JsonObjectBuilder top = Json.createObjectBuilder();
+		if (project != null) {
+			top.add("project", Json.createObjectBuilder().add("id", project.id()).add("identifier", project.identifier())
+					.add("name", project.name()));
+		}
+		ApiSupport.ok(res, top
+				.add("query", q)
+				.add("savedQueries", savedJson)
+				.add("total", result.total())
+				.add("page", result.page())
+				.add("perPage", result.perPage())
+				.add("perPageOptions", ints(IssueQuery.PER_PAGE_OPTIONS))
+				.add("issues", issues)
+				.build());
+	}
+
+	// ---- parameters (Redmine's names) ------------------------------------------------------
+
+	private static boolean hasFilterParams(HttpServletRequest req) {
+		if (req.getParameter("set_filter") != null || req.getParameterValues("f[]") != null) {
+			return true;
+		}
+		for (String name : req.getParameterMap().keySet()) {
+			if (IssueQueryService.filterable(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** {@code f[] / op[field] / v[field][]}, or the short form {@code field=value}. */
+	static List<Filter> parseFilters(HttpServletRequest req) {
+		List<Filter> filters = new ArrayList<>();
+		String[] fields = req.getParameterValues("f[]");
+		if (fields != null) {
+			for (String field : fields) {
+				if (field == null || field.isBlank()) {
+					continue;
+				}
+				String op = req.getParameter("op[" + field + "]");
+				String[] values = req.getParameterValues("v[" + field + "][]");
+				filters.add(new Filter(field, op == null ? "=" : op, values == null ? List.of("") : List.of(values)));
+			}
+			return filters;
+		}
+		// short form: status_id=o, tracker_id=1|2, assigned_to_id=me, due_date=!*
+		for (Map.Entry<String, String[]> e : new LinkedHashMap<>(req.getParameterMap()).entrySet()) {
+			if (!IssueQueryService.filterable(e.getKey()) || e.getValue().length == 0) {
+				continue;
+			}
+			String v = e.getValue()[0];
+			if (List.of("o", "c", "*", "!*").contains(v)) {
+				filters.add(new Filter(e.getKey(), v, List.of("")));
+			} else if (v.startsWith("!")) {
+				filters.add(new Filter(e.getKey(), "!", List.of(v.substring(1).split("\\|"))));
+			} else {
+				filters.add(new Filter(e.getKey(), "=", List.of(v.split("\\|"))));
+			}
+		}
+		if (filters.stream().noneMatch(f -> f.field().equals("status_id"))) {
+			filters.add(0, IssueQuery.DEFAULT_FILTERS.get(0)); // Redmine keeps "open" unless the status is given
+		}
+		return filters;
+	}
+
+	/** {@code sort=priority:desc,id} (Redmine's sort parameter). */
+	static List<Sort> parseSort(String param) {
+		List<Sort> sort = new ArrayList<>();
+		if (param == null || param.isBlank()) {
+			return sort;
+		}
+		for (String part : param.split(",")) {
+			String[] cd = part.strip().split(":");
+			if (!cd[0].isEmpty() && IssueQueryService.sortable(cd[0])) {
+				sort.add(new Sort(cd[0], cd.length > 1 && cd[1].equalsIgnoreCase("desc")));
+			}
+			if (sort.size() == 3) {
+				break; // Redmine keeps three criteria
+			}
+		}
+		return sort;
+	}
+
+	private static int parseInt(String s, int def) {
+		try {
+			return s == null ? def : Integer.parseInt(s.strip());
+		} catch (NumberFormatException e) {
+			return def;
+		}
+	}
+
+	// ---- options for the filter form --------------------------------------------------------
+
+	private void options(HttpServletResponse res, Project project, AccessControl access) throws IOException {
+		MasterRepository m = new MasterRepository(app().db());
+		JsonArrayBuilder statuses = Json.createArrayBuilder();
+		m.statuses().forEach(s -> statuses.add(Json.createObjectBuilder().add("id", s.id()).add("name", s.name()).add("closed", s.isClosed())));
+		JsonArrayBuilder trackers = Json.createArrayBuilder();
+		(project == null ? m.trackers() : m.trackers(project.id())).forEach(t -> trackers.add(idName(t.id(), t.name())));
+		JsonArrayBuilder priorities = Json.createArrayBuilder();
+		m.priorities().forEach(p -> priorities.add(idName(p.id(), p.name())));
+		JsonArrayBuilder versions = Json.createArrayBuilder();
+		JsonArrayBuilder categories = Json.createArrayBuilder();
+		if (project != null) {
+			m.sharedVersions(project.id()).forEach(v -> versions.add(idName(v.id(), v.name())));
+			m.categories(project.id()).forEach(c -> categories.add(idName(c.id(), c.name())));
+		}
+		// assignees: active members (users and groups) of the project, or of the projects the user can see issues of
+		PreparedSql members = project != null
+				? PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from members m join users u on u.id = m.user_id"
+						+ " where m.project_id = ? and u.status = 1 and u.type in ('User', 'Group')", project.id())
+				: access.projectCondition("view_issues").toSql("select distinct u.id, u.type, u.firstname, u.lastname, u.login"
+						+ " from members m join users u on u.id = m.user_id join projects on projects.id = m.project_id"
+						+ " where u.status = 1 and u.type in ('User', 'Group') and");
+		JsonArrayBuilder assignees = Json.createArrayBuilder();
+		app().db().queryList(members, r -> {
+			boolean group = !"User".equals(r.getString("type"));
+			String first = r.getString("firstname") == null ? "" : r.getString("firstname");
+			String last = r.getString("lastname") == null ? "" : r.getString("lastname");
+			String name = group ? last : (first + " " + last).strip();
+			return new Object[] { r.getLong("id"), name.isEmpty() ? r.getString("login") : name, group };
+		}).stream().sorted((a, b) -> ((String) a[1]).compareToIgnoreCase((String) b[1]))
+				.forEach(a -> assignees.add(Json.createObjectBuilder().add("id", (Long) a[0]).add("name", (String) a[1]).add("group", (Boolean) a[2])));
+		ApiSupport.ok(res, Json.createObjectBuilder().add("statuses", statuses).add("trackers", trackers).add("priorities", priorities)
+				.add("versions", versions).add("categories", categories).add("assignees", assignees).build());
+	}
+
+	// ---- JSON --------------------------------------------------------------------------------
+
+	private static JsonObjectBuilder idName(long id, String name) {
+		return Json.createObjectBuilder().add("id", id).add("name", name);
+	}
+
+	private static JsonObjectBuilder row(IssueQueryService.Row r) {
+		JsonObjectBuilder b = Json.createObjectBuilder()
+				.add("id", r.id())
+				.add("project", Json.createObjectBuilder().add("id", r.projectId()).add("name", r.projectName()).add("identifier",
+						r.projectIdentifier()))
+				.add("tracker", idName(r.trackerId(), nz(r.trackerName())))
+				.add("status", idName(r.statusId(), nz(r.statusName())).add("closed", r.statusClosed()))
+				.add("priority", idName(r.priorityId(), nz(r.priorityName())))
+				.add("subject", nz(r.subject()))
+				.add("isPrivate", r.isPrivate());
+		ref(b, "assignedTo", r.assignedToId(), r.assignedToName());
+		ref(b, "author", r.authorId(), r.authorName());
+		ref(b, "fixedVersion", r.fixedVersionId(), r.fixedVersionName());
+		ref(b, "category", r.categoryId(), r.categoryName());
+		date(b, "startDate", r.startDate());
+		date(b, "dueDate", r.dueDate());
+		if (r.doneRatio() == null) {
+			b.addNull("doneRatio");
+		} else {
+			b.add("doneRatio", r.doneRatio());
+		}
+		if (r.estimatedHours() == null) {
+			b.addNull("estimatedHours");
+		} else {
+			b.add("estimatedHours", r.estimatedHours().stripTrailingZeros().max(BigDecimal.ZERO));
+		}
+		if (r.parentId() == null) {
+			b.addNull("parentId");
+		} else {
+			b.add("parentId", r.parentId());
+		}
+		ApiSupport.addInstant(b, "createdOn", r.createdOn());
+		ApiSupport.addInstant(b, "updatedOn", r.updatedOn());
+		ApiSupport.addInstant(b, "closedOn", r.closedOn());
+		return b;
+	}
+
+	private static String nz(String s) {
+		return s == null ? "" : s;
+	}
+
+	private static void ref(JsonObjectBuilder b, String key, Long id, String name) {
+		if (id == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, idName(id, nz(name)));
+		}
+	}
+
+	private static void date(JsonObjectBuilder b, String key, LocalDate d) {
+		if (d == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, d.toString());
+		}
+	}
+
+	private static JsonArrayBuilder filtersJson(List<Filter> filters) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		filters.forEach(f -> a.add(Json.createObjectBuilder().add("field", f.field()).add("operator", f.operator()).add("values",
+				strings(f.values()))));
+		return a;
+	}
+
+	private static JsonArrayBuilder sortJson(List<Sort> sort) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		sort.forEach(s -> a.add(Json.createObjectBuilder().add("column", s.column()).add("desc", s.desc())));
+		return a;
+	}
+
+	private static JsonArrayBuilder strings(List<String> list) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		list.forEach(a::add);
+		return a;
+	}
+
+	private static JsonArrayBuilder ints(List<Integer> list) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		list.forEach(a::add);
+		return a;
+	}
+}

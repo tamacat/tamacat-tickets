@@ -1,0 +1,615 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.issue.query;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.tamacat.dao.PreparedSql;
+import org.tamacat.sql.Database;
+import org.tamacat.tickets.issue.query.IssueQuery.Filter;
+import org.tamacat.tickets.issue.query.IssueQuery.Sort;
+import org.tamacat.tickets.permission.AccessControl;
+import org.tamacat.tickets.permission.SqlFragment;
+import org.tamacat.tickets.project.Project;
+import org.tamacat.tickets.project.ProjectRepository;
+import org.tamacat.tickets.setting.SettingsRepository;
+
+/**
+ * Runs an {@link IssueQuery} like Redmine's {@code IssueQuery#issues} / {@code #issue_count}
+ * (T-104): only visible issues ({@code Issue.visible}), the project (and its subprojects as
+ * {@code display_subprojects_issues} / the subproject filter say), the filters with Redmine's
+ * operators, the sort criteria followed by {@code issues.id DESC}, and a page.
+ * <p>
+ * Supported filters: status, tracker, priority, author, assignee, version, category, private,
+ * project, subproject, subject, start / due / created / updated / closed dates, done ratio,
+ * estimated hours. Others (custom fields, relations, watchers, history operators) raise
+ * {@link UnsupportedFilterException} for now (T-205).
+ * <p>
+ * Text matching is case-insensitive through {@code lower()} (MySQL's collation also ignores
+ * accents; {@code lower()} does not).
+ */
+public final class IssueQueryService {
+
+	/** One row of the list. */
+	public record Row(long id, long projectId, String projectName, String projectIdentifier, long trackerId, String trackerName,
+			long statusId, String statusName, boolean statusClosed, long priorityId, String priorityName, String subject,
+			Long assignedToId, String assignedToName, Long authorId, String authorName, Long fixedVersionId, String fixedVersionName,
+			Long categoryId, String categoryName, LocalDate startDate, LocalDate dueDate, Integer doneRatio, BigDecimal estimatedHours,
+			boolean isPrivate, Long parentId, Instant createdOn, Instant updatedOn, Instant closedOn) {
+	}
+
+	public record Result(List<Row> issues, long total, int page, int perPage) {
+	}
+
+	/** A filter or operator this implementation does not handle (yet). */
+	public static final class UnsupportedFilterException extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+
+		public UnsupportedFilterException(String message) {
+			super(message);
+		}
+	}
+
+	private enum Type { LIST, LIST_OPTIONAL, STATUS, TEXT, DATE, INTEGER, HOUR, WATCHER, UPDATED_BY }
+
+	/** Field -> (column, type). */
+	private record FieldDef(String column, Type type) {
+	}
+
+	private static final Map<String, FieldDef> FIELDS = Map.ofEntries(
+			Map.entry("status_id", new FieldDef("issues.status_id", Type.STATUS)),
+			Map.entry("tracker_id", new FieldDef("issues.tracker_id", Type.LIST)),
+			Map.entry("priority_id", new FieldDef("issues.priority_id", Type.LIST)),
+			Map.entry("author_id", new FieldDef("issues.author_id", Type.LIST)),
+			Map.entry("assigned_to_id", new FieldDef("issues.assigned_to_id", Type.LIST_OPTIONAL)),
+			Map.entry("fixed_version_id", new FieldDef("issues.fixed_version_id", Type.LIST_OPTIONAL)),
+			Map.entry("category_id", new FieldDef("issues.category_id", Type.LIST_OPTIONAL)),
+			Map.entry("is_private", new FieldDef("issues.is_private", Type.LIST)),
+			Map.entry("project_id", new FieldDef("issues.project_id", Type.LIST)),
+			Map.entry("project.status", new FieldDef("projects.status", Type.LIST)),
+			Map.entry("watcher_id", new FieldDef("watchers.user_id", Type.WATCHER)),
+			Map.entry("updated_by", new FieldDef("journals.user_id", Type.UPDATED_BY)),
+			Map.entry("subject", new FieldDef("issues.subject", Type.TEXT)),
+			Map.entry("start_date", new FieldDef("issues.start_date", Type.DATE)),
+			Map.entry("due_date", new FieldDef("issues.due_date", Type.DATE)),
+			Map.entry("created_on", new FieldDef("issues.created_on", Type.DATE)),
+			Map.entry("updated_on", new FieldDef("issues.updated_on", Type.DATE)),
+			Map.entry("closed_on", new FieldDef("issues.closed_on", Type.DATE)),
+			Map.entry("done_ratio", new FieldDef("issues.done_ratio", Type.INTEGER)),
+			Map.entry("estimated_hours", new FieldDef("issues.estimated_hours", Type.HOUR)));
+
+	/** Sortable columns: the SQL expressions (Redmine's {@code QueryColumn#sortable}). */
+	private static final Map<String, List<String>> SORTS = Map.ofEntries(
+			Map.entry("id", List.of("issues.id")),
+			Map.entry("project", List.of("projects.name")),
+			Map.entry("tracker", List.of("trackers.position")),
+			Map.entry("parent", List.of("issues.root_id", "issues.lft ASC")),
+			Map.entry("status", List.of("issue_statuses.position")),
+			Map.entry("priority", List.of("enumerations.position")),
+			Map.entry("subject", List.of("lower(issues.subject)")),
+			Map.entry("author", List.of("lower(authors.firstname)", "lower(authors.lastname)", "authors.id")),
+			Map.entry("assigned_to", List.of("lower(users.firstname)", "lower(users.lastname)", "users.id")),
+			Map.entry("updated_on", List.of("issues.updated_on")),
+			Map.entry("category", List.of("lower(issue_categories.name)")),
+			Map.entry("fixed_version", List.of("(CASE WHEN versions.effective_date IS NULL THEN 1 ELSE 0 END)",
+					"versions.effective_date", "lower(versions.name)", "versions.id")),
+			Map.entry("start_date", List.of("issues.start_date")),
+			Map.entry("due_date", List.of("issues.due_date")),
+			Map.entry("estimated_hours", List.of("issues.estimated_hours")),
+			Map.entry("done_ratio", List.of("issues.done_ratio")),
+			Map.entry("created_on", List.of("issues.created_on")),
+			Map.entry("closed_on", List.of("issues.closed_on")),
+			Map.entry("is_private", List.of("issues.is_private")));
+
+	private static final String FROM = " from issues"
+			+ " join issue_statuses on issue_statuses.id = issues.status_id"
+			+ " join projects on projects.id = issues.project_id"
+			+ " left join trackers on trackers.id = issues.tracker_id"
+			+ " left join enumerations on enumerations.id = issues.priority_id"
+			+ " left join users on users.id = issues.assigned_to_id"
+			+ " left join users authors on authors.id = issues.author_id"
+			+ " left join versions on versions.id = issues.fixed_version_id"
+			+ " left join issue_categories on issue_categories.id = issues.category_id";
+
+	private static final String COLUMNS = "issues.id, issues.project_id, projects.name project_name, projects.identifier,"
+			+ " issues.tracker_id, trackers.name tracker_name, issues.status_id, issue_statuses.name status_name,"
+			+ " issue_statuses.is_closed, issues.priority_id, enumerations.name priority_name, issues.subject,"
+			+ " issues.assigned_to_id, users.type assignee_type, users.firstname assignee_first, users.lastname assignee_last,"
+			+ " users.login assignee_login, issues.author_id, authors.firstname author_first, authors.lastname author_last,"
+			+ " authors.login author_login, issues.fixed_version_id, versions.name version_name, issues.category_id,"
+			+ " issue_categories.name category_name, issues.start_date, issues.due_date, issues.done_ratio, issues.estimated_hours,"
+			+ " issues.is_private, issues.parent_id, issues.created_on, issues.updated_on, issues.closed_on";
+
+	private final Database db;
+	private final SettingsRepository settings;
+
+	public IssueQueryService(Database db, SettingsRepository settings) {
+		this.db = Objects.requireNonNull(db, "db");
+		this.settings = Objects.requireNonNull(settings, "settings");
+	}
+
+	/** The page of issues and the total count. */
+	public Result run(IssueQuery query, AccessControl access, QueryContext ctx) {
+		SqlFragment where = where(query, access, ctx);
+		long total = db.queryOne(where.toSql("select count(*)" + FROM + " where"), r -> r.getLong(1)).orElse(0L);
+		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query.sort()))
+				.append("limit ? offset ?", query.perPage(), (long) (query.page() - 1) * query.perPage());
+		List<Row> rows = db.queryList(sql, IssueQueryService::row);
+		return new Result(rows, total, query.page(), query.perPage());
+	}
+
+	/** All matching ids in order (tests, exports). */
+	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
+		return db.queryList(where(query, access, ctx).toSql("select issues.id" + FROM + " where")
+				.append("order by " + orderBy(query.sort())), r -> r.getLong(1));
+	}
+
+	SqlFragment where(IssueQuery query, AccessControl access, QueryContext ctx) {
+		List<SqlFragment> parts = new ArrayList<>();
+		parts.add(access.issueVisibleCondition());
+		Filter subproject = null;
+		for (Filter f : query.filters()) {
+			if (f.field().equals("subproject_id")) {
+				subproject = f;
+				continue;
+			}
+			SqlFragment s = filter(f, ctx, access);
+			if (s != null) {
+				parts.add(s);
+			}
+		}
+		SqlFragment projectStatement = projectStatement(query.projectId(), subproject);
+		if (projectStatement != null) {
+			parts.add(projectStatement);
+		}
+		return SqlFragment.join("AND", parts);
+	}
+
+	// ---- project ---------------------------------------------------------------------------
+
+	/** Redmine's {@code Query#project_statement}. */
+	private SqlFragment projectStatement(Long projectId, Filter subproject) {
+		if (projectId == null) {
+			return null;
+		}
+		Project p = new ProjectRepository(db).findById(projectId).orElseThrow();
+		List<Long> descendants = db.queryList(PreparedSql.of("select id from projects where lft > ? and rgt < ? and status <> ?",
+				p.lft(), p.rgt(), AccessControl.PROJECT_ARCHIVED), r -> r.getLong(1));
+		SqlFragment tree = SqlFragment.of("projects.lft >= ? AND projects.rgt <= ?", p.lft(), p.rgt());
+		if (descendants.isEmpty()) {
+			return SqlFragment.of("projects.id = ?", p.id());
+		}
+		if (subproject != null && !subproject.values().isEmpty()) {
+			List<Long> selected = longs(subproject.values());
+			switch (subproject.operator()) {
+				case "=" -> {
+					Set<Long> ids = new LinkedHashSet<>();
+					ids.add(p.id());
+					ids.addAll(selected);
+					return SqlFragment.in("projects.id", ids);
+				}
+				case "!" -> {
+					Set<Long> ids = new LinkedHashSet<>();
+					ids.add(p.id());
+					ids.addAll(descendants);
+					ids.removeAll(selected);
+					return SqlFragment.in("projects.id", ids);
+				}
+				case "!*" -> {
+					return SqlFragment.of("projects.id = ?", p.id());
+				}
+				default -> {
+					return tree;
+				}
+			}
+		}
+		if (subproject != null && "!*".equals(subproject.operator())) {
+			return SqlFragment.of("projects.id = ?", p.id());
+		}
+		if (subproject != null) {
+			return tree;
+		}
+		return settings.getInt("display_subprojects_issues", 1) == 1 ? tree : SqlFragment.of("projects.id = ?", p.id());
+	}
+
+	// ---- filters ---------------------------------------------------------------------------
+
+	private SqlFragment filter(Filter f, QueryContext ctx, AccessControl access) {
+		FieldDef def = FIELDS.get(f.field());
+		if (def == null) {
+			throw new UnsupportedFilterException("filter " + f.field());
+		}
+		List<String> v = new ArrayList<>(f.values());
+		// Redmine skips a filter without values (status "o" is stored with [""])
+		if (v.isEmpty()) {
+			return null;
+		}
+		if (Set.of("assigned_to_id", "author_id", "watcher_id", "updated_by").contains(f.field())) {
+			if (v.remove("me")) {
+				if (ctx.userId() != null) {
+					v.add(String.valueOf(ctx.userId()));
+					if (f.field().equals("assigned_to_id") || f.field().equals("watcher_id")) {
+						ctx.groupIds().forEach(g -> v.add(String.valueOf(g)));
+					}
+				} else {
+					v.add("0");
+				}
+			}
+		}
+		if (f.field().equals("project_id") && v.remove("mine")) {
+			access.memberProjectIds().forEach(id -> v.add(String.valueOf(id)));
+		}
+		String col = def.column();
+		String op = f.operator();
+		return switch (def.type()) {
+			case STATUS -> switch (op) {
+				case "o" -> SqlFragment.of("issues.status_id IN (SELECT id FROM issue_statuses WHERE is_closed = ?)", false);
+				case "c" -> SqlFragment.of("issues.status_id IN (SELECT id FROM issue_statuses WHERE is_closed = ?)", true);
+				case "*" -> SqlFragment.of(col + " IS NOT NULL");
+				default -> listFilter(col, op, v, f);
+			};
+			case LIST, LIST_OPTIONAL -> switch (op) {
+				case "*" -> SqlFragment.of(col + " IS NOT NULL");
+				case "!*" -> SqlFragment.of(col + " IS NULL");
+				default -> listFilter(col, op, v, f);
+			};
+			case TEXT -> textFilter(col, op, v.get(0));
+			case DATE -> dateFilter(col, op, v, ctx, f);
+			case INTEGER, HOUR -> numberFilter(col, op, v, def.type(), f);
+			case WATCHER -> watcherFilter(op, v, ctx, access, f);
+			case UPDATED_BY -> updatedByFilter(op, v, access, f);
+		};
+	}
+
+	private static SqlFragment listFilter(String col, String op, List<String> v, Filter f) {
+		List<Object> values = new ArrayList<>();
+		for (String s : v) {
+			values.add(s.matches("-?\\d{1,18}") ? (Object) Long.parseLong(s) : s);
+		}
+		return switch (op) {
+			case "=" -> inValues(col, values);
+			case "!" -> values.isEmpty() ? SqlFragment.of("1=1")
+					: new SqlFragment("(" + col + " IS NULL OR " + inValues(col, values).sql().replace(" IN (", " NOT IN (") + ")",
+							values);
+			default -> throw new UnsupportedFilterException("operator " + op + " for " + f.field());
+		};
+	}
+
+	private static SqlFragment inValues(String col, List<Object> values) {
+		if (values.isEmpty()) {
+			return SqlFragment.of("1=0");
+		}
+		return new SqlFragment(col + " IN (" + String.join(", ", java.util.Collections.nCopies(values.size(), "?")) + ")", values);
+	}
+
+	/**
+	 * Redmine's {@code sql_for_watcher_id_field}: "me" (the user, its groups, or 0) needs no
+	 * permission; other watchers only where the user may view watchers.
+	 */
+	private static SqlFragment watcherFilter(String op, List<String> v, QueryContext ctx, AccessControl access, Filter f) {
+		if (!op.equals("=") && !op.equals("!")) {
+			throw new UnsupportedFilterException("operator " + op + " for watcher_id");
+		}
+		Set<Long> meIds = new LinkedHashSet<>();
+		meIds.add(0L);
+		if (ctx.userId() != null) {
+			meIds.add(ctx.userId());
+		}
+		meIds.addAll(ctx.groupIds());
+		List<Object> me = new ArrayList<>();
+		List<Object> others = new ArrayList<>();
+		for (Long id : longs(v)) {
+			(meIds.contains(id) ? me : others).add(id);
+		}
+		SqlFragment sub;
+		if (!others.isEmpty()) {
+			SqlFragment perm = access.projectCondition("view_issue_watchers");
+			SqlFragment meIn = inValues("watchers.user_id", me);
+			SqlFragment othersIn = inValues("watchers.user_id", others);
+			List<Object> args = new ArrayList<>(meIn.args());
+			args.addAll(perm.args());
+			args.addAll(othersIn.args());
+			sub = new SqlFragment("SELECT issues.id FROM issues INNER JOIN watchers ON issues.id = watchers.watchable_id"
+					+ " AND watchers.watchable_type = 'Issue' LEFT OUTER JOIN projects ON projects.id = issues.project_id"
+					+ " WHERE (" + meIn.sql() + ") OR (" + perm.sql() + " AND " + othersIn.sql() + ")", args);
+		} else {
+			SqlFragment meIn = inValues("watchers.user_id", me);
+			sub = new SqlFragment("SELECT watchers.watchable_id FROM watchers WHERE watchers.watchable_type = 'Issue' AND "
+					+ meIn.sql(), meIn.args());
+		}
+		return new SqlFragment("issues.id " + (op.equals("=") ? "IN" : "NOT IN") + " (" + sub.sql() + ")", sub.args());
+	}
+
+	/**
+	 * Redmine's {@code sql_for_updated_by_field}: a journal of the issue by one of the users,
+	 * whose notes the user may see.
+	 */
+	private static SqlFragment updatedByFilter(String op, List<String> v, AccessControl access, Filter f) {
+		if (!op.equals("=") && !op.equals("!")) {
+			throw new UnsupportedFilterException("operator " + op + " for updated_by");
+		}
+		List<Object> ids = new ArrayList<>(longs(v));
+		SqlFragment in = inValues("journals.user_id", ids);
+		SqlFragment notes = access.projectCondition("view_private_notes", true);
+		Long uid = access.userIdForConditions();
+		List<Object> args = new ArrayList<>(in.args());
+		args.add(false);
+		args.add(uid == null ? -1L : uid);
+		args.addAll(notes.args());
+		return new SqlFragment((op.equals("!") ? "NOT " : "") + "EXISTS (SELECT 1 FROM journals WHERE journals.journalized_type = 'Issue'"
+				+ " AND journals.journalized_id = issues.id AND (" + in.sql() + ") AND (journals.private_notes = ?"
+				+ " OR journals.user_id = ? OR (" + notes.sql() + ")))", args);
+	}
+
+	/** Redmine's tokenizer: quoted phrases, at least 2 characters (1 for kanji), unique, at most 5. */
+	static List<String> tokens(String value) {
+		List<String> tokens = new ArrayList<>();
+		Matcher m = Pattern.compile("\"[^\"]+\"|[^\\p{Zs}]+").matcher(value == null ? "" : value);
+		while (m.find()) {
+			String t = m.group().replaceAll("\\A\"\\p{Zs}*|\\p{Zs}*\"\\z", "");
+			if (!tokens.contains(t) && (t.codePointCount(0, t.length()) > 1 || t.matches(".*\\p{IsHan}.*"))) {
+				tokens.add(t);
+			}
+		}
+		if (tokens.size() > 5) {
+			tokens = tokens.subList(0, 5);
+		}
+		return tokens.isEmpty() ? List.of(value == null ? "" : value) : tokens;
+	}
+
+	private static String like(String s) {
+		return s.replace("!", "!!").replace("%", "!%").replace("_", "!_").toLowerCase(java.util.Locale.ROOT);
+	}
+
+	private static SqlFragment textFilter(String col, String op, String value) {
+		String lower = "lower(" + col + ")";
+		return switch (op) {
+			case "*" -> SqlFragment.of(col + " IS NOT NULL AND " + col + " <> ''");
+			case "!*" -> SqlFragment.of(col + " IS NULL OR " + col + " = ''");
+			case "~", "*~", "!~", "^", "$" -> {
+				List<SqlFragment> parts = new ArrayList<>();
+				for (String t : tokens(value)) {
+					String pattern = switch (op) {
+						case "^" -> like(t) + "%";
+						case "$" -> "%" + like(t);
+						default -> "%" + like(t) + "%";
+					};
+					parts.add(SqlFragment.of(lower + (op.equals("!~") ? " NOT LIKE ?" : " LIKE ?") + " ESCAPE '!'", pattern));
+				}
+				String joiner = op.equals("~") || op.equals("!~") ? "AND" : "OR";
+				yield SqlFragment.join(joiner, parts);
+			}
+			default -> throw new UnsupportedFilterException("operator " + op + " for text");
+		};
+	}
+
+	private static SqlFragment numberFilter(String col, String op, List<String> v, Type type, Filter f) {
+		return switch (op) {
+			case "*" -> SqlFragment.of(col + " IS NOT NULL");
+			case "!*" -> SqlFragment.of(col + " IS NULL");
+			case "=" -> {
+				if (type == Type.INTEGER) {
+					List<Object> ints = new ArrayList<>();
+					Matcher m = Pattern.compile("[+-]?\\d+").matcher(v.get(0));
+					while (m.find()) {
+						ints.add(Long.parseLong(m.group()));
+					}
+					yield ints.isEmpty() ? SqlFragment.of("1=0") : inValues(col, ints);
+				}
+				double d = toF(v.get(0));
+				yield SqlFragment.of(col + " BETWEEN ? AND ?", BigDecimal.valueOf(d - 1e-5), BigDecimal.valueOf(d + 1e-5));
+			}
+			case ">=" -> SqlFragment.of(col + " >= ?", BigDecimal.valueOf(toF(v.get(0))));
+			case "<=" -> SqlFragment.of(col + " <= ?", BigDecimal.valueOf(toF(v.get(0))));
+			case "><" -> SqlFragment.of(col + " BETWEEN ? AND ?", BigDecimal.valueOf(toF(v.get(0))),
+					BigDecimal.valueOf(toF(v.size() > 1 ? v.get(1) : "")));
+			default -> throw new UnsupportedFilterException("operator " + op + " for " + f.field());
+		};
+	}
+
+	/** Ruby's {@code map(&:to_i)}. */
+	private static List<Long> longs(List<String> values) {
+		List<Long> out = new ArrayList<>();
+		for (String s : values) {
+			Matcher m = Pattern.compile("^\\s*[+-]?\\d+").matcher(s);
+			out.add(m.find() ? Long.parseLong(m.group().strip()) : 0L);
+		}
+		return out;
+	}
+
+	/** Ruby's {@code to_f}: the leading number, else 0. */
+	private static double toF(String s) {
+		Matcher m = Pattern.compile("^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?").matcher(s == null ? "" : s);
+		return m.find() ? Double.parseDouble(m.group().strip()) : 0;
+	}
+
+	// ---- dates -----------------------------------------------------------------------------
+
+	private SqlFragment dateFilter(String col, String op, List<String> v, QueryContext ctx, Filter f) {
+		LocalDate today = ctx.today();
+		return switch (op) {
+			case "*" -> SqlFragment.of(col + " IS NOT NULL");
+			case "!*" -> SqlFragment.of(col + " IS NULL");
+			case "=" -> dateClause(col, parse(v, 0), parse(v, 0), ctx);
+			case ">=" -> dateClause(col, parse(v, 0), null, ctx);
+			case "<=" -> dateClause(col, null, parse(v, 0), ctx);
+			case "><" -> dateClause(col, parse(v, 0), parse(v, 1), ctx);
+			case "><t-" -> relative(col, -n(v), 0, ctx);
+			case ">t-" -> relative(col, -n(v), null, ctx);
+			case "<t-" -> relative(col, null, -n(v), ctx);
+			case "t-" -> relative(col, -n(v), -n(v), ctx);
+			case "><t+" -> relative(col, 0, n(v), ctx);
+			case ">t+" -> relative(col, n(v), null, ctx);
+			case "<t+" -> relative(col, null, n(v), ctx);
+			case "t+" -> relative(col, n(v), n(v), ctx);
+			case "t" -> relative(col, 0, 0, ctx);
+			case "ld" -> relative(col, -1, -1, ctx);
+			case "nd" -> relative(col, 1, 1, ctx);
+			case "w" -> relative(col, -daysAgo(ctx), -daysAgo(ctx) + 6, ctx);
+			case "lw" -> relative(col, -daysAgo(ctx) - 7, -daysAgo(ctx) - 1, ctx);
+			case "l2w" -> relative(col, -daysAgo(ctx) - 14, -daysAgo(ctx) - 1, ctx);
+			case "nw" -> relative(col, -daysAgo(ctx) + 7, -daysAgo(ctx) + 13, ctx);
+			case "m" -> dateClause(col, today.withDayOfMonth(1), today.withDayOfMonth(today.lengthOfMonth()), ctx);
+			case "lm" -> {
+				LocalDate d = today.minusMonths(1);
+				yield dateClause(col, d.withDayOfMonth(1), d.withDayOfMonth(d.lengthOfMonth()), ctx);
+			}
+			case "nm" -> {
+				LocalDate d = today.plusMonths(1);
+				yield dateClause(col, d.withDayOfMonth(1), d.withDayOfMonth(d.lengthOfMonth()), ctx);
+			}
+			case "y" -> dateClause(col, today.withDayOfYear(1), today.withDayOfYear(today.lengthOfYear()), ctx);
+			default -> throw new UnsupportedFilterException("operator " + op + " for " + f.field());
+		};
+	}
+
+	private static int daysAgo(QueryContext ctx) {
+		int dayOfWeek = ctx.today().getDayOfWeek().getValue(); // cwday: Monday 1 .. Sunday 7
+		int first = ctx.firstDayOfWeek();
+		return dayOfWeek >= first ? dayOfWeek - first : dayOfWeek + 7 - first;
+	}
+
+	/** Ruby's {@code to_i} of the first value. */
+	private static int n(List<String> v) {
+		Matcher m = Pattern.compile("^\\s*[+-]?\\d+").matcher(v.isEmpty() ? "" : v.get(0));
+		return m.find() ? Integer.parseInt(m.group().strip()) : 0;
+	}
+
+	private SqlFragment relative(String col, Integer from, Integer to, QueryContext ctx) {
+		return dateClause(col, from == null ? null : ctx.today().plusDays(from), to == null ? null : ctx.today().plusDays(to), ctx);
+	}
+
+	/** A filter value: a date, or a date and time (Redmine's {@code parse_date}); null when not readable. */
+	private static Object parse(List<String> v, int i) {
+		if (v.size() <= i) {
+			return null;
+		}
+		String s = v.get(i).strip();
+		try {
+			if (s.matches("\\d{4}-\\d{2}-\\d{2}")) {
+				return LocalDate.parse(s);
+			}
+			if (s.matches("\\d{4}-\\d{2}-\\d{2}T.*")) {
+				return java.time.OffsetDateTime.parse(s).toInstant();
+			}
+		} catch (DateTimeParseException e) {
+			return null;
+		}
+		return null;
+	}
+
+	/**
+	 * Redmine's {@code date_clause}: {@code col > end of the day before "from"} and
+	 * {@code col <= end of "to"}, both in the user's time zone, compared in UTC. Redmine compares
+	 * date columns the same way.
+	 */
+	private static SqlFragment dateClause(String col, Object from, Object to, QueryContext ctx) {
+		List<String> sql = new ArrayList<>();
+		List<Object> args = new ArrayList<>();
+		if (from != null) {
+			Instant f = from instanceof LocalDate d ? endOfDay(d.minusDays(1), ctx) : ((Instant) from).minusSeconds(1);
+			sql.add(col + " > ?");
+			args.add(LocalDateTime.ofInstant(f, ZoneOffset.UTC));
+		}
+		if (to != null) {
+			Instant t = to instanceof LocalDate d ? endOfDay(d, ctx) : (Instant) to;
+			sql.add(col + " <= ?");
+			args.add(LocalDateTime.ofInstant(t, ZoneOffset.UTC));
+		}
+		if (sql.isEmpty()) {
+			return null;
+		}
+		return new SqlFragment(String.join(" AND ", sql), args);
+	}
+
+	private static Instant endOfDay(LocalDate d, QueryContext ctx) {
+		return d.atTime(LocalTime.of(23, 59, 59, 999_999_000)).atZone(ctx.zone()).toInstant();
+	}
+
+	// ---- sort ------------------------------------------------------------------------------
+
+	/** The sort criteria, then {@code issues.id DESC} unless the issue id is already sorted on. */
+	static String orderBy(List<Sort> sort) {
+		List<String> parts = new ArrayList<>();
+		boolean hasId = false;
+		for (Sort s : sort) {
+			List<String> exprs = SORTS.get(s.column());
+			if (exprs == null) {
+				continue; // Redmine ignores unknown columns
+			}
+			for (String e : exprs) {
+				if (e.endsWith(" ASC")) {
+					parts.add(e);
+				} else {
+					parts.add(e + (s.desc() ? " DESC" : " ASC"));
+				}
+				if (e.equals("issues.id")) {
+					hasId = true;
+				}
+			}
+		}
+		if (!hasId) {
+			parts.add("issues.id DESC");
+		}
+		return String.join(", ", parts);
+	}
+
+	public static boolean sortable(String column) {
+		return SORTS.containsKey(column);
+	}
+
+	public static boolean filterable(String field) {
+		return FIELDS.containsKey(field) || field.equals("subproject_id");
+	}
+
+	// ---- rows ------------------------------------------------------------------------------
+
+	private static Row row(org.tamacat.sql.Row r) throws java.sql.SQLException {
+		return new Row(r.getLong("id"), r.getLong("project_id"), r.getString("project_name"), r.getString("identifier"),
+				r.getLong("tracker_id"), r.getString("tracker_name"), r.getLong("status_id"), r.getString("status_name"),
+				r.getBoolean("is_closed"), r.getLong("priority_id"), r.getString("priority_name"), r.getString("subject"),
+				r.getNullableLong("assigned_to_id"), principalName(r, "assignee"), r.getNullableLong("author_id"),
+				userName(r.getString("author_first"), r.getString("author_last"), r.getString("author_login")),
+				r.getNullableLong("fixed_version_id"), r.getString("version_name"), r.getNullableLong("category_id"),
+				r.getString("category_name"), r.getLocalDate("start_date"), r.getLocalDate("due_date"),
+				r.getNullableInt("done_ratio"), r.getBigDecimal("estimated_hours"), r.getBoolean("is_private"),
+				r.getNullableLong("parent_id"), r.getInstant("created_on"), r.getInstant("updated_on"), r.getInstant("closed_on"));
+	}
+
+	private static String principalName(org.tamacat.sql.Row r, String prefix) throws java.sql.SQLException {
+		String type = r.getString(prefix + "_type");
+		if (type == null) {
+			return null;
+		}
+		if (!"User".equals(type)) {
+			return r.getString(prefix + "_last"); // a group's name
+		}
+		return userName(r.getString(prefix + "_first"), r.getString(prefix + "_last"), r.getString(prefix + "_login"));
+	}
+
+	/** "Firstname Lastname" (default {@code user_format}). */
+	private static String userName(String first, String last, String login) {
+		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
+		return n.isEmpty() ? login : n;
+	}
+
+	/** Used by the sort test and the API: the default columns ({@code issue_list_default_columns}). */
+	public static final List<String> DEFAULT_COLUMNS = List.of("tracker", "status", "priority", "subject", "assigned_to", "updated_on");
+
+}

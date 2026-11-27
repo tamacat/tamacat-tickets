@@ -82,6 +82,11 @@ public final class Row {
 		return t == null ? null : t.toInstant(ZoneOffset.UTC);
 	}
 
+	/** A date column, without a time zone (java.sql.Date would shift it by the JVM's zone). */
+	public java.time.LocalDate getLocalDate(String column) throws SQLException {
+		return rs.getObject(column, java.time.LocalDate.class);
+	}
+
 	/** For integer columns holding seconds since the epoch. */
 	public Instant getEpochSecond(String column) throws SQLException {
 		long v = rs.getLong(column);

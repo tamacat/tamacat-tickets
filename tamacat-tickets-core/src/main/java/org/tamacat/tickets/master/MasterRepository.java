@@ -148,9 +148,9 @@ public final class MasterRepository {
 	}
 
 	private static Version version(Row r) throws SQLException {
-		java.sql.Date d = r.resultSet().getDate("effective_date");
+		java.time.LocalDate d = r.getLocalDate("effective_date");
 		return new Version(r.getLong("id"), r.getLong("project_id"), r.getString("name"), r.getString("description"),
-				d == null ? null : d.toLocalDate(), r.getInstant("created_on"), r.getInstant("updated_on"),
+				d, r.getInstant("created_on"), r.getInstant("updated_on"),
 				r.getString("wiki_page_title"), r.getString("status"), r.getString("sharing"));
 	}
 

@@ -28,7 +28,7 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login", "/my/password", "/projects", "/projects/*" })
+@WebServlet(urlPatterns = { "", "/login", "/my/password", "/projects", "/projects/*", "/issues" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -42,7 +42,9 @@ public class PageServlet extends HttpServlet {
 			"/login", new PageDef("login", "login.title"),
 			"/my/password", new PageDef("password", "password.title"),
 			"/projects", new PageDef("projects", "nav.projects"),
-			"/projects/*", new PageDef("project", "nav.projects"));
+			"/projects/*", new PageDef("project", "nav.projects"),
+			"/issues", new PageDef("issues", "nav.issues"),
+			"/projects/*/issues", new PageDef("issues", "nav.issues"));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -52,7 +54,8 @@ public class PageServlet extends HttpServlet {
 		if (path.equals("/projects") && info != null && !info.equals("/")) {
 			// /projects/{identifier}: the overview of a project the user may see (P1 adds the pages under it)
 			String[] seg = info.substring(1).split("/");
-			if (seg.length != 1) {
+			boolean issues = seg.length == 2 && seg[1].equals("issues");
+			if (seg.length != 1 && !issues) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -67,7 +70,11 @@ public class PageServlet extends HttpServlet {
 				res.sendError(HttpServletResponse.SC_FORBIDDEN);
 				return;
 			}
-			path = "/projects/*";
+			path = issues ? "/projects/*/issues" : "/projects/*";
+		}
+		if (path.equals("/issues") && info != null && !info.equals("/")) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND); // /issues/{id} comes with T-105
+			return;
 		}
 		PageDef page = PAGES.get(path);
 		if (page == null) {

@@ -143,6 +143,7 @@ final class JdbcExecutor {
 				case Boolean b -> ps.setBoolean(pos, b);
 				case Timestamp t -> ps.setTimestamp(pos, t);
 				case LocalDateTime t -> ps.setObject(pos, t, Types.TIMESTAMP);
+				case java.time.LocalDate d -> ps.setObject(pos, d, Types.DATE);
 				case Date d -> ps.setDate(pos, d);
 				case byte[] b -> ps.setBytes(pos, b);
 				default -> throw new InvalidParameterException("Unsupported bind type: " + v.value().getClass().getName());

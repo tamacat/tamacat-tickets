@@ -43,7 +43,7 @@ public record BindValue(Object value, int sqlType) {
 	private static boolean isSupported(Object v) {
 		return v instanceof String || v instanceof Long || v instanceof Integer || v instanceof Short
 				|| v instanceof BigDecimal || v instanceof Boolean || v instanceof Timestamp || v instanceof LocalDateTime
-				|| v instanceof Date || v instanceof byte[];
+				|| v instanceof LocalDate || v instanceof Date || v instanceof byte[];
 	}
 
 	public static BindValue of(String value) {
@@ -76,7 +76,7 @@ public record BindValue(Object value, int sqlType) {
 	}
 
 	public static BindValue of(LocalDate value) {
-		return new BindValue(Date.valueOf(Objects.requireNonNull(value, "value")), Types.DATE);
+		return new BindValue(Objects.requireNonNull(value, "value"), Types.DATE); // no time zone: java.sql.Date would shift it
 	}
 
 	public static BindValue of(byte[] value) {
