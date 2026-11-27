@@ -48,3 +48,4 @@ db.inTransaction(tx -> {
 
 - `H2Dialect` を追加（`jdbc:h2:` の URL で選ばれる）。H2 には名前付きセッションロック（`GET_LOCK`）がないため、`tryLock` / `releaseLock` は常に成功を返す（H2 は単一プロセスの組み込み利用に限る）。
 - Zabbix 固有のコメント・例を一般的なものに書き換えた。
+- `Instant` は UTC の `LocalDateTime` としてバインドし、読むときも UTC の値として読む（`setTimestamp` は JVM の既定タイムゾーンで変換し、H2 はその値をそのまま保存するため）。Redmine は日時を UTC の値で保存する（COMPATIBILITY.md 2.1）。

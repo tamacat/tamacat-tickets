@@ -41,6 +41,22 @@ MSYS_NO_PATHCONV=1 podman exec -e RAILS_ENV=production -e SECRET_KEY_BASE=devsec
   redmine70 bin/rails runner /tmp/sample-data.rb
 ```
 
+## 新規 DB の正解データ（T-004）
+初期データの正解は、同じ MySQL に空の DB を作り、**`db/schema.rb` を退避してから**マイグレーションと `load_default_data` を実行して作る（Rails 8.1 は `schema.rb` があると空の DB にスキーマを読み込むだけで、マイグレーションが作る行ができない。COMPATIBILITY.md 3）。
+
+```bash
+export MSYS_NO_PATHCONV=1
+podman exec redmine70 sh -c 'cp -p db/schema.rb /tmp/schema.rb.bak'
+for l in en ja; do
+  podman exec redmine70-db mysql -uroot -prootpw -e "create database ref_$l character set utf8mb4 collate utf8mb4_0900_ai_ci"
+  podman exec redmine70 sh -c 'mv db/schema.rb db/schema.rb.aside 2>/dev/null; true'
+  podman exec -e RAILS_ENV=production -e SECRET_KEY_BASE=devsecretdevsecretdevsecretdevsecret     -e DATABASE_URL="mysql2://root:rootpw@redmine70-db:3306/ref_$l" -e REDMINE_LANG=$l redmine70     sh -c 'bundle exec rake db:migrate && bundle exec rake redmine:load_default_data'
+done
+podman exec redmine70 sh -c 'cp -p /tmp/schema.rb.bak db/schema.rb; rm -f db/schema.rb.aside'
+```
+
+tamacat-tickets で作った DB（`InitDatabaseCommand`、ルートの README.md）と比べる：スキーマは `mysqldump --no-data` が参照 DDL と一致、行は `mysqldump --no-create-info --skip-extended-insert` の日時・admin の salt / hashed_password を正規化して一致（2026-11-28、ja で 512 行）。作った DB は Redmine 7.0.3 で開けて（`needs_migration? = false`）、admin でログインでき、プロジェクトとチケットを作れた。
+
 ## 確認に使ったコマンド
 ```bash
 # テーブル定義

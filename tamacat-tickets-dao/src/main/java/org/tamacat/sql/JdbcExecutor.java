@@ -12,6 +12,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.tamacat.dao.BindValue;
@@ -140,6 +142,7 @@ final class JdbcExecutor {
 				case BigDecimal d -> ps.setBigDecimal(pos, d);
 				case Boolean b -> ps.setBoolean(pos, b);
 				case Timestamp t -> ps.setTimestamp(pos, t);
+				case LocalDateTime t -> ps.setObject(pos, t, Types.TIMESTAMP);
 				case Date d -> ps.setDate(pos, d);
 				case byte[] b -> ps.setBytes(pos, b);
 				default -> throw new InvalidParameterException("Unsupported bind type: " + v.value().getClass().getName());

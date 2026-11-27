@@ -13,7 +13,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | モジュール | 役割 |
 |---|---|
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
-| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`） |
+| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`） |
 
 ## ビルド
 
@@ -43,3 +43,15 @@ mvn -Psbom -DskipTests package   # target/bom.json（CycloneDX SBOM）
 
 - MySQL では、URL に関わらずセッションのタイムゾーンを UTC に固定し、`LOAD DATA LOCAL`・複数文・自動デシリアライズを無効にする。
 - H2 では、`MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;TIME ZONE=UTC` を URL に足す（URL に同じ設定があればそちらを使う）。
+
+## 新しい DB を作る
+
+Redmine 7.0.3 の新規インストールと同じテーブル（60）・`schema_migrations`（327 件）・初期データ（英語 / 日本語）を空の DB に作る。作った DB は Redmine 7.0.3 でもそのまま使える。テーブルがある DB には何もしない。
+
+```
+mvn install -DskipTests
+TTKT_DB_URL=jdbc:h2:file:./data/tickets TTKT_DB_USER=sa   mvn -pl tamacat-tickets-core exec:java -Dexec.args="--lang=ja"
+```
+
+- MySQL では先に空の DB を作っておく（`create database tickets character set utf8mb4 collate utf8mb4_0900_ai_ci`）。
+- admin のパスワードは `TTKT_ADMIN_PASSWORD(_FILE)`。指定がなければ Redmine と同じ `admin`。どちらでも初回ログインで変更を求める。

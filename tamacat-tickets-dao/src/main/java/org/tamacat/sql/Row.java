@@ -7,8 +7,9 @@ package org.tamacat.sql;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 /**
  * Typed, null-aware access to the current row of a {@link ResultSet}.
@@ -75,9 +76,10 @@ public final class Row {
 		return rs.getBigDecimal(column);
 	}
 
+	/** A date-time column read as a UTC wall-clock value (the inverse of {@code BindValue.of(Instant)}). */
 	public Instant getInstant(String column) throws SQLException {
-		Timestamp ts = rs.getTimestamp(column);
-		return ts == null ? null : ts.toInstant();
+		LocalDateTime t = rs.getObject(column, LocalDateTime.class);
+		return t == null ? null : t.toInstant(ZoneOffset.UTC);
 	}
 
 	/** For integer columns holding seconds since the epoch. */

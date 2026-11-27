@@ -64,19 +64,26 @@ Redmine 7.0.3 の検証環境（podman、MySQL 8.4）で 2026-11-27 に確認し
 
 ## 3. 組み込みデータ（初期データ投入直後、確認済み）
 
+`rake db:migrate`（マイグレーションが作るもの）と `rake redmine:load_default_data`（言語別）の後に DB にある行。英語と日本語の 2 つの新規 DB を作って比べたところ、**違いは表示名（28 個）だけ**で、ID・権限・ワークフロー・YAML は同じだった（2026-11-27）。tamacat-tickets はこの 185 行を同梱して投入する（`tamacat-tickets-core` の `db/redmine/7.0.3/default-data.sql`、ROADMAP T-004）。
+
 | 項目 | 内容 |
 |---|---|
-| `users` id=1 | `admin`（`must_change_passwd = 1`） |
+| `users` id=1 | `admin`（"Redmine" "Admin"、パスワード `admin`、`must_change_passwd = 1`、`mail_notification = all`）。マイグレーションが作る |
+| `email_addresses` | admin の `admin@dummy.invalid`（`is_default = 1`、`notify = 1`） |
 | `users` id=2〜4 | `GroupAnonymous`（lastname "Anonymous users"）、`GroupNonMember`（"Non member users"）、`AnonymousUser`（"Anonymous"、status=0） |
-| `roles` id=1 / 2 | 組み込みロール `Non member`（builtin=1）、`Anonymous`（builtin=2）。名前は英語のまま |
+| `roles` id=1 / 2 | 組み込みロール `Non member`（builtin=1）、`Anonymous`（builtin=2）。`position = 0`。名前は英語のまま。マイグレーションが作る |
 | `roles` id=3〜5 | 管理者・開発者・報告者（`load_default_data` の言語で名前が変わる） |
 | `trackers` | 3（バグ・機能・サポート） |
 | `issue_statuses` | 6 |
 | `workflows` | 144 行（トラッカー × ロール × 遷移） |
-| `queries` | 既定の公開クエリ 7 件（`user_id = 0`、`visibility = 2`） |
-| `settings` | `text_formatting = common_mark`、`default_notification_option` など、既定値と違うものだけ行がある |
+| `enumerations` | 優先度 5（`position_name`：lowest / default / high3 / high2 / highest、既定は「通常」）、文書カテゴリ 2、作業分類 2 |
+| `queries` | 既定の公開クエリ 7 件（`user_id = 0`、`visibility = 2`）。日本語でも id=6 は "My bookmarks" のまま |
+| `settings` | 5 行。マイグレーションが入れる `default_notification_option = only_assigned`、`text_formatting = common_mark`、`wiki_tablesort_enabled = 0`、`default_issue_start_date_to_creation_date = 0`（`updated_on` は NULL）と、`load_default_data` が入れる `default_projects_tracker_ids`（YAML） |
+| `ar_internal_metadata` | `environment = production` の 1 行 |
 
 組み込みユーザー・ロールは ID ではなく `type` / `builtin` で探す。
+
+- **注意（Rails 8.1）**：`db/schema.rb` があると、空の DB への `rake db:migrate` はマイグレーションを実行せずにスキーマを読み込むため、admin・組み込みロール・設定の行が作られない（`schema_migrations` は 327 件そろうが、`ar_internal_metadata` に `schema_sha1` が増える）。公式イメージは初回起動後に `schema.rb` を残すので、正解データを作るときは `schema.rb` を退避する（[reference/README.md](reference/README.md)）。
 
 ---
 

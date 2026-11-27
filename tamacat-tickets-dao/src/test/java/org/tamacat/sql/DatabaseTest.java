@@ -125,4 +125,21 @@ class DatabaseTest {
 		int released = db.withSession(s -> s.queryOne(s.dialect().releaseLock("ttkt.migration"), r -> r.getInt(1)).orElse(0));
 		assertEquals(1, released);
 	}
+
+	@Test
+	void instantsAreStoredAsUtcWallClockWhateverTheJvmTimeZone() {
+		java.util.TimeZone saved = java.util.TimeZone.getDefault();
+		java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+		try {
+			Instant t = Instant.parse("2026-11-27T12:34:56Z");
+			db.update(PreparedSql.of("insert into hosts (host, created) values (?, ?)", "tz", t));
+			assertEquals("2026-11-27 12:34:56", db.queryOne(PreparedSql.of(
+					"select formatdatetime(created, 'yyyy-MM-dd HH:mm:ss') from hosts where host = ?", "tz"),
+					r -> r.getString(1)).orElseThrow());
+			assertEquals(t, db.queryOne(PreparedSql.of("select created from hosts where host = ?", "tz"),
+					r -> r.getInstant("created")).orElseThrow());
+		} finally {
+			java.util.TimeZone.setDefault(saved);
+		}
+	}
 }
