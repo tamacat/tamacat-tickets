@@ -65,6 +65,7 @@ public final class SchemaCheck {
 		switch (status.mode()) {
 			case NORMAL -> LOG.info("[{}] {}", db.name(), status.message());
 			case READ_ONLY -> LOG.warn("[{}] {}", db.name(), status.message());
+			case EMPTY -> LOG.warn("[{}] {}", db.name(), status.message()); // fatal unless db.init creates it
 			default -> LOG.error("[{}] {}", db.name(), status.message());
 		}
 		return status;

@@ -330,6 +330,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 - 添付のローカルストレージはボリューム（`/app/files`）をマウントする。Redmine と共存するときは Redmine コンテナの `/usr/src/redmine/files` と同じボリュームを使う（UID の違いに注意。Redmine 公式イメージは UID 999）。
 - 設定：環境変数（接頭辞 `TTKT_`、仮）> 設定ファイル。主な項目：DB 接続、`TTKT_DATABASE_CIPHER_KEY(_FILE)`、ストレージ種別と各設定、SMTP、WebAuthn の RP ID。
 - ヘルスチェック：`/health`（DB、ストレージ、スキーマ検査の結果）。
+- 新しい DB の作成：`TTKT_DB_INIT`（`ja` / `en`）を設定すると、DB に Redmine のテーブルがないときだけ起動時に作る（T-010。テーブルがある DB には何もしない）。コンテナ一式は `docker/`（tickets・MySQL 8.4・共存確認用の Redmine 7.0.3）。
 - ローカル開発：H2（ファイルモード）+ ローカルストレージで `mvn` だけで起動できるようにする。互換性検証は podman で Redmine 7.0.3 + MySQL 8.4 を起動する（[reference/README.md](reference/README.md)）。
 
 ---

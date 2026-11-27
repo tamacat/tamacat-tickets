@@ -4,6 +4,8 @@
  */
 package org.tamacat.tickets.store.schema;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.config.AppConfig;
 import org.tamacat.tickets.config.DatabaseFactory;
@@ -29,6 +31,8 @@ import org.tamacat.tickets.store.migration.Migrator;
  */
 public final class RedmineDatabase implements AutoCloseable {
 
+	private static final Logger LOG = LoggerFactory.getLogger(RedmineDatabase.class);
+
 	public static final String PREFIX = "db";
 	public static final String EXTENSIONS_ENABLED = "extensions.enabled";
 
@@ -52,12 +56,30 @@ public final class RedmineDatabase implements AutoCloseable {
 		this.extensions = extensions;
 	}
 
+	/**
+	 * {@code db.init}: a language ({@code en} / {@code ja}). When set and the database has no
+	 * Redmine tables, it is created at startup like {@link InitDatabaseCommand} (admin password
+	 * from {@code admin.password(.file)}, else {@code admin}). Meant for containers; a database
+	 * that has tables is never touched.
+	 */
+	public static final String DB_INIT = "db.init";
+
 	public static RedmineDatabase open(AppConfig config) {
 		SchemaCheck check = SchemaCheck.fromConfig(config);
 		PooledDatabase pooled = DatabaseFactory.create(config, PREFIX, "redmine");
 		SchemaStatus status;
 		try {
-			status = check.check(pooled.database()).requireStartable();
+			status = check.check(pooled.database());
+			if (status.mode() == SchemaStatus.Mode.EMPTY && config.get(DB_INIT).isPresent()) {
+				String adminPassword = config.secret("admin.password").orElseGet(() -> {
+					LOG.warn("admin.password is not set: the admin password of the new database is \"admin\""
+							+ " (must be changed at first sign-in)");
+					return "admin";
+				});
+				new DatabaseInitializer(pooled.database()).initialize(config.get(DB_INIT).get(), adminPassword);
+				status = check.check(pooled.database());
+			}
+			status.requireStartable();
 		} catch (RuntimeException e) {
 			pooled.close();
 			throw e;

@@ -126,4 +126,22 @@ class SchemaCheckTest {
 			assertEquals(List.of("1-redmine_agile"), db.schemaStatus().ignored());
 		}
 	}
+
+	@Test
+	void dbInitCreatesAnEmptyDatabaseAtStartupOnly() {
+		String name = UUID.randomUUID().toString();
+		try (RedmineDatabase db = RedmineDatabase.open(h2(name, RedmineDatabase.DB_INIT, "ja", "admin.password", "Init-Pass1"))) {
+			assertEquals(Mode.NORMAL, db.schemaStatus().mode());
+			assertEquals("バグ", db.database().queryOne(PreparedSql.of("select name from trackers where id = ?", 1),
+					r -> r.getString(1)).orElseThrow());
+			var stored = new org.tamacat.tickets.user.UserRepository(db.database()).password(1).orElseThrow();
+			assertTrue(org.tamacat.tickets.security.RedminePassword.matches(stored.salt(), stored.hashedPassword(), "Init-Pass1"));
+			db.database().update(PreparedSql.of("update trackers set name = ? where id = ?", "changed", 1));
+		}
+		// a database that has tables is left alone
+		try (RedmineDatabase db = RedmineDatabase.open(h2(name, RedmineDatabase.DB_INIT, "en"))) {
+			assertEquals("changed", db.database().queryOne(PreparedSql.of("select name from trackers where id = ?", 1),
+					r -> r.getString(1)).orElseThrow());
+		}
+	}
 }

@@ -1,0 +1,93 @@
+# Development environment for tamacat-tickets. See docker/README.md.
+#
+#   mvn -B package
+#   docker compose -f docker/compose.yml up -d --build                    # tickets + MySQL
+#   docker compose -f docker/compose.yml --profile redmine up -d          # + Redmine 7.0.3 on the same DB (after the first start)
+#
+# Not for production as is: plain HTTP (cookie not Secure) and one DB user for both applications.
+name: tamacat-tickets
+
+services:
+  # ---- Redmine 7.0.3 compatible database (MySQL 8.4, the collation Redmine uses) ----
+  tickets-db:
+    image: docker.io/library/mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_DATABASE: redmine
+      MYSQL_USER: redmine
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    secrets: [db_password, mysql_root_password]
+    volumes:
+      - tickets-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # ---- tamacat-tickets (tamacat-httpd 1.7 + tickets.war) ----
+  tickets:
+    build:
+      context: ..
+      dockerfile: docker/tickets/Dockerfile
+      args:
+        HTTPD_IMAGE: ${HTTPD_IMAGE:-docker.io/tamacat/tamacat-httpd:1.7}
+    depends_on:
+      tickets-db:
+        condition: service_healthy
+    ports:
+      # keep the same port number on both sides: tamacat-httpd 1.7 corrupts the Host header
+      # ("host:8080:18090") when they differ
+      - "127.0.0.1:8080:8080"
+    environment:
+      TTKT_DB_URL: jdbc:mysql://tickets-db:3306/redmine
+      TTKT_DB_USER: redmine
+      TTKT_DB_PASSWORD_FILE: /run/secrets/db_password
+      # create the Redmine 7.0.3 tables and default data (ja / en) when the database is empty;
+      # a database that has tables is never changed
+      TTKT_DB_INIT: ${TTKT_DB_INIT:-ja}
+      # password of "admin" in the new database; must be changed at first sign-in
+      TTKT_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      # plain HTTP in development only; keep the default (true) behind TLS
+      TTKT_SESSION_COOKIE_SECURE: "false"
+      TAMACAT_LOG_FORMAT: text
+    secrets: [db_password, admin_password]
+
+  # ---- Redmine 7.0.3 on the same database (coexistence, DESIGN.md 4.6) ----
+  # Start it after tamacat-tickets has created the database (or the other way round: let Redmine
+  # create it, without TTKT_DB_INIT). Two applications creating tables at the same time collide.
+  redmine:
+    profiles: [redmine]
+    image: docker.io/library/redmine:7.0.3
+    depends_on:
+      tickets-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      REDMINE_DB_MYSQL: tickets-db
+      REDMINE_DB_DATABASE: redmine
+      REDMINE_DB_USERNAME: redmine
+      REDMINE_DB_PASSWORD_FILE: /run/secrets/db_password
+      REDMINE_SECRET_KEY_BASE_FILE: /run/secrets/redmine_secret_key_base
+    secrets: [db_password, redmine_secret_key_base]
+    volumes:
+      # attachments; tamacat-tickets will mount the same volume (T-108; UID 999 vs 65532, DESIGN.md 7)
+      - redmine-files:/usr/src/redmine/files
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  mysql_root_password:
+    file: ./secrets/mysql_root_password.txt
+  admin_password:
+    file: ./secrets/admin_password.txt
+  redmine_secret_key_base:
+    file: ./secrets/redmine_secret_key_base.txt
+
+volumes:
+  tickets-db:
+  redmine-files:

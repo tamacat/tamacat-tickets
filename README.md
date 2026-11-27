@@ -89,13 +89,17 @@ MySQL を使うテスト（`MySqlSchemaIT`）は通常のビルドでは動か�
 
 ## 動かす
 
-`tickets.war` を tamacat-httpd 1.7 の `webapps/` に置く（`/tickets/`。Redmine と同じ URL にするなら `ROOT.war`）。設定例は `docker/tickets/conf/`（コンテナ一式は T-010）。
+コンテナ一式（tamacat-tickets・MySQL 8.4・共存確認用の Redmine 7.0.3）は [docker/README.md](docker/README.md)。
 
 ```
-podman run -d --name tickets -p 127.0.0.1:8080:8080   -v ./docker/tickets/conf/url-config.xml:/app/conf/url-config.xml:ro   -v ./docker/tickets/conf/tomcat/components.xml:/app/conf/tomcat/components.xml:ro   -v ./tamacat-tickets-web/target/tickets.war:/app/webapps/tickets.war:ro   -e TTKT_DB_URL=jdbc:mysql://db:3306/redmine -e TTKT_DB_USER=redmine -e TTKT_DB_PASSWORD_FILE=/run/secrets/db   -e TTKT_SESSION_COOKIE_SECURE=false docker.io/tamacat/tamacat-httpd:1.7
+mvn -B package
+docker compose -f docker/compose.yml up -d --build      # http://127.0.0.1:8080/tickets/
 ```
+
+既存の環境では、`tickets.war` を tamacat-httpd 1.7 の `webapps/` に置く（`/tickets/`。Redmine と同じ URL にするなら `ROOT.war`）。設定例は `docker/tickets/conf/`。
 
 - `GET /tickets/health`：`{"status":"UP","readOnly":false}`
+- `TTKT_DB_INIT=ja`（または `en`）：DB が空のときだけ、起動時に Redmine 7.0.3 のテーブルと初期データを作る。
 - `TTKT_SESSION_COOKIE_SECURE=false` は HTTP で試すときだけ（既定は Secure）。セッションの Cookie は `TTKTSESSION`（Redmine とは別にサインインする）。
 - サインインは Redmine のユーザーとパスワードで行う。新しく作った DB の `admin` は初回にパスワードの変更を求められる（`/my/password`）。
 - ロックアウト（拡張）：`TTKT_SECURITY_MAX_LOGIN_FAILURES`（5）、`TTKT_SECURITY_LOCK_SECONDS`（900）、`TTKT_SECURITY_MAX_LOGIN_FAILURES_PER_IP`（20）、`TTKT_SECURITY_IP_WINDOW_SECONDS`（900）。0 で無効。
