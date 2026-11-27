@@ -3,7 +3,7 @@
 全機能を一度に実装せず、**日常業務で使う主要機能から**段階的に実装する。
 各フェーズの終わりに「Redmine 7.0.3 と同じ DB で相互に読み書きできる」ことを正解比較テストで確認してから次へ進む。
 
-- ステータス: P0 実装中（2026-11-28：T-001〜T-008 完了 ✅）
+- ステータス: P0 実装中（2026-11-28：T-001〜T-009 完了 ✅）
 - 設計: [DESIGN.md](DESIGN.md)、互換仕様: [COMPATIBILITY.md](COMPATIBILITY.md)、未決事項: [ISSUES.md](ISSUES.md)
 
 ---
@@ -35,7 +35,7 @@
 | T-006 ✅ | `ttkt_*` 拡張テーブルの簡易マイグレーション | tamacat-monitor `store/migration` |
 | T-007 ✅ | `RubyYaml`（Redmine の YAML サブセットの読み書き） | COMPATIBILITY.md 4 |
 | T-008 ✅ | Web 基盤：Filter（セキュリティヘッダ、CSRF、i18n、認証）、JSON API の土台、JSP シェル、Cloudscape UI の雛形 | tamacat-monitor-admin / -ui |
-| T-009 | 認証：Redmine 方式のパスワード、ログイン・ログアウト、`must_change_passwd`、ロックアウト（拡張） | COMPATIBILITY.md 5.1 |
+| T-009 ✅ | 認証：Redmine 方式のパスワード、ログイン・ログアウト、`must_change_passwd`、ロックアウト（拡張） | COMPATIBILITY.md 5.1 |
 | T-010 | コンテナ：Dockerfile、compose（アプリ + MySQL + 検証用 Redmine 7.0.3） | tamacat-monitor `docker/` |
 | T-011 | 正解比較テストの基盤（compat-test）：podman の Redmine 7.0.3 に対する DB 差分比較 | tamacat-monitor `GoldenMaster` |
 

@@ -152,7 +152,9 @@ class FiltersTest {
 		assertEquals(401, api.status());
 		assertTrue(api.body().contains("error.unauthenticated"));
 		Response page = run(filter(new AuthFilter()), new Request("GET", "/issues"), new Chain());
-		assertEquals("/tickets/login", page.redirect());
+		assertEquals("/tickets/login?back_url=%2Ftickets%2Fissues", page.redirect(), "back to the page after signing in");
+		assertEquals("/tickets/login", run(filter(new AuthFilter()), new Request("GET", "/"), new Chain()).redirect());
+		assertEquals("/tickets/login", run(filter(new AuthFilter()), new Request("POST", "/issues"), new Chain()).redirect());
 		for (String path : new String[] { "/login", "/api/login", "/api/logout", "/api/session/locale", "/health",
 				"/static/js/login.js" }) {
 			Chain c = new Chain();

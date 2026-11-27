@@ -20,6 +20,17 @@ interface LoginResponse {
   mustChangePassword?: boolean;
 }
 
+/**
+ * Where to go after signing in: Redmine's back_url, only when it is a path of this application
+ * (no other site, no protocol-relative or backslash tricks).
+ */
+function backUrl(): string {
+  const v = new URLSearchParams(window.location.search).get('back_url');
+  const base = boot.contextPath + '/';
+  if (v && v.startsWith(base) && !v.startsWith('//') && !v.includes('\\') && !/[\u0000-\u001f]/.test(v)) return v;
+  return url('/');
+}
+
 /** The language of this session; the page is reloaded in it. */
 async function changeLocale(locale: 'en' | 'ja') {
   if (locale === boot.locale) return;
@@ -40,7 +51,7 @@ function LoginPage() {
     try {
       const r = await api.post<LoginResponse>('/api/login', { login, password });
       if (r.csrfToken) setCsrfToken(r.csrfToken);
-      window.location.href = url(r.mustChangePassword ? '/my/password' : '/');
+      window.location.href = r.mustChangePassword ? url('/my/password') : backUrl();
     } catch (e) {
       setError(errorText(e));
       setPassword('');

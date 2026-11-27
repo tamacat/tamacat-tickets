@@ -3,7 +3,7 @@
 import * as esbuild from 'esbuild';
 import { rmSync, writeFileSync } from 'node:fs';
 
-const pages = ['login', 'home'];
+const pages = ['login', 'home', 'password'];
 rmSync('dist', { recursive: true, force: true });
 
 const result = await esbuild.build({

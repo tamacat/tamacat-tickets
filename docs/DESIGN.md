@@ -272,13 +272,14 @@ public interface AttachmentStorage {
 |---|---|
 | パスワード | Redmine と同じ `SHA1(salt + SHA1(password))`（`users.salt` は 16 バイトの 16 進）で検証・保存する。互換のため強いハッシュに置き換えられない点は ISSUES.md Q-07 |
 | ログイン ID | 大文字小文字を区別しない（Redmine 7.0 は `LOWER(login)` の索引を追加済み） |
-| ロックアウト | Redmine には無い。`ttkt_login_attempts` で連続失敗・接続元ごとの制限を行う（tamacat-monitor の実装を流用） |
+| ロックアウト | Redmine には無い。アカウントごと（既定 5 回失敗で 15 分）と接続元ごと（15 分に 20 回）。`ttkt_login_failures` / `ttkt_login_attempts`（7 日保持）に記録し、拡張テーブルを使えないとき（純互換・参照専用）はメモリで数える。設定 `security.*`（T-009） |
 | 2 段階認証（TOTP） | Redmine 互換：`users.twofa_scheme = 'totp'`、`twofa_totp_key` は `database_cipher_key` 由来の鍵で `aes-256-cbc:<base64>--<base64iv>` 形式に暗号化、`twofa_totp_last_used_at` より後のコードだけ受け付ける。バックアップコードは `tokens.action = 'twofa_backup_code'`（10 個）。`twofa_required`（ユーザー / グループ / 全体設定）を尊重する |
 | パスキー | 拡張（`ttkt_user_passkeys`）。tamacat-monitor の `security.webauthn`（自前の CBOR / COSE 検証）を流用。パスキーだけのサインインと 2 段階目の両方 |
 | API キー | `tokens.action = 'api'`（40 桁の 16 進）。`X-Redmine-API-Key` ヘッダ、`key` パラメータ、Basic 認証（ユーザー名に API キー）を受け付ける |
 | 自動ログイン | `tokens.action = 'autologin'`、有効日数は `Setting.autologin` |
 | パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
-| セッション | サーバー側セッション、Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。ログイン時に `changeSessionId()`。セッションにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する |
+| セッション | サーバー側セッション、Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。ログイン時とパスワード変更時に `changeSessionId()` と CSRF トークンの更新。セッションにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける） |
+| 未対応の利用者（T-009 時点） | `auth_source_id` のあるユーザー（LDAP、T-404）と 2 段階認証を設定済みのユーザー（T-112）は、パスワードが正しくてもサインインさせない（迂回しない） |
 | LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
 
 ### 5.8 画面（UI）

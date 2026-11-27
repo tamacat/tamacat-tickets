@@ -1,2 +1,3 @@
 # Migrations of the tamacat-tickets extension tables (ttkt_* only), applied in version order.
 # Never edit an applied script; add a new one. Scripts may touch ttkt_* tables only.
+V001__login_lockout.sql

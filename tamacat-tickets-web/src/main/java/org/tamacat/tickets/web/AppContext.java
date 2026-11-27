@@ -11,7 +11,12 @@ import jakarta.servlet.ServletContext;
 
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.config.AppConfig;
+import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.store.schema.RedmineDatabase;
+import org.tamacat.tickets.user.LockoutStore;
+import org.tamacat.tickets.user.LoginPolicy;
+import org.tamacat.tickets.user.LoginService;
+import org.tamacat.tickets.user.PasswordService;
 import org.tamacat.tickets.user.UserRepository;
 
 /** Application-wide objects, stored in the ServletContext by {@link AppLifecycleListener}. */
@@ -20,6 +25,9 @@ public final class AppContext implements AutoCloseable {
 	private final AppConfig config;
 	private final RedmineDatabase redmine;
 	private final UserRepository users;
+	private final SettingsRepository settings;
+	private final LoginService login;
+	private final PasswordService passwords;
 	private final Clock clock;
 	private final String version;
 
@@ -27,7 +35,13 @@ public final class AppContext implements AutoCloseable {
 		this.config = Objects.requireNonNull(config, "config");
 		this.redmine = Objects.requireNonNull(redmine, "redmine");
 		this.users = new UserRepository(redmine.database());
+		this.settings = new SettingsRepository(redmine.database());
 		this.clock = Objects.requireNonNull(clock, "clock");
+		// lockout in the extension tables when they can be written, otherwise in memory
+		LockoutStore lockout = redmine.extensions() == RedmineDatabase.Extensions.READY
+				? new LockoutStore.Db(redmine.database()) : new LockoutStore.Memory();
+		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable());
+		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
 	}
 
@@ -54,6 +68,18 @@ public final class AppContext implements AutoCloseable {
 
 	public UserRepository users() {
 		return users;
+	}
+
+	public SettingsRepository settings() {
+		return settings;
+	}
+
+	public LoginService login() {
+		return login;
+	}
+
+	public PasswordService passwords() {
+		return passwords;
 	}
 
 	public Clock clock() {

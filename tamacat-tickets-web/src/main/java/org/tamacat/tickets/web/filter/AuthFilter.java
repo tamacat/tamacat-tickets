@@ -23,16 +23,15 @@ import org.tamacat.tickets.web.api.ApiSupport;
  * user is read again from Redmine's {@code users} table on each request (a user locked in
  * Redmine is signed out at once) and stored as a request attribute.
  * <p>
- * A user who must change the password ({@code must_change_passwd}) can reach only the password
- * page and the APIs it needs (T-009). Anonymous access to public projects comes with the
- * permission model (T-101).
+ * A user who must change the password ({@code must_change_passwd}, or older than
+ * {@code password_max_age}) can reach only the password page and its API (signing out and the
+ * language are public). Anonymous access to public projects comes with the permission model (T-101).
  */
 public class AuthFilter extends HttpFilter {
 
 	private static final long serialVersionUID = 1L;
 
-	static final Set<String> PASSWORD_CHANGE_ALLOWED = Set.of("/my/password", "/api/my/password", "/api/logout",
-			"/api/session/locale");
+	static final Set<String> PASSWORD_CHANGE_ALLOWED = Set.of("/my/password", "/api/my/password");
 
 	@Override
 	protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -51,15 +50,27 @@ public class AuthFilter extends HttpFilter {
 			}
 		}
 		if (user == null) {
-			deny(req, res, path, HttpServletResponse.SC_UNAUTHORIZED, "error.unauthenticated", "/login");
+			deny(req, res, path, HttpServletResponse.SC_UNAUTHORIZED, "error.unauthenticated", loginWithBackUrl(req, path));
 			return;
 		}
 		req.setAttribute(WebSession.CURRENT_USER, user);
-		if (user.mustChangePassword() && !PASSWORD_CHANGE_ALLOWED.contains(path)) {
+		if (AppContext.of(getServletContext()).passwords().mustChange(user) && !PASSWORD_CHANGE_ALLOWED.contains(path)) {
 			deny(req, res, path, HttpServletResponse.SC_FORBIDDEN, "error.passwordChangeRequired", "/my/password");
 			return;
 		}
 		chain.doFilter(req, res);
+	}
+
+	/**
+	 * The sign-in page, with Redmine's {@code back_url} for a page asked for with GET: after
+	 * signing in, the page is shown (the sign-in page accepts only a path of this application).
+	 */
+	static String loginWithBackUrl(HttpServletRequest req, String path) {
+		if (!"GET".equals(req.getMethod()) || path.isEmpty() || path.equals("/")) {
+			return "/login";
+		}
+		String back = req.getContextPath() + path + (req.getQueryString() == null ? "" : "?" + req.getQueryString());
+		return "/login?back_url=" + java.net.URLEncoder.encode(back, java.nio.charset.StandardCharsets.UTF_8);
 	}
 
 	private static void deny(HttpServletRequest req, HttpServletResponse res, String path, int status, String key,

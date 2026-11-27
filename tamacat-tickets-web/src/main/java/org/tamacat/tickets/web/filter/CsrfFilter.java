@@ -20,8 +20,8 @@ import org.tamacat.tickets.web.api.ApiSupport;
 /**
  * CSRF protection (synchronizer token, DESIGN.md 6): every state-changing request must send the
  * session's token in the {@code X-CSRF-Token} header, including the sign-in request (login CSRF;
- * the login page gets a token in its anonymous session). The session cookie is also
- * SameSite=Strict, so this is a second line of defense.
+ * the login page gets a token in its anonymous session). The session cookie is SameSite=Lax,
+ * which keeps it off cross-site POSTs as a second line of defense.
  * <p>
  * The Redmine-compatible REST API (P4) will be exempt only when it authenticates with an API key.
  */

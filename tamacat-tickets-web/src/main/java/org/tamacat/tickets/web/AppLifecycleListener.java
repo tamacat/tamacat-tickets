@@ -67,7 +67,8 @@ public class AppLifecycleListener implements ServletContextListener {
 	}
 
 	/**
-	 * Session cookie {@code TTKTSESSION} (DESIGN.md 1.5): HttpOnly, SameSite=Strict, Secure unless
+	 * Session cookie {@code TTKTSESSION} (DESIGN.md 1.5, 5.7): HttpOnly, SameSite=Lax (a link in a
+	 * notification mail opens with the session; state changes need the CSRF token), Secure unless
 	 * {@code session.cookie-secure=false} (plain-HTTP development only). It is not Redmine's
 	 * session: each application signs in on its own (DESIGN.md 4.6).
 	 */
@@ -76,7 +77,7 @@ public class AppLifecycleListener implements ServletContextListener {
 		cookie.setName("TTKTSESSION");
 		cookie.setHttpOnly(true);
 		cookie.setSecure(config.getBoolean("session.cookie-secure", true));
-		cookie.setAttribute("SameSite", "Strict");
+		cookie.setAttribute("SameSite", "Lax");
 		sc.setSessionTimeout(config.getInt("session.timeout-minutes", 30));
 	}
 }

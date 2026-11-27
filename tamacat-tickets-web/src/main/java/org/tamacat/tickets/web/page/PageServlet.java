@@ -28,7 +28,7 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login" })
+@WebServlet(urlPatterns = { "", "/login", "/my/password" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -39,7 +39,8 @@ public class PageServlet extends HttpServlet {
 
 	private static final Map<String, PageDef> PAGES = Map.of(
 			"", new PageDef("home", "nav.home"),
-			"/login", new PageDef("login", "login.title"));
+			"/login", new PageDef("login", "login.title"),
+			"/my/password", new PageDef("password", "password.title"));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -73,7 +74,7 @@ public class PageServlet extends HttpServlet {
 					.add("login", user.login())
 					.add("name", user.displayName())
 					.add("admin", user.admin())
-					.add("mustChangePassword", user.mustChangePassword()));
+					.add("mustChangePassword", app.passwords().mustChange(user)));
 		}
 
 		req.setAttribute("page", page.bundle());

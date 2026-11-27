@@ -60,6 +60,8 @@ export function Shell({ active, flash, children, navigationHide, breadcrumbs, co
       if (id === 'logout') {
         await api.post('/api/logout');
         window.location.href = url('/login');
+      } else if (id === 'password') {
+        window.location.href = url('/my/password');
       } else if (id === 'lang-en' || id === 'lang-ja') {
         await api.put('/api/session/locale', { locale: id.substring(5) });
         window.location.reload();
@@ -92,6 +94,7 @@ export function Shell({ active, flash, children, navigationHide, breadcrumbs, co
                     iconName: 'user-profile',
                     onItemClick: (e) => void onMenu(e.detail.id),
                     items: [
+                      { id: 'password', text: t('password.title') },
                       {
                         id: 'language',
                         text: t('nav.language'),

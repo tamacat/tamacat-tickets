@@ -97,4 +97,7 @@ podman run -d --name tickets -p 127.0.0.1:8080:8080   -v ./docker/tickets/conf/u
 
 - `GET /tickets/health`：`{"status":"UP","readOnly":false}`
 - `TTKT_SESSION_COOKIE_SECURE=false` は HTTP で試すときだけ（既定は Secure）。セッションの Cookie は `TTKTSESSION`（Redmine とは別にサインインする）。
+- サインインは Redmine のユーザーとパスワードで行う。新しく作った DB の `admin` は初回にパスワードの変更を求められる（`/my/password`）。
+- ロックアウト（拡張）：`TTKT_SECURITY_MAX_LOGIN_FAILURES`（5）、`TTKT_SECURITY_LOCK_SECONDS`（900）、`TTKT_SECURITY_MAX_LOGIN_FAILURES_PER_IP`（20）、`TTKT_SECURITY_IP_WINDOW_SECONDS`（900）。0 で無効。
+- LDAP のユーザーと 2 段階認証を設定済みのユーザーは、まだ tamacat-tickets にサインインできない（Redmine を使う）。
 - 公開ポートと待ち受けポート（`server.properties` の `Port`）は同じ番号にする（tamacat-httpd 1.7 の制約）。

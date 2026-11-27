@@ -189,6 +189,9 @@ salt            = 16 バイトの乱数の 16 進（32 文字）
 - `taro` / `Password123!` で計算値と DB の値の一致を確認。
 - 変更時に `passwd_changed_on` を更新（秒単位）。`must_change_passwd` が 1 なら次回ログインで変更を求める。
 - `auth_source_id` があるユーザーは LDAP で認証（Phase 4）。
+- サインイン（`User.try_to_login!`、確認済み）：ログイン ID は前後の空白を除く。空のログイン ID・パスワードは失敗。完全一致を先に、なければ大文字小文字を無視して探す。パスワードを照合してから状態を見る（パスワードが正しいときだけ「未有効化」「ロック中」と伝える）。成功時に `last_login_on` を更新（未設定か 1 分より古いときだけ、`updated_on` は変えない）。
+- パスワード変更（`MyController#password`、確認済み）：現在のパスワードが正しいこと、新旧が違うこと、確認との一致、`password_min_length`（既定 8）、`password_required_char_classes`（uppercase / lowercase / digits / special_chars）、ログイン ID・姓・名・メールアドレスと同じでないこと（大文字小文字を無視）。保存で `salt` / `hashed_password` / `passwd_changed_on`（秒）/ `must_change_passwd = 0` / `updated_on` を更新し、`tokens` の `recovery` / `autologin` / `session` を削除する（Redmine 側のセッションも切れる。`api` / `feeds` は残る）。`password_max_age`（日、既定 0）を超えたパスワードも変更を求める。
+- 相互運用（2026-11-28、MySQL 8.4）：Redmine で設定したパスワードで tamacat-tickets にサインインでき、tamacat-tickets で変更したパスワードは Redmine の `User.try_to_login` で通り、古いパスワードは通らない。
 
 ### 5.2 トークン（`tokens`、確認済み）
 | action | 個数上限 | 有効期限 | 用途 |
