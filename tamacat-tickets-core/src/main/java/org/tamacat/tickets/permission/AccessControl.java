@@ -189,6 +189,21 @@ public final class AccessControl {
 		return condition("view_issues", this::issueCondition);
 	}
 
+	/**
+	 * Redmine's {@code Tracker.visible(user)} as SQL on {@code projects} joined with the tracker's
+	 * projects: the user may view issues there, and the role's view permission covers the tracker
+	 * ({@code trackerColumn}).
+	 */
+	public SqlFragment trackerVisibleCondition(String trackerColumn) {
+		return condition("view_issues", role -> {
+			if (role.permissionsAllTrackers("view_issues")) {
+				return null;
+			}
+			List<Long> ids = role.permissionsTrackerIds("view_issues");
+			return ids.isEmpty() ? SqlFragment.of("1=0") : SqlFragment.in(trackerColumn, ids);
+		});
+	}
+
 	/** The visible issues' ids, in id order (for tests and simple lookups). */
 	public List<Long> visibleIssueIds() {
 		return db.queryList(issueVisibleCondition().toSql(
@@ -236,7 +251,11 @@ public final class AccessControl {
 			}
 		});
 		if (perRole != null) {
-			byRole.replaceAll((roleId, s) -> s.and(perRole.apply(roles.get(roleId))));
+			// a null part adds nothing for that role (Redmine's block returning nil)
+			byRole.replaceAll((roleId, s) -> {
+				SqlFragment extra = perRole.apply(roles.get(roleId));
+				return extra == null ? s : s.and(extra);
+			});
 		}
 		if (byRole.isEmpty()) {
 			return SqlFragment.of("1=0");

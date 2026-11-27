@@ -11,6 +11,7 @@ import jakarta.servlet.ServletContext;
 
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.config.AppConfig;
+import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.store.schema.RedmineDatabase;
 import org.tamacat.tickets.user.LockoutStore;
@@ -64,6 +65,11 @@ public final class AppContext implements AutoCloseable {
 
 	public Database db() {
 		return redmine.database();
+	}
+
+	/** Permissions of one user (or of an anonymous visitor when null), for one request. */
+	public AccessControl access(org.tamacat.tickets.user.UserAccount user) {
+		return user == null ? AccessControl.anonymous(redmine.database()) : AccessControl.forUser(redmine.database(), user);
 	}
 
 	public UserRepository users() {

@@ -28,7 +28,7 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login", "/my/password" })
+@WebServlet(urlPatterns = { "", "/login", "/my/password", "/projects", "/projects/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -40,11 +40,36 @@ public class PageServlet extends HttpServlet {
 	private static final Map<String, PageDef> PAGES = Map.of(
 			"", new PageDef("home", "nav.home"),
 			"/login", new PageDef("login", "login.title"),
-			"/my/password", new PageDef("password", "password.title"));
+			"/my/password", new PageDef("password", "password.title"),
+			"/projects", new PageDef("projects", "nav.projects"),
+			"/projects/*", new PageDef("project", "nav.projects"));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
-		PageDef page = PAGES.get(req.getServletPath());
+		String path = req.getServletPath();
+		String info = req.getPathInfo();
+		String pageTitle = null;
+		if (path.equals("/projects") && info != null && !info.equals("/")) {
+			// /projects/{identifier}: the overview of a project the user may see (P1 adds the pages under it)
+			String[] seg = info.substring(1).split("/");
+			if (seg.length != 1) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			try {
+				AppContext app = AppContext.of(getServletContext());
+				pageTitle = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings())
+						.visibleProject(seg[0], app.access(WebSession.currentUser(req))).name();
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			path = "/projects/*";
+		}
+		PageDef page = PAGES.get(path);
 		if (page == null) {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
@@ -80,7 +105,7 @@ public class PageServlet extends HttpServlet {
 		req.setAttribute("page", page.bundle());
 		req.setAttribute("locale", locale);
 		req.setAttribute("version", app.version());
-		req.setAttribute("pageTitle", messages.getOrDefault(page.titleKey(), page.titleKey()));
+		req.setAttribute("pageTitle", pageTitle != null ? pageTitle : messages.getOrDefault(page.titleKey(), page.titleKey()));
 		req.setAttribute("appTitle", messages.getOrDefault("app.title", "tamacat-tickets"));
 		req.setAttribute("noscript", messages.getOrDefault("app.noscript", "JavaScript is required."));
 		req.setAttribute("bootstrapJson", scriptSafe(boot.build().toString()));

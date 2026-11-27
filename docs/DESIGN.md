@@ -228,6 +228,8 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
 
 - マスタ（T-102、`org.tamacat.tickets.master`）：`MasterRepository` がトラッカー（`fields_bits` による標準項目の無効化）、ステータス、優先度（有効なもの・既定）、カテゴリ、バージョン（プロジェクトの木に沿った共有：none / descendants / hierarchy / tree / system、アーカイブを除く）、カスタムフィールド（全プロジェクト用・プロジェクト別・トラッカー別、`possible_values` / `format_store` の YAML、非表示のものはロールで見える）を Redmine と同じ並び順で読む。名前の並びは `lower()` で比べる（MySQL の照合順序と H2 の差を吸収）。`MasterCompatTest` で Redmine の答えとすべて一致（2026-11-28）。
 
+- プロジェクト一覧・概要（T-103）：`/projects`（見えるプロジェクトを木の順で。既定は有効なものだけ、終了も表示可）と `/projects/{識別子}`（概要：メンバー（ロール別）、見えるサブプロジェクト、トラッカー別の未完了・完了・合計（`display_subprojects_issues`、見えるチケットとトラッカーだけ））。存在しなければ 404、見えなければ 403。`ProjectCompatTest` で Redmine と一致。作業時間の合計（T-203）・ニュース（P5）・説明の整形（T-109）は後で。
+
 ### 5.2 チケット
 - 作成・更新・削除・コピー・一括更新（Phase 2）・親子・関連・ウォッチ・非公開注記。
 - **ワークフロー**：`workflows` の `WorkflowTransition`（トラッカー × ロール × 旧ステータス → 新ステータス、`author` / `assignee` フラグ）で遷移できるステータスを求める。`WorkflowPermission`（`field_name` に属性名またはカスタムフィールド ID、`rule` = `readonly` / `required`）で項目の読み取り専用・必須を決める。複数ロールのときは「どれか 1 つのロールで書ける項目は書ける」「すべてのロールで必須なら必須」。

@@ -70,7 +70,7 @@ class PermissionCompatTest {
 			Member.create!(project: priv, principal: users["dave"], role_ids: [limited.id])
 			Member.create!(project: override, principal: GroupNonMember.first, role_ids: [own.id])
 			Member.create!(project: override, principal: GroupAnonymous.first, role_ids: [limited.id])
-			closed.close
+			Project.where(id: closed.id).update_all(status: Project::STATUS_CLOSED) # Project#close did not take effect here
 			archived.archive
 			bug, feature = trackers.first(2)
 			n = 0
