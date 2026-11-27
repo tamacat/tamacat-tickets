@@ -3,7 +3,7 @@
 全機能を一度に実装せず、**日常業務で使う主要機能から**段階的に実装する。
 各フェーズの終わりに「Redmine 7.0.3 と同じ DB で相互に読み書きできる」ことを正解比較テストで確認してから次へ進む。
 
-- ステータス: P0 実装中（2026-11-28：T-001〜T-004 完了 ✅）
+- ステータス: P0 実装中（2026-11-28：T-001〜T-005 完了 ✅）
 - 設計: [DESIGN.md](DESIGN.md)、互換仕様: [COMPATIBILITY.md](COMPATIBILITY.md)、未決事項: [ISSUES.md](ISSUES.md)
 
 ---
@@ -31,7 +31,7 @@
 | T-002 ✅ | `tamacat-tickets-dao`（tamacat-monitor-dao をコピーし、H2 方言を追加） | コネクションプール、トランザクション |
 | T-003 ✅ | 設定（環境変数 > ファイル、`*_FILE`）、tamacat-logging | tamacat-monitor-core `config` |
 | T-004 ✅ | DB 初期化：Redmine 7.0.3 互換 DDL（MySQL / H2）+ `schema_migrations` + 初期データ（英語 / 日本語）の投入コマンド | `docs/reference` の DDL を元に |
-| T-005 | スキーマ検査（`schema_migrations` の比較、参照専用モード） | DESIGN.md 4.2 |
+| T-005 ✅ | スキーマ検査（`schema_migrations` の比較、参照専用モード） | DESIGN.md 4.2 |
 | T-006 | `ttkt_*` 拡張テーブルの簡易マイグレーション | tamacat-monitor `store/migration` |
 | T-007 | `RubyYaml`（Redmine の YAML サブセットの読み書き） | COMPATIBILITY.md 4 |
 | T-008 | Web 基盤：Filter（セキュリティヘッダ、CSRF、i18n、認証）、JSON API の土台、JSP シェル、Cloudscape UI の雛形 | tamacat-monitor-admin / -ui |

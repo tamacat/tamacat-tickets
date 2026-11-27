@@ -13,6 +13,11 @@
   <name>tamacat-tickets-core</name>
   <description>Configuration, DB access, domain model, repositories and services. No dependency on Tomcat or Servlet API.</description>
 
+  <properties>
+    <!-- exec:java runs this unless -Dexec.mainClass=... is given -->
+    <exec.mainClass>org.tamacat.tickets.store.schema.InitDatabaseCommand</exec.mainClass>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.tamacat.tickets</groupId>
@@ -58,7 +63,7 @@
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
         <configuration>
-          <mainClass>org.tamacat.tickets.store.schema.InitDatabaseCommand</mainClass>
+          <mainClass>${exec.mainClass}</mainClass>
           <classpathScope>runtime</classpathScope>
         </configuration>
       </plugin>

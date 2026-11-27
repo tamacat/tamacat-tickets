@@ -163,6 +163,10 @@ org.tamacat.tickets
   - 不足（古い Redmine）：起動しない（「Redmine 7.0.3 に移行してから使う」）。
   - 余分（新しい Redmine やプラグインのマイグレーション）：**参照専用モード**で起動し、管理画面に差分を表示する。プラグインのマイグレーション（`<version>-<plugin>` 形式）は、設定で許可したものだけ無視できる。
 - tamacat-monitor が「対応表にない `dbversion` は参照専用」にしているのと同じ考え方。
+- 実装（T-005）：`SchemaCheck` が判定し、`RedmineDatabase.open` が起動時に使う。不足があれば余分があっても起動しない（不足を優先）。Redmine のテーブルがなければ起動せず、`InitDatabaseCommand` での作成を案内する。
+  - 無視するプラグインは `schema.ignored-plugins`（`TTKT_SCHEMA_IGNORED_PLUGINS`、カンマ区切り、大文字小文字を区別しない）。`<番号>-<プラグイン名>` の形のものだけが対象で、本体のマイグレーションは無視できない。
+  - 参照専用モードでは、書き込む処理は `requireWritable()` で止める。加えて接続プールを読み取り専用の接続（`ReadOnlyConnectionFactory`）で開き直す。MySQL では Connector/J とサーバーのセッション（`transaction_read_only = 1`）の両方が書き込みを拒否する。H2 は `setReadOnly` を強制しないので、アプリ側の判定だけになる。
+  - 切り替え前の確認用に `SchemaCheckCommand`（読み取りのみ。終了コード 0 = 通常、3 = 参照専用、1 = 使えない）。
 
 ### 4.3 シリアライズ形式（YAML サブセット）
 Redmine はいくつかの列を Ruby の YAML（Psych）で保存している（`roles.permissions`、`settings.value`、`queries.filters` / `column_names` / `sort_criteria` / `options`、`custom_fields.possible_values` / `format_store`、`user_preferences.others`、`roles.settings`、`webhooks.events` など）。

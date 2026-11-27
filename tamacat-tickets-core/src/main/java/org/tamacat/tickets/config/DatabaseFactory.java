@@ -15,9 +15,11 @@ import java.util.function.Supplier;
 import org.tamacat.sql.Database;
 import org.tamacat.sql.SqlListener;
 import org.tamacat.sql.dialect.SqlDialect;
+import org.tamacat.sql.pool.ConnectionFactory;
 import org.tamacat.sql.pool.ConnectionPool;
 import org.tamacat.sql.pool.DriverConnectionFactory;
 import org.tamacat.sql.pool.PoolConfig;
+import org.tamacat.sql.pool.ReadOnlyConnectionFactory;
 
 /**
  * Creates a pooled {@link Database} from configuration keys under a prefix.
@@ -64,6 +66,14 @@ public final class DatabaseFactory {
 	}
 
 	public static PooledDatabase create(AppConfig config, String prefix, String name) {
+		return create(config, prefix, name, false);
+	}
+
+	/**
+	 * @param readOnly true to open every connection read-only ({@link ReadOnlyConnectionFactory}).
+	 *                 MySQL then rejects writes on the server; H2 does not enforce it.
+	 */
+	public static PooledDatabase create(AppConfig config, String prefix, String name, boolean readOnly) {
 		String url = config.required(prefix + ".url");
 		if (url.toLowerCase(Locale.ROOT).contains("password=")) {
 			throw new IllegalStateException("Do not put the password in " + prefix + ".url; use "
@@ -83,8 +93,8 @@ public final class DatabaseFactory {
 				.connectionTimeout(config.getSeconds(prefix + ".pool.connection-timeout", Duration.ofSeconds(30)))
 				.leakDetectionThreshold(config.getSeconds(prefix + ".pool.leak-detection", Duration.ZERO))
 				.build();
-		ConnectionPool pool = new ConnectionPool(poolConfig,
-				new DriverConnectionFactory(driver, url, user, password, hardening(dialect)));
+		ConnectionFactory factory = new DriverConnectionFactory(driver, url, user, password, hardening(dialect));
+		ConnectionPool pool = new ConnectionPool(poolConfig, readOnly ? new ReadOnlyConnectionFactory(factory) : factory);
 		Database db = new Database(name, pool, dialect,
 				config.getSeconds(prefix + ".query-timeout", Duration.ofSeconds(30)),
 				SqlListener.logging(config.getSeconds(prefix + ".slow-query", Duration.ofSeconds(1))));

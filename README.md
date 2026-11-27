@@ -13,7 +13,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | モジュール | 役割 |
 |---|---|
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
-| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`） |
+| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`） |
 
 ## ビルド
 
@@ -55,3 +55,22 @@ TTKT_DB_URL=jdbc:h2:file:./data/tickets TTKT_DB_USER=sa   mvn -pl tamacat-ticket
 
 - MySQL では先に空の DB を作っておく（`create database tickets character set utf8mb4 collate utf8mb4_0900_ai_ci`）。
 - admin のパスワードは `TTKT_ADMIN_PASSWORD(_FILE)`。指定がなければ Redmine と同じ `admin`。どちらでも初回ログインで変更を求める。
+
+## 既存の DB を検査する
+
+`schema_migrations` を Redmine 7.0.3 の 327 件と比べ、tamacat-tickets がその DB をどう使うかを表示する（読み取りのみ）。起動時にも同じ検査を行う。
+
+```
+TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_FILE=/run/secrets/db   mvn -pl tamacat-tickets-core exec:java -Dexec.mainClass=org.tamacat.tickets.store.schema.SchemaCheckCommand
+```
+
+| 結果 | 意味 | 終了コード |
+|---|---|---|
+| `NORMAL` | Redmine 7.0.3 と一致。読み書きできる | 0 |
+| `READ_ONLY` | 新しい Redmine かプラグインのマイグレーションがある。参照専用で起動する | 3 |
+| `UNSUPPORTED` | Redmine 7.0.3 のマイグレーションが足りない（古い Redmine）。起動しない | 1 |
+| `EMPTY` | Redmine のテーブルがない。起動しない | 1 |
+
+プラグインのマイグレーション（`1-redmine_agile` など）は `TTKT_SCHEMA_IGNORED_PLUGINS=redmine_agile` で無視できる（そのプラグインのテーブルは読み書きしない）。
+
+MySQL を使うテスト（`MySqlSchemaIT`）は、空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡したときだけ動く。

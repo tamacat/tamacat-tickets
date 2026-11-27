@@ -225,4 +225,39 @@ class ConnectionPoolTest {
 		assertThrows(IllegalArgumentException.class, () -> PoolConfig.builder("t").minIdle(3).maxSize(2).build());
 		assertThrows(IllegalArgumentException.class, () -> PoolConfig.builder("t").validationTimeout(Duration.ofMillis(10)).build());
 	}
+
+	@Test
+	void readOnlyConnectionsStayReadOnlyAcrossTransactionsAndReuse() throws SQLException {
+		DriverConnectionFactory h2 = new DriverConnectionFactory("org.h2.Driver", url, "sa", () -> "", null);
+		List<Boolean> physicalCalls = new ArrayList<>();
+		// records setReadOnly calls that reach the physical connection
+		ConnectionFactory recording = () -> {
+			Connection c = h2.create();
+			return (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+					new Class<?>[] { Connection.class }, (proxy, m, args) -> {
+						if (m.getName().equals("setReadOnly")) {
+							physicalCalls.add((Boolean) args[0]);
+						}
+						try {
+							return m.invoke(c, args);
+						} catch (java.lang.reflect.InvocationTargetException e) {
+							throw e.getCause();
+						}
+					});
+		};
+		pool = new ConnectionPool(PoolConfig.builder("ro").minIdle(0).maxSize(1).build(),
+				new ReadOnlyConnectionFactory(recording));
+		var db = new org.tamacat.sql.Database("ro", pool, org.tamacat.sql.dialect.SqlDialect.H2);
+		db.inTransaction(org.tamacat.sql.TxOptions.READ_ONLY, tx -> tx.queryOne(
+				org.tamacat.dao.PreparedSql.of("select 1"), r -> r.getInt(1)));
+		try (Connection c = pool.getConnection()) {
+			c.setReadOnly(false);
+			assertTrue(c.isReadOnly());
+		}
+		try (Connection c = pool.getConnection()) {
+			assertTrue(c.isReadOnly());
+		}
+		assertEquals(List.of(true), physicalCalls);
+		assertEquals(1, pool.stats().total());
+	}
 }
