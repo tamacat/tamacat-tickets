@@ -13,7 +13,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | モジュール | 役割 |
 |---|---|
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
-| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`） |
+| tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`）、拡張テーブルのマイグレーション（`Migrator`） |
 
 ## ビルド
 
@@ -72,5 +72,12 @@ TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_F
 | `EMPTY` | Redmine のテーブルがない。起動しない | 1 |
 
 プラグインのマイグレーション（`1-redmine_agile` など）は `TTKT_SCHEMA_IGNORED_PLUGINS=redmine_agile` で無視できる（そのプラグインのテーブルは読み書きしない）。
+
+## 拡張テーブル（`ttkt_*`）
+
+パスキー・監査ログ・ロックアウトなど Redmine に無い機能のデータは、同じ DB の `ttkt_*` テーブルに置く。起動時（スキーマ検査が `NORMAL` のとき）に `db/ttkt/` のスクリプトを適用する。Redmine のテーブルは変えない（変える文があれば実行前に止まる）。
+
+- `TTKT_EXTENSIONS_ENABLED=false`：`ttkt_*` を作らない純互換モード（拡張機能は使えない）
+- 参照専用モードでは適用しない
 
 MySQL を使うテスト（`MySqlSchemaIT`）は通常のビルドでは動かない。空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡し、`mvn verify -Dtest=MySqlSchemaIT -Dsurefire.failIfNoSpecifiedTests=false` で動かす（正解比較テストの基盤 T-011 で compat-test に移す予定）。

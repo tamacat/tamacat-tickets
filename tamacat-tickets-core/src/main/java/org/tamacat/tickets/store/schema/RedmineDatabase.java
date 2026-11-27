@@ -8,6 +8,7 @@ import org.tamacat.sql.Database;
 import org.tamacat.tickets.config.AppConfig;
 import org.tamacat.tickets.config.DatabaseFactory;
 import org.tamacat.tickets.config.DatabaseFactory.PooledDatabase;
+import org.tamacat.tickets.store.migration.Migrator;
 
 /**
  * The Redmine database as the application uses it: opened from {@code db.*}, with its schema
@@ -20,17 +21,35 @@ import org.tamacat.tickets.config.DatabaseFactory.PooledDatabase;
  * </ul>
  * Code that writes checks {@link #requireWritable()} first; the read-only connections are a
  * second line of defense on MySQL.
+ * <p>
+ * Extension tables ({@code ttkt_*}, T-006) are migrated after the check when the database is
+ * writable and {@code extensions.enabled} is true (the default). With {@code false} no
+ * {@code ttkt_*} table is created or used ("pure compatibility", ISSUES.md Q-03), and features
+ * that need them (passkeys, audit log, lockout) are off; so they are in read-only mode.
  */
 public final class RedmineDatabase implements AutoCloseable {
 
 	public static final String PREFIX = "db";
+	public static final String EXTENSIONS_ENABLED = "extensions.enabled";
+
+	/** Whether the extension tables can be used. */
+	public enum Extensions {
+		/** Migrated and writable. */
+		READY,
+		/** {@code extensions.enabled=false}: pure compatibility mode. */
+		DISABLED,
+		/** Read-only mode: not migrated, not written. */
+		READ_ONLY
+	}
 
 	private final PooledDatabase pooled;
 	private final SchemaStatus status;
+	private final Extensions extensions;
 
-	private RedmineDatabase(PooledDatabase pooled, SchemaStatus status) {
+	private RedmineDatabase(PooledDatabase pooled, SchemaStatus status, Extensions extensions) {
 		this.pooled = pooled;
 		this.status = status;
+		this.extensions = extensions;
 	}
 
 	public static RedmineDatabase open(AppConfig config) {
@@ -43,11 +62,26 @@ public final class RedmineDatabase implements AutoCloseable {
 			pooled.close();
 			throw e;
 		}
+		boolean enabled = config.getBoolean(EXTENSIONS_ENABLED, true);
 		if (!status.writable()) {
 			pooled.close();
 			pooled = DatabaseFactory.create(config, PREFIX, "redmine", true);
+			return new RedmineDatabase(pooled, status, enabled ? Extensions.READ_ONLY : Extensions.DISABLED);
 		}
-		return new RedmineDatabase(pooled, status);
+		if (!enabled) {
+			return new RedmineDatabase(pooled, status, Extensions.DISABLED);
+		}
+		try {
+			new Migrator(pooled.database()).migrate();
+		} catch (RuntimeException e) {
+			pooled.close();
+			throw e;
+		}
+		return new RedmineDatabase(pooled, status, Extensions.READY);
+	}
+
+	public Extensions extensions() {
+		return extensions;
 	}
 
 	public Database database() {

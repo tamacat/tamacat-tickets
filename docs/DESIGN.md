@@ -155,7 +155,11 @@ org.tamacat.tickets
 
 - 新規構築時：MySQL では、同梱の Redmine 7.0.3 互換 DDL（`docs/reference/redmine-7.0.3-schema-mysql.sql` を元にしたもの）と `schema_migrations`（327 行）、初期データを投入するコマンドを用意する。Redmine の `rake db:migrate` で作った DB もそのまま使える。
 - H2：同じ DDL を MySQL モード（`MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=...`）で流す。照合順序（MySQL の `utf8mb4_0900_ai_ci` は大文字小文字・アクセントを区別しない）の差は、比較を `LOWER()` で明示することで吸収する。
-- `ttkt_*` を作らずに使う「純互換モード」（パスキー・監査ログなどが使えない）も設定で選べるようにする（ISSUES.md Q-03）。
+- `ttkt_*` を作らずに使う「純互換モード」（パスキー・監査ログなどが使えない）も設定で選べるようにする（ISSUES.md D-07）。
+- 実装（T-006）：`Migrator`（`org.tamacat.tickets.store.migration`）。スクリプトは `db/ttkt/V<番号>__<説明>.sql`、順番は `db/ttkt/migrations.list`。適用済みの版は `ttkt_schema_version`（SHA-256 のチェックサム付き。適用後にスクリプトを変えると起動しない）。MySQL では `GET_LOCK` で同時実行を防ぐ。
+  - 各文は実行前に検査し、`ttkt_*` 以外のテーブルを変える文（`alter table users ...` など）、Redmine のテーブルへの外部キー、許可していない種類の文（`rename`、`truncate` など）があれば、1 文も実行せずに止める。Redmine は外部キーを知らずに行を消すため、外部キーは `ttkt_*` 同士だけにする。
+  - `RedmineDatabase.open` が、スキーマ検査が `NORMAL` で `extensions.enabled`（既定 true）のときだけ実行する。`false` なら純互換モード（`ttkt_*` を作らない）。参照専用モードでは実行しない。
+  - Redmine 7.0.3 は `ttkt_*` があっても未実行のマイグレーションなしと判断し、通常どおり動くことを確認した（2026-11-28）。
 
 ### 4.2 スキーマバージョンの検査
 - 起動時に `schema_migrations` を読み、Redmine 7.0.3 の 327 件（`docs/reference/redmine-7.0.3-schema_migrations.txt`）と比べる。

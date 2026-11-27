@@ -80,4 +80,25 @@ class MySqlSchemaIT {
 			db.database().update(PreparedSql.of("delete from schema_migrations where version = ?", "1-ttkt_test"));
 		}
 	}
+
+	@Test
+	void extensionTablesAreMigratedOnMySqlAndDoNotChangeTheRedmineSchema() {
+		AppConfig config = config();
+		try (PooledDatabase p = DatabaseFactory.create(config, "db", "mig")) {
+			DatabaseInitializer init = new DatabaseInitializer(p.database());
+			if (!init.hasRedmineTables()) {
+				init.initialize("en", "admin");
+			}
+			var migrator = new org.tamacat.tickets.store.migration.Migrator(p.database(), getClass().getClassLoader(),
+					"db/ttkt-test", java.time.Duration.ofSeconds(5), java.time.Clock.systemUTC());
+			migrator.migrate();
+			assertEquals(java.util.List.of(), migrator.migrate());
+			assertEquals("n", p.database().queryOne(PreparedSql.of("select note2 from ttkt_sample where id = ?", 1),
+					r -> r.getString(1)).orElseThrow());
+		}
+		try (RedmineDatabase db = RedmineDatabase.open(config)) {
+			assertEquals(Mode.NORMAL, db.schemaStatus().mode());
+			assertEquals(RedmineDatabase.Extensions.READY, db.extensions());
+		}
+	}
 }

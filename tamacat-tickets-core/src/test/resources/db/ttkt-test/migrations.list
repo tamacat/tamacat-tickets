@@ -1,0 +1,3 @@
+# test migrations (out of order on purpose)
+V002__add_note.sql
+V001__create_sample.sql
