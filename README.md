@@ -73,4 +73,4 @@ TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_F
 
 プラグインのマイグレーション（`1-redmine_agile` など）は `TTKT_SCHEMA_IGNORED_PLUGINS=redmine_agile` で無視できる（そのプラグインのテーブルは読み書きしない）。
 
-MySQL を使うテスト（`MySqlSchemaIT`）は、空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡したときだけ動く。
+MySQL を使うテスト（`MySqlSchemaIT`）は通常のビルドでは動かない。空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡し、`mvn verify -Dtest=MySqlSchemaIT -Dsurefire.failIfNoSpecifiedTests=false` で動かす（正解比較テストの基盤 T-011 で compat-test に移す予定）。
