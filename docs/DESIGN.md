@@ -226,6 +226,8 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
   - 観察で確かめた細部：グループ経由・継承のメンバーは Redmine が利用者自身の `members` 行として保存している（読むのは `members.user_id` だけでよい）。アーカイブされたプロジェクトのメンバーは数えない。メンバー行があればロールが空でも組み込みロールは使わない。組み込みロールは公開プロジェクトでだけ効き、「Non member users」/「Anonymous users」グループにロールがあればそれに置き換わる。全体での判定（`global: true`）では、メンバーのロールが 1 つもない利用者は組み込みグループのロール（公開・非アーカイブのプロジェクト）を持つものとして扱う。閉鎖プロジェクトでは読み取り権限だけ、管理者でもアーカイブと無効なモジュールは不可。
   - 正解比較（`PermissionCompatTest`）：Redmine のモデルで作った場面（公開・非公開・閉鎖・アーカイブ・モジュール無効・継承サブプロジェクト・グループ・all / default / own・トラッカー限定・空のロール・組み込みグループの置き換え・非公開チケットの担当がグループ）で、7 人（管理者・匿名を含む）× 全プロジェクト × 81 権限の `allowed_to?`、権限ごとの `Project.allowed_to`、`Issue.visible`、全体での判定がすべて Redmine と一致（2026-11-28）。
 
+- マスタ（T-102、`org.tamacat.tickets.master`）：`MasterRepository` がトラッカー（`fields_bits` による標準項目の無効化）、ステータス、優先度（有効なもの・既定）、カテゴリ、バージョン（プロジェクトの木に沿った共有：none / descendants / hierarchy / tree / system、アーカイブを除く）、カスタムフィールド（全プロジェクト用・プロジェクト別・トラッカー別、`possible_values` / `format_store` の YAML、非表示のものはロールで見える）を Redmine と同じ並び順で読む。名前の並びは `lower()` で比べる（MySQL の照合順序と H2 の差を吸収）。`MasterCompatTest` で Redmine の答えとすべて一致（2026-11-28）。
+
 ### 5.2 チケット
 - 作成・更新・削除・コピー・一括更新（Phase 2）・親子・関連・ウォッチ・非公開注記。
 - **ワークフロー**：`workflows` の `WorkflowTransition`（トラッカー × ロール × 旧ステータス → 新ステータス、`author` / `assignee` フラグ）で遷移できるステータスを求める。`WorkflowPermission`（`field_name` に属性名またはカスタムフィールド ID、`rule` = `readonly` / `required`）で項目の読み取り専用・必須を決める。複数ロールのときは「どれか 1 つのロールで書ける項目は書ける」「すべてのロールで必須なら必須」。

@@ -132,6 +132,11 @@ public final class AccessControl {
 		return List.of();
 	}
 
+	/** The user's roles in a project (Redmine's {@code roles_for_project}); empty for an unknown or archived project. */
+	public List<Role> rolesInProject(long projectId) {
+		return project(projectId).map(this::rolesForProject).orElse(List.of());
+	}
+
 	/** Redmine's {@code User#allowed_to?(permission, project)}. */
 	public boolean allowedTo(String permission, long projectId) {
 		Optional<ProjectInfo> found = project(projectId);
