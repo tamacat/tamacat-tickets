@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.tamacat.tickets</groupId>
+    <artifactId>tamacat-tickets-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>tamacat-tickets-compat-test</artifactId>
+  <name>tamacat-tickets-compat-test</name>
+  <description>Golden-master comparison with Redmine 7.0.3: the same operation in Redmine and in tamacat-tickets on two copies of one database must change the same rows (DESIGN.md 8). Tests only; skipped unless TTKT_COMPAT_JDBC_URL is set.</description>
+
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.tamacat.tickets</groupId>
+      <artifactId>tamacat-tickets-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.tamacat</groupId>
+      <artifactId>tamacat-logging</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

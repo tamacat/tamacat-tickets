@@ -339,5 +339,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 
 - **単体テスト**：YAML サブセット（Psych の出力との一致）、パスワード・暗号化・TOTP（Redmine で作った値を検証できる）、権限判定、ワークフロー、ネストセット、クエリの SQL 変換、テキスト整形。H2 で動かす。
 - **正解比較テスト（compat-test）**：podman の Redmine 7.0.3 + MySQL に対して、**同じ操作を Redmine（REST API / rails runner）と tamacat-tickets の両方で行い、DB の行を比較する**。ID・時刻・乱数（salt、トークン）は正規化する。tamacat-monitor の `GoldenMaster`（全テーブルのチェックサム → 変わったテーブルを行単位で比較）を流用する。
+  - 実装（T-011、`tamacat-tickets-compat-test`）：tamacat-monitor の `GoldenMaster` と違い、**同じ状態の DB を 2 つ用意して**比べる。基準の DB（`compat_base`：tamacat-tickets が作った Redmine 7.0.3 の DB に、Redmine が `docs/reference/sample-data.rb` でサンプルデータを書いたもの）を、AUTO_INCREMENT の値まで含めて 2 つに複製し、同じ操作を Redmine（検証コンテナでの `rails runner`）と tamacat-tickets（Java のサービス）で行い、変わった行を比べる。ID はそのまま比べられ、正規化は日時（`<time>`。小数秒の有無は残す）と乱数（salt・ハッシュ・トークン値）だけ。`ttkt_*` は比較から除く。変更の検出は正規化前の値で行う（書き直された日時は `<time> -> <time>` と出る）。両者が違う操作をしたときに差が出ること（陰性対照）もテストに含める。
+  - `TTKT_COMPAT_JDBC_URL` を設定したときだけ動く（通常のビルドと CI では飛ばす）。`TTKT_COMPAT_DEBUG=1` で差分を表示、`TTKT_COMPAT_REBUILD=1` で基準の DB を作り直す。
 - **相互運用テスト**：tamacat-tickets で作ったデータを Redmine の画面・REST API で開けること、Redmine で作ったデータを tamacat-tickets で開けることを確認する。
 - **REST API 比較**：同じ DB に対する Redmine と tamacat-tickets の JSON 応答を比較する。

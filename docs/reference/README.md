@@ -66,6 +66,9 @@ podman cp redmine70:/tmp/yaml-golden.txt tamacat-tickets-core/src/test/resources
 ```
 `GOLDEN_SEED` / `GOLDEN_STRINGS` / `GOLDEN_VALUES` で乱数の種と件数を変えられる。違いは `tamacat-tickets-core/target/psych-golden-failures.txt` に全件出る。
 
+## 正解比較テスト（T-011）
+この環境が動いていれば、`TTKT_COMPAT_JDBC_URL=jdbc:mysql://127.0.0.1:13306/ mvn verify` で Redmine との正解比較テストが動く（ルートの README.md）。テストは `compat_*` の DB だけを作り、Redmine には `podman exec -i redmine70 bin/rails runner /dev/stdin`（コードは標準入力で渡す。Windows ではコマンドライン引数の引用符と改行が壊れるため）で操作させる。
+
 ## 確認に使ったコマンド
 ```bash
 # テーブル定義

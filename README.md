@@ -15,6 +15,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
 | tamacat-tickets-ui | Cloudscape（React）の画面バンドル（esbuild。ビルド時だけ npm を使う） |
 | tamacat-tickets-web | Servlet / JSP / Filter / JSON API。`tickets.war` を作る |
+| tamacat-tickets-compat-test | Redmine 7.0.3 との正解比較テスト（同じ操作で同じ行が変わるか）。検証環境があるときだけ動く |
 | tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`）、拡張テーブルのマイグレーション（`Migrator`）、Redmine の YAML の読み書き（`RubyYaml`） |
 
 ## ビルド
@@ -85,7 +86,6 @@ TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_F
 - `TTKT_EXTENSIONS_ENABLED=false`：`ttkt_*` を作らない純互換モード（拡張機能は使えない）
 - 参照専用モードでは適用しない
 
-MySQL を使うテスト（`MySqlSchemaIT`）は通常のビルドでは動かない。空の DB を `TTKT_TEST_MYSQL_URL` / `_USER` / `_PASSWORD` で渡し、`mvn verify -Dtest=MySqlSchemaIT -Dsurefire.failIfNoSpecifiedTests=false` で動かす（正解比較テストの基盤 T-011 で compat-test に移す予定）。
 
 ## 動かす
 
@@ -105,3 +105,15 @@ docker compose -f docker/compose.yml up -d --build      # http://127.0.0.1:8080/
 - ロックアウト（拡張）：`TTKT_SECURITY_MAX_LOGIN_FAILURES`（5）、`TTKT_SECURITY_LOCK_SECONDS`（900）、`TTKT_SECURITY_MAX_LOGIN_FAILURES_PER_IP`（20）、`TTKT_SECURITY_IP_WINDOW_SECONDS`（900）。0 で無効。
 - LDAP のユーザーと 2 段階認証を設定済みのユーザーは、まだ tamacat-tickets にサインインできない（Redmine を使う）。
 - 公開ポートと待ち受けポート（`server.properties` の `Port`）は同じ番号にする（tamacat-httpd 1.7 の制約）。
+
+## Redmine との正解比較テスト
+
+同じ DB の複製 2 つに、同じ操作を Redmine 7.0.3 と tamacat-tickets で行い、変わった行が同じかを比べる（`tamacat-tickets-compat-test`、DESIGN.md 8）。検証環境（[docs/reference/README.md](docs/reference/README.md) の `redmine70` / `redmine70-db`）が動いているときに：
+
+```
+TTKT_COMPAT_JDBC_URL=jdbc:mysql://127.0.0.1:13306/ mvn verify
+```
+
+- 環境変数を設定しなければ、これらのテストは飛ばされる（CI も同じ）。
+- 既定値は検証環境のもの：`TTKT_COMPAT_USER=root`、`TTKT_COMPAT_PASSWORD=rootpw`、`TTKT_COMPAT_REDMINE="podman exec redmine70"`、`TTKT_COMPAT_REDMINE_DB=redmine70-db:3306`。
+- テスト用の DB は `compat_*` だけを作る・消す。基準の DB `compat_base` は一度作って使い回す（`TTKT_COMPAT_REBUILD=1` で作り直す）。`TTKT_COMPAT_DEBUG=1` で比べた差分を表示する。
