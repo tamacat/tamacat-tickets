@@ -25,7 +25,7 @@ import org.tamacat.tickets.web.WebSession;
  * </pre>
  * Works in read-only mode (only {@code last_login_on} is not updated).
  */
-@WebServlet(urlPatterns = "/api/login")
+@WebServlet(urlPatterns = { "/api/login", "/api/login/twofa" })
 public class LoginApi extends ApiServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -33,6 +33,10 @@ public class LoginApi extends ApiServlet {
 	@Override
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		JsonObject body = ApiSupport.readObject(req);
+		if (req.getServletPath().equals("/api/login/twofa")) {
+			twofa(req, res, body);
+			return;
+		}
 		LoginService.Result result = app().login().authenticate(ApiSupport.str(body, "login"), ApiSupport.str(body, "password"),
 				WebSession.clientIp(req));
 		switch (result) {
@@ -44,7 +48,48 @@ public class LoginApi extends ApiServlet {
 						.add("mustChangePassword", app().passwords().mustChange(user))
 						.build());
 			}
+			case LoginService.Result.TwofaRequired t -> {
+				// Redmine's twofa session: 2 minutes, 3 tries; signed in only after the code
+				WebSession.startTwofa(req, t.user().id(), app().clock().instant());
+				ApiSupport.ok(res, Json.createObjectBuilder().add("twofa", true).add("csrfToken", WebSession.csrfToken(req)).build());
+			}
 			case LoginService.Result.Failure f -> ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, f.messageKey());
 		}
+	}
+
+	/**
+	 * {@code POST /api/login/twofa} {"code": "123456"}: the second step. 401
+	 * {@code error.twofa.invalid} (try again), {@code error.twofa.expired} or
+	 * {@code error.twofa.tooManyTries} (sign in again).
+	 */
+	private void twofa(HttpServletRequest req, HttpServletResponse res, JsonObject body) throws IOException {
+		java.time.Instant now = app().clock().instant();
+		Long userId = WebSession.twofaUser(req, now);
+		if (userId == null) {
+			ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, "error.twofa.expired");
+			return;
+		}
+		UserAccount user = app().users().findById(userId).orElse(null);
+		if (user == null || !user.active()) {
+			WebSession.endTwofa(req);
+			ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, "error.twofa.expired");
+			return;
+		}
+		if (app().twofa().verify(userId, ApiSupport.str(body, "code"))) {
+			WebSession.endTwofa(req);
+			app().login().twofaSucceeded(user, WebSession.clientIp(req));
+			WebSession.login(req, user.id());
+			ApiSupport.ok(res, Json.createObjectBuilder()
+					.add("csrfToken", WebSession.csrfToken(req))
+					.add("mustChangePassword", app().passwords().mustChange(user))
+					.build());
+			return;
+		}
+		if (WebSession.twofaFailed(req) >= 3) {
+			WebSession.endTwofa(req);
+			ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, "error.twofa.tooManyTries");
+			return;
+		}
+		ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, "error.twofa.invalid");
 	}
 }

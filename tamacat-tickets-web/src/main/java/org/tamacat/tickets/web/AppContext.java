@@ -28,6 +28,7 @@ public final class AppContext implements AutoCloseable {
 	private final UserRepository users;
 	private final SettingsRepository settings;
 	private final LoginService login;
+	private final org.tamacat.tickets.user.TwofaService twofa;
 	private final PasswordService passwords;
 	private final Clock clock;
 	private final String version;
@@ -42,7 +43,10 @@ public final class AppContext implements AutoCloseable {
 		// lockout in the extension tables when they can be written, otherwise in memory
 		LockoutStore lockout = redmine.extensions() == RedmineDatabase.Extensions.READY
 				? new LockoutStore.Db(redmine.database()) : new LockoutStore.Memory();
-		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable());
+		// Redmine's database_cipher_key, for the two-factor keys it ciphered
+		this.twofa = new org.tamacat.tickets.user.TwofaService(redmine.database(), settings, clock,
+				config.secret("database.cipher-key").orElse(null));
+		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa);
 		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
 		this.attachments = new org.tamacat.tickets.attachment.AttachmentService(redmine.database(), settings,
@@ -85,6 +89,11 @@ public final class AppContext implements AutoCloseable {
 
 	public LoginService login() {
 		return login;
+	}
+
+	/** Two-factor authentication (T-112). */
+	public org.tamacat.tickets.user.TwofaService twofa() {
+		return twofa;
 	}
 
 	public PasswordService passwords() {

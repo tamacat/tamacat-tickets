@@ -24,7 +24,7 @@ import org.tamacat.tickets.security.RedminePassword;
  * <li>{@code last_login_on} is updated (at most once a minute; not in read-only mode)</li>
  * </ol>
  * Not supported yet, and refused rather than bypassed: users of an external authentication
- * source (LDAP, T-404) and users with two-factor authentication (T-112).
+ * source (LDAP, T-404). Users with two-factor authentication get {@link Result.TwofaRequired} (T-112).
  * <p>
  * Added to Redmine's behaviour: account and client-address lockout ({@link LoginPolicy}).
  */
@@ -42,6 +42,10 @@ public final class LoginService {
 		/** {@code error.login.invalid} for an unknown login or wrong password (one message for both). */
 		record Failure(String messageKey) implements Result {
 		}
+
+		/** The password is right; the user must now give a code ({@link TwofaService}, T-112). */
+		record TwofaRequired(UserAccount user) implements Result {
+		}
 	}
 
 	private final UserRepository users;
@@ -49,16 +53,23 @@ public final class LoginService {
 	private final LoginPolicy policy;
 	private final Clock clock;
 	private final boolean writable;
+	private final TwofaService twofa;
 
 	/**
 	 * @param writable false in read-only mode: {@code last_login_on} is not updated
 	 */
 	public LoginService(UserRepository users, LockoutStore lockout, LoginPolicy policy, Clock clock, boolean writable) {
+		this(users, lockout, policy, clock, writable, null);
+	}
+
+	/** With the second step (two-factor authentication). */
+	public LoginService(UserRepository users, LockoutStore lockout, LoginPolicy policy, Clock clock, boolean writable, TwofaService twofa) {
 		this.users = Objects.requireNonNull(users, "users");
 		this.lockout = Objects.requireNonNull(lockout, "lockout");
 		this.policy = Objects.requireNonNull(policy, "policy");
 		this.clock = Objects.requireNonNull(clock, "clock");
 		this.writable = writable;
+		this.twofa = twofa;
 	}
 
 	public Result authenticate(String login, String password, String clientIp) {
@@ -100,16 +111,31 @@ public final class LoginService {
 		if (!user.active()) {
 			return new Result.Failure("error.login.locked");
 		}
-		if (user.twofaActive()) {
-			LOG.info("Login for '{}' refused: two-factor authentication is not supported yet", l);
-			return new Result.Failure("error.login.twofaNotSupported");
-		}
-		lockout.recordSuccess(user.id(), l, clientIp, now);
+		// User.try_to_login updates last_login_on before the second step
 		if (writable) {
 			users.updateLastLoginOn(user.id(), now);
 		}
+		if (user.twofaActive()) {
+			if (!TwofaService.SCHEMES.contains(user.twofaScheme())) {
+				LOG.info("Login for '{}' refused: two-factor scheme {} is not supported", l, user.twofaScheme());
+				return new Result.Failure("error.login.twofaNotSupported");
+			}
+			return new Result.TwofaRequired(user);
+		}
+		if (twofa != null && twofa.mustActivate(user)) {
+			// Redmine makes the user set it up first; that page comes with P3
+			LOG.info("Login for '{}' refused: two-factor authentication must be set up (in Redmine for now)", l);
+			return new Result.Failure("error.login.twofaSetupRequired");
+		}
+		lockout.recordSuccess(user.id(), l, clientIp, now);
 		LOG.info("Successful authentication for '{}' from {}", user.login(), clientIp);
 		return new Result.Success(user);
+	}
+
+	/** The second step succeeded: the sign-in counts as a success (lockout). */
+	public void twofaSucceeded(UserAccount user, String clientIp) {
+		lockout.recordSuccess(user.id(), user.login(), clientIp, clock.instant());
+		LOG.info("Successful two-factor authentication for '{}' from {}", user.login(), clientIp);
 	}
 
 	private Result fail(Long userId, String login, String clientIp, Instant now, String reason, String key) {

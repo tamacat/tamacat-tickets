@@ -11,13 +11,14 @@ import Input from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
-import { api, errorText, setCsrfToken } from '../lib/api';
+import { api, ApiError, errorText, setCsrfToken } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 
 interface LoginResponse {
   csrfToken?: string;
   mustChangePassword?: boolean;
+  twofa?: boolean;
 }
 
 /**
@@ -44,17 +45,32 @@ function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // the second step (T-112): the code of the authenticator app or a backup code
+  const [twofa, setTwofa] = useState(false);
+  const [code, setCode] = useState('');
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<LoginResponse>('/api/login', { login, password });
+      const r = twofa
+        ? await api.post<LoginResponse>('/api/login/twofa', { code })
+        : await api.post<LoginResponse>('/api/login', { login, password });
       if (r.csrfToken) setCsrfToken(r.csrfToken);
+      if (r.twofa) {
+        setTwofa(true);
+        setCode('');
+        setPassword('');
+        setBusy(false);
+        return;
+      }
       window.location.href = r.mustChangePassword ? url('/my/password') : backUrl();
     } catch (e) {
       setError(errorText(e));
       setPassword('');
+      setCode('');
+      // an expired second step or too many wrong codes: sign in again
+      if (twofa && e instanceof ApiError && e.key !== 'error.twofa.invalid') setTwofa(false);
       setBusy(false);
     }
   };
@@ -90,12 +106,20 @@ function LoginPage() {
             >
               <SpaceBetween size="l">
                 {error && <Alert type="error">{error}</Alert>}
-                <FormField label={t('field.login')}>
-                  <Input value={login} onChange={(e) => setLogin(e.detail.value)} autoComplete="username" autoFocus />
-                </FormField>
-                <FormField label={t('field.password')}>
-                  <Input type="password" value={password} onChange={(e) => setPassword(e.detail.value)} autoComplete="current-password" />
-                </FormField>
+                {twofa ? (
+                  <FormField label={t('twofa.code')} description={t('twofa.description')}>
+                    <Input value={code} onChange={(e) => setCode(e.detail.value)} autoComplete="one-time-code" inputMode="numeric" autoFocus />
+                  </FormField>
+                ) : (
+                  <>
+                    <FormField label={t('field.login')}>
+                      <Input value={login} onChange={(e) => setLogin(e.detail.value)} autoComplete="username" autoFocus />
+                    </FormField>
+                    <FormField label={t('field.password')}>
+                      <Input type="password" value={password} onChange={(e) => setPassword(e.detail.value)} autoComplete="current-password" />
+                    </FormField>
+                  </>
+                )}
               </SpaceBetween>
             </Container>
           </Form>

@@ -40,6 +40,48 @@ public final class WebSession {
 	public static void sudo(HttpServletRequest req, java.time.Instant now) {
 		req.getSession(true).setAttribute(SUDO, now);
 	}
+
+	static final String TWOFA_USER = "ttkt.twofa.user";
+	static final String TWOFA_SINCE = "ttkt.twofa.since";
+	static final String TWOFA_FAILURES = "ttkt.twofa.failures";
+
+	/** The password was right; the user is not signed in until the second step. */
+	public static void startTwofa(HttpServletRequest req, long userId, java.time.Instant now) {
+		HttpSession s = req.getSession(true);
+		s.setAttribute(TWOFA_USER, userId);
+		s.setAttribute(TWOFA_SINCE, now);
+		s.setAttribute(TWOFA_FAILURES, 0);
+	}
+
+	/** The user of the pending second step, when started in the last 2 minutes (Redmine's twofa session). */
+	public static Long twofaUser(HttpServletRequest req, java.time.Instant now) {
+		HttpSession s = req.getSession(false);
+		if (s == null || !(s.getAttribute(TWOFA_USER) instanceof Long id) || !(s.getAttribute(TWOFA_SINCE) instanceof java.time.Instant t)) {
+			return null;
+		}
+		if (t.plus(java.time.Duration.ofMinutes(2)).isBefore(now)) {
+			endTwofa(req);
+			return null;
+		}
+		return id;
+	}
+
+	/** Counts a wrong code; returns the number of wrong codes so far. */
+	public static int twofaFailed(HttpServletRequest req) {
+		HttpSession s = req.getSession(true);
+		int n = (s.getAttribute(TWOFA_FAILURES) instanceof Integer i ? i : 0) + 1;
+		s.setAttribute(TWOFA_FAILURES, n);
+		return n;
+	}
+
+	public static void endTwofa(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		if (s != null) {
+			s.removeAttribute(TWOFA_USER);
+			s.removeAttribute(TWOFA_SINCE);
+			s.removeAttribute(TWOFA_FAILURES);
+		}
+	}
 	/** Request attribute: the {@link UserAccount} set by AuthFilter. */
 	public static final String CURRENT_USER = "ttkt.currentUser";
 	/** Request attribute: the UI language set by LocaleFilter. */

@@ -320,12 +320,20 @@ public interface AttachmentStorage {
 | 自動ログイン | `tokens.action = 'autologin'`、有効日数は `Setting.autologin` |
 | パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
 | セッション | サーバー側セッション、Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。ログイン時とパスワード変更時に `changeSessionId()` と CSRF トークンの更新。セッションにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける） |
-| 未対応の利用者（T-009 時点） | `auth_source_id` のあるユーザー（LDAP、T-404）と 2 段階認証を設定済みのユーザー（T-112）は、パスワードが正しくてもサインインさせない（迂回しない） |
+| 未対応の利用者 | `auth_source_id` のあるユーザー（LDAP、T-404）と、TOTP 以外の 2 段階認証方式のユーザーは、パスワードが正しくてもサインインさせない（迂回しない） |
 | LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
 
 - **マイアカウント（T-111）**：Redmine の `MyController#account` / `#show_api_key` / `#reset_api_key`（`AccountService`、画面 `/my/account`、API `/api/my/account`・`/api/my/api_key`）。名前（名は 30 文字まで）・メールアドレス（前後の空白を除きドメインは Punycode、形式・254 文字・重複（大文字小文字を区別しない）・許可 / 拒否ドメイン）・言語・メール通知、個人設定（`hide_mail`・`time_zone`・`comments_sorting`・`no_self_notified`・`auto_watch_on`）。`user_preferences.others` は読み込んで書き戻し、知らないキーは残す。保存時は Redmine の `clear_unused_block_settings` と同じくマイページの既定レイアウトを補う。メールアドレスを変えるとログイン用トークン（recovery・autologin・session）を消す。API キーは表示時になければ作り、リセットで作り直す（1 ユーザー 1 つ）。
   - Redmine の sudo モード：変更と API キーは、直近 15 分以内にパスワードを入力していること（サインインも含む）。切れていれば 403 `error.sudoRequired` を返し、画面はパスワードを聞いて同じ操作をやり直す。
   - Redmine 7.0.3 と DB 差分で突き合わせ済み（AccountCompatTest：`others` のバイト単位の一致を含む）。メールの誤りのキーは Redmine では `email_address.address`、API では `mail`。
+
+- **2 段階認証の検証（T-112）**：Redmine で設定済みのユーザーのサインイン 2 段階目（`TwofaService`）。設定・解除・バックアップコードの再発行の画面は P3。
+  - パスワードが正しければ（Redmine と同じくこの時点で `last_login_on` を更新）、セッションに 2 分間有効の「2 段階目待ち」を置き、`POST /api/login/twofa` {"code"} でコードを確かめてからサインインさせる。誤りは 3 回まで、超えたら最初から（Redmine の twofa セッションと同じ）。
+  - TOTP：SHA-1・6 桁・30 秒（RFC 6238）、現在と 1 つ前の区間を受け付け（ROTP の `drift_behind: 30`）、`twofa_totp_last_used_at` 以前の区間は再利用として拒む。成功時は `twofa_totp_last_used_at` と `updated_on` を更新。空白は無視。
+  - バックアップコード：`tokens`（`twofa_backup_code`、小文字・空白なし）。使ったら消す。ほかのユーザーのコードは受け付けない（Redmine と同じく、その有効ユーザーのトークンの `updated_on` は 1 分以上前なら更新される）。
+  - Redmine が `database_cipher_key` で暗号化した鍵（`aes-256-cbc:data--iv`、鍵は SHA-256 の 16 進の先頭 32 文字）は、`TTKT_DATABASE_CIPHER_KEY`（または `_FILE`）に同じ値を設定すれば読める。設定がなければその利用者はサインインできない（エラーを記録）。
+  - 設定 `twofa`（必須・管理者は必須・グループで必須）で 2 段階認証を求められているのに未設定のユーザーは、Redmine では設定画面に進むが、tamacat-tickets はまだその画面がないのでサインインを断る（`error.login.twofaSetupRequired`）。
+  - Redmine 7.0.3 と突き合わせ済み（TwofaCompatTest：コードの受理と再利用の拒否、バックアップコード、誤ったコード、パスワード段階、設定による要求、暗号化された鍵）。
 
 ### 5.8 画面（UI）
 - tamacat-monitor と同じく **JSP がシェル、Cloudscape React のアイランドが各画面**。データは画面用 JSON API（`/api/ui/...`）から取得する。

@@ -142,8 +142,8 @@ class LoginServiceTest {
 	void unsupportedMethodsAreRefusedNotBypassed() {
 		LoginService s = service();
 		assertEquals("error.login.authSourceNotSupported", failure(s.authenticate("ldap", "Password123!", "192.0.2.1")));
-		assertEquals("error.login.twofaNotSupported", failure(s.authenticate("twofa", "Password123!", "192.0.2.1")));
-		assertNull(lastLoginOn(9));
+		// two-factor users get the second step (T-112); last_login_on is updated first, as Redmine does
+		assertInstanceOf(LoginService.Result.TwofaRequired.class, s.authenticate("twofa", "Password123!", "192.0.2.1"));
 	}
 
 	@Test
