@@ -21,6 +21,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.tickets.common.NotFoundException;
+import org.tamacat.tickets.issue.CustomFieldValues;
+import org.tamacat.tickets.issue.IssueDetailService;
 import org.tamacat.tickets.issue.query.IssueQuery;
 import org.tamacat.tickets.issue.query.IssueQuery.Filter;
 import org.tamacat.tickets.issue.query.IssueQuery.Sort;
@@ -55,6 +57,11 @@ public class IssuesApi extends ApiServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = user(req);
 		AccessControl access = app().access(user);
+		String[] path = segments(req);
+		if (path.length == 1 && path[0].matches("\\d+")) {
+			detail(res, Long.parseLong(path[0]), access, user);
+			return;
+		}
 		Project project = null;
 		String key = req.getParameter("project");
 		if (key != null && !key.isBlank()) {
@@ -215,6 +222,116 @@ public class IssuesApi extends ApiServlet {
 		} catch (NumberFormatException e) {
 			return def;
 		}
+	}
+
+	// ---- one issue (T-105) ------------------------------------------------------------------
+
+	/** {@code GET /api/issues/{id}}: 404 when it does not exist, 403 when the user may not see it. */
+	private void detail(HttpServletResponse res, long id, AccessControl access, UserAccount user) throws IOException {
+		IssueDetailService.IssueDetail d = new IssueDetailService(app().db(), app().settings()).detail(id, access, user);
+		boolean minutes = IssueDetailService.minutesFormat(app().settings());
+		JsonObjectBuilder b = Json.createObjectBuilder()
+				.add("issue", row(d.issue()))
+				.add("lockVersion", d.lockVersion())
+				.add("disabledCoreFields", strings(d.disabledCoreFields()))
+				.add("showCategory", d.showCategory())
+				.add("showFixedVersion", d.showFixedVersion())
+				.add("leaf", d.leaf())
+				.add("commentsInReverseOrder", d.commentsInReverseOrder());
+		nullable(b, "description", d.description());
+		nullable(b, "estimatedHoursText", d.issue().estimatedHours() == null ? null
+				: IssueDetailService.formatHours(d.issue().estimatedHours().doubleValue(), minutes));
+		nullable(b, "totalEstimatedHoursText", d.totalEstimatedHours() == null ? null
+				: IssueDetailService.formatHours(d.totalEstimatedHours().doubleValue(), minutes));
+		JsonArrayBuilder cfs = Json.createArrayBuilder();
+		d.customFields().forEach(f -> cfs.add(Json.createObjectBuilder().add("id", f.id()).add("name", f.name())
+				.add("format", nz(f.format())).add("multiple", f.multiple()).add("fullWidth", f.fullWidth())
+				.add("values", values(f.values()))));
+		b.add("customFields", cfs);
+		JsonArrayBuilder atts = Json.createArrayBuilder();
+		d.attachments().forEach(a -> {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("id", a.id()).add("filename", a.filename()).add("filesize", a.filesize());
+			nullable(o, "contentType", a.contentType());
+			nullable(o, "description", a.description());
+			ref(o, "author", a.authorId(), a.authorName());
+			ApiSupport.addInstant(o, "createdOn", a.createdOn());
+			atts.add(o);
+		});
+		b.add("attachments", atts);
+		JsonArrayBuilder children = Json.createArrayBuilder();
+		d.children().forEach(c -> children.add(Json.createObjectBuilder().add("level", c.level()).add("issue", row(c.issue()))));
+		b.add("children", children);
+		JsonArrayBuilder relations = Json.createArrayBuilder();
+		d.relations().forEach(r -> {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("id", r.id()).add("type", r.type()).add("issue", row(r.other()));
+			if (r.delay() == null) {
+				o.addNull("delay");
+			} else {
+				o.add("delay", r.delay());
+			}
+			relations.add(o);
+		});
+		b.add("relations", relations);
+		if (d.watchers() == null) {
+			b.addNull("watchers");
+		} else {
+			JsonArrayBuilder w = Json.createArrayBuilder();
+			d.watchers().forEach(x -> w.add(Json.createObjectBuilder().add("id", x.id()).add("name", nz(x.name())).add("group", x.group())));
+			b.add("watchers", w);
+		}
+		JsonArrayBuilder journals = Json.createArrayBuilder();
+		for (IssueDetailService.JournalView j : d.journals()) {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("id", j.id()).add("indice", j.indice()).add("privateNotes", j.privateNotes());
+			ref(o, "user", j.userId(), j.userName());
+			ref(o, "updatedBy", j.updatedById(), j.updatedByName());
+			nullable(o, "notes", j.notes());
+			ApiSupport.addInstant(o, "createdOn", j.createdOn());
+			ApiSupport.addInstant(o, "updatedOn", j.updatedOn());
+			JsonArrayBuilder details = Json.createArrayBuilder();
+			j.details().forEach(x -> {
+				JsonObjectBuilder dd = Json.createObjectBuilder().add("id", x.id()).add("property", x.property())
+						.add("propKey", x.propKey()).add("mode", x.mode());
+				nullable(dd, "labelKey", x.labelKey());
+				nullable(dd, "label", x.label());
+				value(dd, "old", x.oldValue());
+				value(dd, "new", x.newValue());
+				details.add(dd);
+			});
+			o.add("details", details);
+			journals.add(o);
+		}
+		b.add("journals", journals);
+		ApiSupport.ok(res, b.build());
+	}
+
+	private static void nullable(JsonObjectBuilder b, String key, String value) {
+		if (value == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, value);
+		}
+	}
+
+	private static JsonObjectBuilder valueJson(CustomFieldValues.Value v) {
+		JsonObjectBuilder o = Json.createObjectBuilder().add("type", v.type()).add("text", nz(v.text()));
+		if (v.id() != null) {
+			o.add("id", v.id());
+		}
+		return o;
+	}
+
+	private static void value(JsonObjectBuilder b, String key, CustomFieldValues.Value v) {
+		if (v == null) {
+			b.addNull(key);
+		} else {
+			b.add(key, valueJson(v));
+		}
+	}
+
+	private static JsonArrayBuilder values(List<CustomFieldValues.Value> list) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		list.forEach(v -> a.add(valueJson(v)));
+		return a;
 	}
 
 	// ---- options for the filter form --------------------------------------------------------

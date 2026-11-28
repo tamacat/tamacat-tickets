@@ -244,6 +244,12 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
   - **T-104 で実装した範囲**：フィルター（ステータス、トラッカー、優先度、作成者、担当者、対象バージョン、カテゴリ、非公開、プロジェクト、プロジェクトのステータス、ウォッチャー、更新者、件名、開始日・期日・作成日・更新日・終了日、進捗率、予定工数）と各型の演算子。件名の `~` は語に分け（引用符の句はそのまま、2 文字以上・漢字は 1 文字以上、最大 5 語）、`lower() LIKE ... ESCAPE '!'` で比べる。並べ替えは最大 3 列＋`issues.id DESC`。対象外（カスタムフィールド、関連、件名の `=` / `!` など）は 400 `error.query.unsupported`。
   - 表示範囲は Redmine の `Issue.visible` と `project_statement`（`display_subprojects_issues`、`subproject_id` フィルター）。保存済みクエリの可視性は `IssueQuery.visible.global_or_on_project`、既定クエリはユーザー設定 → プロジェクト既定（公開のみ）→ 設定 `default_issue_query`（公開のみ）。いずれも Redmine 7.0.3 と突き合わせ済み（IssueQueryCompatTest、SavedQueryCompatTest）。
   - URL は Redmine と同じパラメーター（`set_filter`、`f[]`、`op[...]`、`v[...][]`、`sort=priority:desc,id`、`page`、`per_page`、`query_id`、短縮形 `tracker_id=1|2`）。画面 `/issues`、`/projects/{identifier}/issues`、API `GET /api/issues?project=...`、`GET /api/issues/options`。
+- **詳細（T-105）**：Redmine の `issues/show` と同じ範囲を出す。存在しないチケットは 404、見えないチケット（アーカイブされたプロジェクトを含む）は 403。
+  - 履歴は `visible_journals_with_index`：作成日時・ID 順に番号を振ってから、`view_private_notes` がなければ他人の非公開注記を除き、注記も見える変更もない履歴を除く（番号は詰めない）。ユーザー設定 `comments_sorting: desc` で逆順。
+  - 変更（`journal_details`）は `visible_details` と `show_detail` に従う：見えないカスタムフィールド・見えないチケットとの関連は出さない。値は名前に解決し（プロジェクトは見えるときだけ。解決できなければ元の値）、日付・真偽・工数は画面の言語で書く。工数は設定 `timespan_format`（既定 `minutes` は「2:30」、`decimal` は「2.50」）。長文のカスタムフィールドと説明は「更新」、ファイル形式は「更新」だけ。
+  - カスタムフィールドは `visible_custom_field_values`（プロジェクトで有効・トラッカーにある・`visible_by?`）。値は形式ごとに変換し（整数・小数 `%.2f`・日付・真偽・リスト・ユーザー・バージョン・キー/値リスト）、複数値は Ruby の `sort` と同じ順。
+  - 子チケットは見える子孫を `lft` 順に並べて深さを付ける（`issue_list`）。関連は種類の順（関連・重複・ブロック・先行・コピー）→ ID 順で、相手が見えるものだけ。ウォッチャーは `view_issue_watchers` か `add_issue_watchers` があるときだけ（ユーザー → グループ、名前順）。予定工数の合計は見える子孫を含めた合計。
+  - 説明と注記は T-109 までは整形せずに表示する。いずれも Redmine 7.0.3 と突き合わせ済み（IssueDetailCompatTest：5 ユーザー × 全チケット）。
 
 ### 5.3 カスタムフィールド
 - 形式（`field_format`）：`string`、`text`、`int`、`float`、`date`、`bool`、`list`、`enumeration`、`user`、`version`、`link`、`attachment`。複数値（`multiple`）は `custom_values` を複数行。

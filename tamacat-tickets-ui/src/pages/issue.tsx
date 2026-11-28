@@ -1,0 +1,358 @@
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
+import Badge from '@cloudscape-design/components/badge';
+import Box from '@cloudscape-design/components/box';
+import ColumnLayout from '@cloudscape-design/components/column-layout';
+import Container from '@cloudscape-design/components/container';
+import ContentLayout from '@cloudscape-design/components/content-layout';
+import Grid from '@cloudscape-design/components/grid';
+import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Link from '@cloudscape-design/components/link';
+import ProgressBar from '@cloudscape-design/components/progress-bar';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Spinner from '@cloudscape-design/components/spinner';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+
+import { api, errorText } from '../lib/api';
+import { boot, t, url } from '../lib/boot';
+import { formatTime, hoursText, issuePath, type IssueRow, type Ref } from '../lib/issues';
+import { mount } from '../lib/mount';
+import { projectPath } from '../lib/projects';
+import { Shell, useFlash } from '../shell/Shell';
+
+/** A value as the server resolved it; dates, booleans and hours are worded here. */
+interface Value {
+  type: 'text' | 'date' | 'bool' | 'hours' | 'user' | 'version' | 'issue' | 'attachment' | 'project';
+  text: string;
+  id?: number;
+}
+
+interface Detail {
+  id: number;
+  property: string;
+  propKey: string;
+  labelKey: string | null;
+  label: string | null;
+  mode: 'changed' | 'set' | 'added' | 'deleted' | 'diff' | 'noDetail';
+  old: Value | null;
+  new: Value | null;
+}
+
+interface Journal {
+  id: number;
+  indice: number;
+  user: Ref | null;
+  updatedBy: Ref | null;
+  notes: string | null;
+  privateNotes: boolean;
+  createdOn: string | null;
+  updatedOn: string | null;
+  details: Detail[];
+}
+
+interface IssueData {
+  issue: IssueRow;
+  description: string | null;
+  lockVersion: number;
+  disabledCoreFields: string[];
+  showCategory: boolean;
+  showFixedVersion: boolean;
+  leaf: boolean;
+  estimatedHoursText: string | null;
+  totalEstimatedHoursText: string | null;
+  customFields: { id: number; name: string; format: string; multiple: boolean; fullWidth: boolean; values: Value[] }[];
+  attachments: { id: number; filename: string; filesize: number; contentType: string | null; description: string | null;
+    author: Ref | null; createdOn: string | null }[];
+  children: { level: number; issue: IssueRow }[];
+  relations: { id: number; type: string; delay: number | null; issue: IssueRow }[];
+  watchers: (Ref & { group: boolean })[] | null;
+  journals: Journal[];
+  commentsInReverseOrder: boolean;
+}
+
+const issueLabel = (i: IssueRow) => `${i.tracker.name} #${i.id}`;
+
+/** A value in words (links for issues). */
+function show(v: Value | null): ReactNode {
+  if (!v) return '';
+  switch (v.type) {
+    case 'bool':
+      return v.text === '1' ? t('common.yes') : t('common.no');
+    case 'hours':
+      return hoursText(v.text);
+    case 'issue':
+      return v.id ? <Link href={url(issuePath(v.id))}>{v.text}</Link> : v.text;
+    default:
+      return v.text;
+  }
+}
+
+/** Redmine's sentences for a change ("Status changed from New to Closed"). */
+function DetailLine({ d }: { d: Detail }) {
+  const label = <strong>{d.labelKey ? t(d.labelKey) : d.label}</strong>;
+  const key = {
+    changed: 'journal.changed',
+    set: 'journal.setTo',
+    added: 'journal.added',
+    deleted: 'journal.deleted',
+    diff: 'journal.updated',
+    noDetail: 'journal.updated',
+  }[d.mode];
+  const parts: Record<string, ReactNode> = {
+    label,
+    old: d.mode === 'deleted' ? <del><i>{show(d.old)}</i></del> : <i>{show(d.old)}</i>,
+    new: <i>{show(d.new)}</i>,
+    value: <i>{show(d.new)}</i>,
+  };
+  // the message has {label}, {old}, {new} / {value} in the language's order
+  const pieces = t(key).split(/(\{\w+\})/);
+  return (
+    <li>
+      {pieces.map((p, i) => {
+        const m = p.match(/^\{(\w+)\}$/);
+        return <Fragment key={i}>{m ? parts[m[1]] ?? p : p}</Fragment>;
+      })}
+    </li>
+  );
+}
+
+function size(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** An issue (Redmine: /issues/{id}). */
+function IssuePage() {
+  const id = Number(window.location.pathname.substring(boot.contextPath.length).split('/')[2]);
+  const [data, setData] = useState<IssueData | null>(null);
+  const [flash, push] = useFlash();
+
+  useEffect(() => {
+    api
+      .get<IssueData>(`/api/issues/${id}`)
+      .then(setData)
+      .catch((e) => push('error', errorText(e)));
+  }, []);
+
+  const i = data?.issue;
+  const breadcrumbs = i
+    ? [
+        { text: t('nav.projects'), href: '/projects' },
+        { text: i.project.name, href: projectPath(i.project.identifier) },
+        { text: t('nav.issues'), href: `${projectPath(i.project.identifier)}/issues` },
+        { text: `#${i.id}`, href: issuePath(i.id) },
+      ]
+    : [];
+
+  if (!data || !i) {
+    return (
+      <Shell active="/projects" flash={flash} breadcrumbs={breadcrumbs}>
+        <Box textAlign="center" padding="xxl">
+          <Spinner size="large" />
+        </Box>
+      </Shell>
+    );
+  }
+
+  const disabled = (f: string) => data.disabledCoreFields.includes(f);
+  const left = [
+    { label: t('field.status'), value: i.status.name },
+    ...(disabled('priority_id') ? [] : [{ label: t('field.priority'), value: i.priority.name }]),
+    ...(disabled('assigned_to_id') ? [] : [{ label: t('field.assignedTo'), value: i.assignedTo?.name ?? '-' }]),
+    ...(data.showCategory ? [{ label: t('field.category'), value: i.category?.name ?? '-' }] : []),
+    ...(data.showFixedVersion ? [{ label: t('field.fixedVersion'), value: i.fixedVersion?.name ?? '-' }] : []),
+  ];
+  const estimated = () => {
+    const own = hoursText(data.estimatedHoursText);
+    if (data.totalEstimatedHoursText == null) return own || '-';
+    if (data.totalEstimatedHoursText === data.estimatedHoursText) return own;
+    return `${own} (${t('issue.total')}: ${hoursText(data.totalEstimatedHoursText)})`.trim();
+  };
+  const right = [
+    ...(disabled('start_date') ? [] : [{ label: t('field.startDate'), value: i.startDate ?? '-' }]),
+    ...(disabled('due_date') ? [] : [{ label: t('field.dueDate'), value: i.dueDate ?? '-' }]),
+    ...(disabled('done_ratio')
+      ? []
+      : [{ label: t('field.doneRatio'), value: <ProgressBar value={i.doneRatio ?? 0} ariaLabel={t('field.doneRatio')} /> }]),
+    ...(disabled('estimated_hours') ? [] : [{ label: t('field.estimatedHours'), value: estimated() }]),
+  ];
+  const cfValue = (values: Value[]) =>
+    values.length === 0 ? '-' : values.map((v, k) => <Fragment key={k}>{k > 0 && ', '}{show(v)}</Fragment>);
+  const halfFields = data.customFields.filter((f) => !f.fullWidth);
+  const fullFields = data.customFields.filter((f) => f.fullWidth);
+  const journals = data.commentsInReverseOrder ? [...data.journals].reverse() : data.journals;
+  const issueCell = (row: IssueRow, prefix?: ReactNode) => (
+    <SpaceBetween direction="horizontal" size="xxs">
+      {prefix}
+      <Link href={url(issuePath(row.id))}>{issueLabel(row)}</Link>
+      <span>: {row.subject}</span>
+    </SpaceBetween>
+  );
+  function issueColumns<T extends { issue: IssueRow }>(): TableProps.ColumnDefinition<T>[] {
+    return [
+    { id: 'status', header: t('field.status'), cell: (r: T) => r.issue.status.name },
+    { id: 'assignee', header: t('field.assignedTo'), cell: (r: T) => r.issue.assignedTo?.name ?? '' },
+    { id: 'done', header: t('field.doneRatio'), cell: (r: T) => `${r.issue.doneRatio ?? 0}%` },
+    ];
+  }
+
+  return (
+    <Shell active="/projects" flash={flash} breadcrumbs={breadcrumbs}>
+      <ContentLayout
+        header={
+          <Header
+            variant="h1"
+            description={
+              <>
+                {t('issue.addedBy', { author: i.author?.name ?? '-', time: formatTime(i.createdOn) })}
+                {i.updatedOn && i.updatedOn !== i.createdOn ? ` ${t('issue.updatedAt', { time: formatTime(i.updatedOn) })}` : ''}
+              </>
+            }
+          >
+            <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+              <span>{issueLabel(i)}</span>
+              <Badge color={i.status.closed ? 'grey' : 'blue'}>{i.status.name}</Badge>
+              {i.isPrivate && <Badge color="red">{t('field.private')}</Badge>}
+            </SpaceBetween>
+          </Header>
+        }
+      >
+        <Grid gridDefinition={[{ colspan: { default: 12, l: 9 } }, { colspan: { default: 12, l: 3 } }]}>
+          <SpaceBetween size="l">
+            <Container header={<Header variant="h2">{i.subject}</Header>}>
+              <SpaceBetween size="l">
+                {i.parentId && (
+                  <Box>
+                    {t('field.parent')}: <Link href={url(issuePath(i.parentId))}>#{i.parentId}</Link>
+                  </Box>
+                )}
+                <ColumnLayout columns={2} variant="text-grid">
+                  <KeyValuePairs columns={1} items={left} />
+                  <KeyValuePairs columns={1} items={right} />
+                </ColumnLayout>
+                {halfFields.length > 0 && (
+                  <KeyValuePairs columns={2} items={halfFields.map((f) => ({ label: f.name, value: cfValue(f.values) }))} />
+                )}
+                {!disabled('description') && data.description ? (
+                  <SpaceBetween size="xs">
+                    <Box variant="awsui-key-label">{t('field.description')}</Box>
+                    <div className="ttkt-pre">{data.description}</div>
+                  </SpaceBetween>
+                ) : null}
+                {data.attachments.length > 0 && (
+                  <SpaceBetween size="xs">
+                    <Box variant="awsui-key-label">{t('issue.files')}</Box>
+                    {data.attachments.map((a) => (
+                      <Box key={a.id}>
+                        <Link href={url(`/attachments/${a.id}`)}>{a.filename}</Link>
+                        <Box variant="span" color="text-body-secondary">
+                          {a.description ? ` - ${a.description}` : ''} ({size(a.filesize)}) {a.author?.name ?? ''},{' '}
+                          {formatTime(a.createdOn)}
+                        </Box>
+                      </Box>
+                    ))}
+                  </SpaceBetween>
+                )}
+                {fullFields.map((f) => (
+                  <SpaceBetween key={f.id} size="xs">
+                    <Box variant="awsui-key-label">{f.name}</Box>
+                    <div className="ttkt-pre">{f.values.map((v) => v.text).join('\n') || '-'}</div>
+                  </SpaceBetween>
+                ))}
+              </SpaceBetween>
+            </Container>
+
+            {!data.leaf && (
+              <Table
+                header={<Header variant="h2" counter={`(${data.children.length})`}>{t('issue.subtasks')}</Header>}
+                items={data.children}
+                trackBy={(c) => String(c.issue.id)}
+                columnDefinitions={[
+                  {
+                    id: 'subject',
+                    header: t('field.subject'),
+                    cell: (c) => issueCell(c.issue, <span style={{ display: 'inline-block', width: `${c.level * 1.5}rem` }} />),
+                  },
+                  ...issueColumns(),
+                ]}
+              />
+            )}
+
+            {data.relations.length > 0 && (
+              <Table
+                header={<Header variant="h2" counter={`(${data.relations.length})`}>{t('issue.relatedIssues')}</Header>}
+                items={data.relations}
+                trackBy="id"
+                columnDefinitions={[
+                  {
+                    id: 'subject',
+                    header: t('field.subject'),
+                    cell: (r) =>
+                      issueCell(
+                        r.issue,
+                        <span>
+                          {t(`relation.${r.type}`)}
+                          {r.delay ? ` (${t('issue.days', { n: r.delay })})` : ''}
+                        </span>,
+                      ),
+                  },
+                  ...issueColumns(),
+                ]}
+              />
+            )}
+
+            <Container header={<Header variant="h2">{t('issue.history')}</Header>}>
+              {journals.length === 0 ? (
+                <Box color="text-body-secondary">{t('issue.noHistory')}</Box>
+              ) : (
+                <SpaceBetween size="l">
+                  {journals.map((j) => (
+                    <div key={j.id} id={`note-${j.indice}`}>
+                      <SpaceBetween size="xs">
+                        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                          <Link href={`#note-${j.indice}`}>#{j.indice}</Link>
+                          <strong>{j.user?.name ?? t('issue.anonymous')}</strong>
+                          <Box variant="span" color="text-body-secondary">
+                            {formatTime(j.createdOn)}
+                          </Box>
+                          {j.privateNotes && <Badge color="red">{t('issue.privateNotes')}</Badge>}
+                        </SpaceBetween>
+                        {j.details.length > 0 && (
+                          <ul className="ttkt-details">
+                            {j.details.map((d) => (
+                              <DetailLine key={d.id} d={d} />
+                            ))}
+                          </ul>
+                        )}
+                        {j.notes ? <div className="ttkt-pre">{j.notes}</div> : null}
+                      </SpaceBetween>
+                    </div>
+                  ))}
+                </SpaceBetween>
+              )}
+            </Container>
+          </SpaceBetween>
+
+          {data.watchers ? (
+            <Container header={<Header variant="h3" counter={`(${data.watchers.length})`}>{t('issue.watchers')}</Header>}>
+              {data.watchers.length === 0 ? (
+                <Box color="text-body-secondary">-</Box>
+              ) : (
+                <SpaceBetween size="xxs">
+                  {data.watchers.map((w) => (
+                    <Box key={w.id}>{w.name}</Box>
+                  ))}
+                </SpaceBetween>
+              )}
+            </Container>
+          ) : (
+            <div />
+          )}
+        </Grid>
+      </ContentLayout>
+    </Shell>
+  );
+}
+
+mount(<IssuePage />);

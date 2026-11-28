@@ -28,7 +28,7 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login", "/my/password", "/projects", "/projects/*", "/issues" })
+@WebServlet(urlPatterns = { "", "/login", "/my/password", "/projects", "/projects/*", "/issues", "/issues/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -44,7 +44,8 @@ public class PageServlet extends HttpServlet {
 			"/projects", new PageDef("projects", "nav.projects"),
 			"/projects/*", new PageDef("project", "nav.projects"),
 			"/issues", new PageDef("issues", "nav.issues"),
-			"/projects/*/issues", new PageDef("issues", "nav.issues"));
+			"/projects/*/issues", new PageDef("issues", "nav.issues"),
+			"/issues/*", new PageDef("issue", "nav.issues"));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -73,8 +74,24 @@ public class PageServlet extends HttpServlet {
 			path = issues ? "/projects/*/issues" : "/projects/*";
 		}
 		if (path.equals("/issues") && info != null && !info.equals("/")) {
-			res.sendError(HttpServletResponse.SC_NOT_FOUND); // /issues/{id} comes with T-105
-			return;
+			// /issues/{id}: an issue the user may see (Redmine's title "Tracker #id: subject")
+			if (!info.matches("/\\d{1,18}")) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			try {
+				AppContext app = AppContext.of(getServletContext());
+				var issue = new org.tamacat.tickets.issue.IssueDetailService(app.db(), app.settings())
+						.visibleIssue(Long.parseLong(info.substring(1)), app.access(WebSession.currentUser(req)));
+				pageTitle = issue.trackerName() + " #" + issue.id() + ": " + issue.subject();
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			path = "/issues/*";
 		}
 		PageDef page = PAGES.get(path);
 		if (page == null) {

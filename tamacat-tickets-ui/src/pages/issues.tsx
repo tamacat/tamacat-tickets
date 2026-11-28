@@ -14,35 +14,9 @@ import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { api, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
+import { formatTime, type IssueRow, type Ref } from '../lib/issues';
 import { projectPath } from '../lib/projects';
 import { Shell, useFlash } from '../shell/Shell';
-
-interface Ref {
-  id: number;
-  name: string;
-}
-
-interface IssueRow {
-  id: number;
-  project: Ref & { identifier: string };
-  tracker: Ref;
-  status: Ref & { closed: boolean };
-  priority: Ref;
-  subject: string;
-  isPrivate: boolean;
-  assignedTo: Ref | null;
-  author: Ref | null;
-  fixedVersion: Ref | null;
-  category: Ref | null;
-  startDate: string | null;
-  dueDate: string | null;
-  doneRatio: number | null;
-  estimatedHours: number | null;
-  parentId: number | null;
-  createdOn: string | null;
-  updatedOn: string | null;
-  closedOn: string | null;
-}
 
 interface Filter {
   field: string;
@@ -140,7 +114,7 @@ const fieldDef = (id: string) => FIELDS.find((f) => f.id === id);
 // ---- columns ------------------------------------------------------------------------------
 
 const date = (s: string | null) => s ?? '';
-const time = (s: string | null) => (s ? new Date(s).toLocaleString(boot.locale) : '');
+const time = formatTime;
 
 const COLUMNS: Record<string, { label: string; cell: (i: IssueRow) => ReactNode }> = {
   project: { label: 'field.project', cell: (i) => <Link href={url(projectPath(i.project.identifier))}>{i.project.name}</Link> },

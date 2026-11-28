@@ -154,6 +154,11 @@ public final class IssueQueryService {
 		return new Result(rows, total, query.page(), query.perPage());
 	}
 
+	/** Issues for a condition (which must include the visibility condition), with this ORDER BY. */
+	public List<Row> rows(SqlFragment where, String orderBy) {
+		return db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy), IssueQueryService::row);
+	}
+
 	/** All matching ids in order (tests, exports). */
 	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
 		return db.queryList(where(query, access, ctx).toSql("select issues.id" + FROM + " where")

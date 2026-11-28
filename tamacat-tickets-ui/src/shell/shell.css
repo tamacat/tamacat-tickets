@@ -13,3 +13,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* changes in an issue's history */
+.ttkt-details {
+  margin: 0;
+  padding-left: 1.25rem;
+}
