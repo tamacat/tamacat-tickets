@@ -7,10 +7,13 @@ import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Grid from '@cloudscape-design/components/grid';
+import Input from '@cloudscape-design/components/input';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
+import Multiselect from '@cloudscape-design/components/multiselect';
 import ProgressBar from '@cloudscape-design/components/progress-bar';
+import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
@@ -78,6 +81,11 @@ interface IssueData {
   canEdit: boolean;
   canSetNotesPrivate: boolean;
   canEditAttributes: boolean;
+  watching: boolean;
+  canAddWatchers: boolean;
+  canDeleteWatchers: boolean;
+  canManageRelations: boolean;
+  watcherCandidates?: (Ref & { group: boolean })[];
 }
 
 const issueLabel = (i: IssueRow) => `${i.tracker.name} #${i.id}`;
@@ -219,10 +227,19 @@ function IssuePage() {
           <Header
             variant="h1"
             actions={
-              boot.readOnly || !data.canEdit ? undefined : (
-                <Button iconName="edit" onClick={() => setEditing(!editing)}>
-                  {t('issue.edit')}
-                </Button>
+              boot.readOnly ? undefined : (
+                <SpaceBetween direction="horizontal" size="xs">
+                  <Button iconName={data.watching ? 'star-filled' : 'star'}
+                    onClick={() => (data.watching ? api.del(`/api/issues/${id}/watch`) : api.post(`/api/issues/${id}/watch`, {}))
+                      .then(reload).catch((e) => push('error', errorText(e)))}>
+                    {data.watching ? t('watch.unwatch') : t('watch.watch')}
+                  </Button>
+                  {data.canEdit && (
+                    <Button iconName="edit" onClick={() => setEditing(!editing)}>
+                      {t('issue.edit')}
+                    </Button>
+                  )}
+                </SpaceBetween>
               )
             }
             description={
@@ -308,16 +325,24 @@ function IssuePage() {
               />
             )}
 
-            {data.relations.length > 0 && (
+            {(data.relations.length > 0 || (data.canManageRelations && !boot.readOnly)) && (
               <Table
-                header={<Header variant="h2" counter={`(${data.relations.length})`}>{t('issue.relatedIssues')}</Header>}
+                header={
+                  <SpaceBetween size="s">
+                    <Header variant="h2" counter={`(${data.relations.length})`}>{t('issue.relatedIssues')}</Header>
+                    {data.canManageRelations && !boot.readOnly && (
+                      <RelationForm issueId={id} onSaved={reload} />
+                    )}
+                  </SpaceBetween>
+                }
+                empty={<Box color="text-body-secondary">-</Box>}
                 items={data.relations}
                 trackBy="id"
                 columnDefinitions={[
                   {
                     id: 'subject',
                     header: t('field.subject'),
-                    cell: (r) =>
+                    cell: (r: IssueData["relations"][number]) =>
                       issueCell(
                         r.issue,
                         <span>
@@ -327,6 +352,17 @@ function IssuePage() {
                       ),
                   },
                   ...issueColumns(),
+                  ...(data.canManageRelations && !boot.readOnly
+                    ? [{
+                        id: 'remove',
+                        header: '',
+                        cell: (r: IssueData['relations'][number]) => (
+                          <Button variant="inline-icon" iconName="remove" ariaLabel={t('relation.delete')}
+                            onClick={() => api.del(`/api/issues/${id}/relations/${r.id}`).then(reload)
+                              .catch((e) => push('error', errorText(e)))} />
+                        ),
+                      }]
+                    : []),
                 ]}
               />
             )}
@@ -368,9 +404,19 @@ function IssuePage() {
               ) : (
                 <SpaceBetween size="xxs">
                   {data.watchers.map((w) => (
-                    <Box key={w.id}>{w.name}</Box>
+                    <SpaceBetween key={w.id} direction="horizontal" size="xxs" alignItems="center">
+                      <Box>{w.name}</Box>
+                      {data.canDeleteWatchers && !boot.readOnly && (
+                        <Button variant="inline-icon" iconName="remove" ariaLabel={t('watch.remove')}
+                          onClick={() => api.del(`/api/issues/${id}/watchers/${w.id}`).then(reload)
+                            .catch((e) => push('error', errorText(e)))} />
+                      )}
+                    </SpaceBetween>
                   ))}
                 </SpaceBetween>
+              )}
+              {data.canAddWatchers && !boot.readOnly && (data.watcherCandidates ?? []).length > 0 && (
+                <WatcherAdd issueId={id} candidates={data.watcherCandidates ?? []} onSaved={reload} />
               )}
             </Container>
           ) : (
@@ -446,5 +492,90 @@ function JournalEntry(props: { j: Journal; issueId: number; canSetPrivate: boole
         ) : null}
       </SpaceBetween>
     </div>
+  );
+}
+
+const RELATION_TYPES = ['relates', 'duplicates', 'duplicated', 'blocks', 'blocked', 'precedes', 'follows', 'copied_to', 'copied_from'];
+
+/** Adding related issues (Redmine's new-relation form): a type, issue numbers ("12, 13") and a delay for precedes / follows. */
+function RelationForm(props: { issueId: number; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState('relates');
+  const [to, setTo] = useState('');
+  const [delay, setDelay] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  if (!open) {
+    return (
+      <Button iconName="add-plus" onClick={() => setOpen(true)}>
+        {t('relation.add')}
+      </Button>
+    );
+  }
+  const save = () => {
+    api
+      .post<{ results: { issueTo: string; id: number | null; errors: Record<string, string> }[] }>(
+        `/api/issues/${props.issueId}/relations`,
+        { relation_type: type, issue_to_id: to, delay: type === 'precedes' || type === 'follows' ? delay : null },
+      )
+      .then((r) => {
+        const failed = r.results.filter((x) => x.id === null);
+        setErrors(failed.map((x) => `${x.issueTo ? `#${x.issueTo.replace(/^#/, '').trim()}: ` : ''}${Object.values(x.errors).map((k) => t(k)).join(', ')}`));
+        if (failed.length < r.results.length) props.onSaved();
+        if (failed.length === 0) {
+          setTo('');
+          setOpen(false);
+        }
+      })
+      .catch((e) => setErrors([errorText(e)]));
+  };
+  return (
+    <SpaceBetween size="xs">
+      <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+        <Select
+          selectedOption={{ value: type, label: t(`relation.${type}`) }}
+          options={RELATION_TYPES.map((x) => ({ value: x, label: t(`relation.${x}`) }))}
+          onChange={(e) => setType(e.detail.selectedOption.value ?? 'relates')}
+        />
+        <Input value={to} placeholder={t('relation.issues')} onChange={(e) => setTo(e.detail.value)} ariaLabel={t('relation.issues')} />
+        {(type === 'precedes' || type === 'follows') && (
+          <Input value={delay} type="number" placeholder={t('relation.delay')} onChange={(e) => setDelay(e.detail.value)}
+            ariaLabel={t('relation.delay')} />
+        )}
+        <Button variant="primary" onClick={save}>
+          {t('common.add')}
+        </Button>
+        <Button variant="link" onClick={() => setOpen(false)}>
+          {t('common.cancel')}
+        </Button>
+      </SpaceBetween>
+      {errors.map((e, k) => (
+        <Box key={k} color="text-status-error">
+          {e}
+        </Box>
+      ))}
+    </SpaceBetween>
+  );
+}
+
+/** Adding watchers (users and groups of the project). */
+function WatcherAdd(props: { issueId: number; candidates: (Ref & { group: boolean })[]; onSaved: () => void }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const options = props.candidates.map((c) => ({ value: String(c.id), label: c.name, tags: c.group ? [t('watch.group')] : undefined }));
+  return (
+    <SpaceBetween size="xs">
+      <Multiselect
+        selectedOptions={options.filter((o) => selected.includes(o.value))}
+        options={options}
+        placeholder={t('watch.add')}
+        filteringType="auto"
+        onChange={(e) => setSelected(e.detail.selectedOptions.map((o) => o.value ?? ''))}
+      />
+      {selected.length > 0 && (
+        <Button onClick={() => api.post(`/api/issues/${props.issueId}/watchers`, { user_ids: selected.map(Number) })
+          .then(() => { setSelected([]); props.onSaved(); })}>
+          {t('common.add')}
+        </Button>
+      )}
+    </SpaceBetween>
   );
 }

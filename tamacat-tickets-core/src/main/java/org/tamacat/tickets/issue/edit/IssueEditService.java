@@ -2160,10 +2160,10 @@ public final class IssueEditService {
 	}
 
 	/** Issue#reschedule_on!: a leaf moves keeping its working duration; a parent with derived dates moves its leaves. */
-	private void rescheduleOn(SqlOperations tx, Edit e, long issueId, LocalDate date, Instant now, DateCalc calc) {
+	private Long rescheduleOn(SqlOperations tx, Edit e, long issueId, LocalDate date, Instant now, DateCalc calc) {
 		IssueRecord t = IssueRecord.load(tx, issueId).orElse(null);
 		if (t == null || date == null) {
-			return;
+			return null;
 		}
 		if (t.leaf() || !e.st.datesDerived()) {
 			if (t.startDate == null || !t.startDate.equals(date)) {
@@ -2189,7 +2189,9 @@ public final class IssueEditService {
 				LocalDate start = calc.nextWorkingDate(date);
 				t.startDate = start;
 				t.dueDate = calc.addWorkingDays(start, wd);
-				saveInTx(tx, te, now, new AfterCommit());
+				AfterCommit a = new AfterCommit();
+				saveInTx(tx, te, now, a);
+				return a.journalId;
 			}
 		} else {
 			for (IssueRecord leaf : tx.queryList(PreparedSql.of("select " + IssueRecord.COLUMNS + " from issues where root_id = ?"
@@ -2199,6 +2201,256 @@ public final class IssueEditService {
 				}
 			}
 		}
+		return null;
+	}
+
+	// =========================================================================================
+	// relations (T-110, IssueRelationsController and IssueRelation)
+	// =========================================================================================
+
+	/** IssueRelation::TYPES: the reverse type stored instead ({@code duplicated} is stored as {@code duplicates}). */
+	private static final Map<String, String> REVERSED = Map.of("duplicated", "duplicates", "blocked", "blocks", "follows", "precedes",
+			"copied_from", "copied_to");
+	private static final Map<String, String> SYM = Map.of("relates", "relates", "duplicates", "duplicated", "duplicated", "duplicates",
+			"blocks", "blocked", "blocked", "blocks", "precedes", "follows", "follows", "precedes", "copied_to", "copied_from",
+			"copied_from", "copied_to");
+
+	/** The outcome for one issue of {@code issue_to_id} ("12,13"): the new relation or the errors. */
+	public record RelationResult(String issueTo, Long relationId, Map<String, String> errors) {
+	}
+
+	/**
+	 * {@code POST /issues/{id}/relations}: one relation per id in {@code issueToIds} (comma
+	 * separated, "#" allowed). The issue must be visible (403) and the user needs
+	 * {@code manage_issue_relations} in its project (403).
+	 */
+	public List<RelationResult> addRelations(long issueId, UserAccount user, String relationType, String issueToIds, String delay) {
+		IssueRecord from = IssueRecord.load(db, issueId).orElseThrow(() -> new NotFoundException("issue " + issueId));
+		AccessControl access = AccessControl.forUser(db, user);
+		if (!visible(db, access, issueId) || !access.allowedTo("manage_issue_relations", from.projectId)) {
+			throw new ForbiddenException();
+		}
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		List<String> ids = new ArrayList<>();
+		for (String s : (issueToIds == null ? "" : issueToIds).split(",")) {
+			if (!s.isBlank()) {
+				ids.add(s);
+			}
+		}
+		if (ids.isEmpty()) {
+			ids.add("");
+		}
+		List<RelationResult> results = new ArrayList<>();
+		// the issue keeps one journal for the whole request (init_journal is "||=")
+		long[] fromJournal = { 0 };
+		for (String idParam : ids) {
+			results.add(addRelation(from, access, user, st, relationType == null ? "relates" : relationType, idParam, delay, fromJournal));
+		}
+		return results;
+	}
+
+	private RelationResult addRelation(IssueRecord from, AccessControl access, UserAccount user, IssueSettings st, String type,
+			String idParam, String delayParam, long[] fromJournal) {
+		ValidationException.Collector errors = new ValidationException.Collector();
+		IssueRecord to = null;
+		Matcher m = Pattern.compile("\\A#?(\\d+)\\z").matcher(idParam.strip());
+		if (m.matches() && visible(db, access, Long.parseLong(m.group(1)))) {
+			to = IssueRecord.load(db, Long.parseLong(m.group(1))).orElse(null);
+		}
+		Integer delay = null;
+		if (delayParam != null && !delayParam.isBlank()) {
+			if (!delayParam.strip().matches("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?")) {
+				errors.add("delay", "error.notANumber");
+			} else {
+				delay = (int) Double.parseDouble(delayParam.strip());
+			}
+		}
+		if (to == null) {
+			errors.add("issue_to", "error.blank"); // validates_presence_of :issue_to
+		}
+		if (type.isBlank()) {
+			errors.add("relation_type", "error.blank");
+		} else if (!SYM.containsKey(type)) {
+			errors.add("relation_type", "error.inclusion");
+		}
+		if (to != null) {
+			long toId = to.id;
+			if (db.queryOne(PreparedSql.of("select count(*) from issue_relations where issue_from_id = ? and issue_to_id = ?", from.id, toId),
+					r -> r.getLong(1)).orElse(0L) > 0) {
+				errors.add("issue_to_id", "error.taken");
+			}
+			if (from.id.equals(to.id)) {
+				errors.add("issue_to_id", "error.invalid");
+			}
+			if (!Objects.equals(from.projectId, to.projectId) && !st.crossProjectRelations()) {
+				errors.add("issue_to_id", "error.relation.notSameProject");
+			}
+			if (SYM.containsKey(type) && circular(type, from, to)) {
+				errors.add("base", "error.relation.circular");
+			}
+			if (Objects.equals(from.rootId, to.rootId) && from.lft != null && to.lft != null
+					&& ((to.lft < from.lft && from.rgt < to.rgt) || (from.lft < to.lft && to.rgt < from.rgt))) {
+				errors.add("base", "error.relation.descendant");
+			}
+		}
+		try {
+			errors.throwIfAny();
+		} catch (ValidationException e) {
+			return new RelationResult(idParam, null, e.fieldErrors());
+		}
+		// before_save: reverse_if_needed, delay, set_issue_to_dates
+		IssueRecord f = from;
+		IssueRecord t = to;
+		String stored = type;
+		if (REVERSED.containsKey(type)) {
+			f = to;
+			t = from;
+			stored = REVERSED.get(type);
+		} else if (type.equals("relates") && from.id > to.id) {
+			f = to;
+			t = from;
+		}
+		Integer storedDelay = stored.equals("precedes") ? (delay == null ? 0 : delay) : null;
+		// the unique index is on the stored order
+		IssueRecord sf = f;
+		IssueRecord stt = t;
+		if (db.queryOne(PreparedSql.of("select count(*) from issue_relations where issue_from_id = ? and issue_to_id = ?", sf.id, stt.id),
+				r -> r.getLong(1)).orElse(0L) > 0) {
+			return new RelationResult(idParam, null, Map.of("base", "error.taken"));
+		}
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		String storedType = stored;
+		long relationId = db.inTransaction(tx -> {
+			Long toJournal = null;
+			if (storedType.equals("precedes") && (sf.startDate != null || sf.dueDate != null)) {
+				DateCalc calc = new DateCalc(st.nonWorkingDays());
+				LocalDate soonest = calc.addWorkingDays(sf.dueDate != null ? sf.dueDate : sf.startDate, 1 + storedDelay);
+				Edit je = new Edit(user, access, st);
+				je.journal = true;
+				je.journalUserId = user.id();
+				toJournal = rescheduleOn(tx, je, stt.id, soonest, now, calc);
+			}
+			long id = tx.insertAndGetKey(PreparedSql.of("insert into issue_relations (issue_from_id, issue_to_id, relation_type, delay)"
+					+ " values (?, ?, ?, ?)", sf.id, stt.id, storedType,
+					storedDelay == null ? org.tamacat.dao.BindValue.ofNull(java.sql.Types.INTEGER) : storedDelay));
+			// relation_added: a journal on each issue ("Blocks #12 added")
+			// the requested issue reuses its journal of this request; the other one has its own
+			boolean fromIsIssue = sf.id.equals(from.id);
+			Long sfJournal = fromIsIssue && fromJournal[0] != 0 ? Long.valueOf(fromJournal[0]) : null;
+			Long sttJournal = !fromIsIssue && fromJournal[0] != 0 ? Long.valueOf(fromJournal[0]) : toJournal;
+			long j1 = relationJournal(tx, user, access, st, sf, storedType, null, stt.id, sfJournal, now);
+			long j2 = relationJournal(tx, user, access, st, stt, SYM.get(storedType), null, sf.id, sttJournal, now);
+			fromJournal[0] = fromIsIssue ? j1 : j2;
+			return id;
+		});
+		return new RelationResult(idParam, relationId, Map.of());
+	}
+
+	/**
+	 * {@code DELETE /relations/{id}}: both issues visible and {@code manage_issue_relations} in the
+	 * project of either; a journal on each issue ("... deleted").
+	 */
+	public void deleteRelation(long relationId, UserAccount user) {
+		record Rel(long from, long to, String type) {
+		}
+		Rel rel = db.queryOne(PreparedSql.of("select issue_from_id, issue_to_id, relation_type from issue_relations where id = ?", relationId),
+				r -> new Rel(r.getLong(1), r.getLong(2), r.getString(3))).orElseThrow(() -> new NotFoundException("relation " + relationId));
+		AccessControl access = AccessControl.forUser(db, user);
+		IssueRecord from = IssueRecord.load(db, rel.from()).orElse(null);
+		IssueRecord to = IssueRecord.load(db, rel.to()).orElse(null);
+		boolean visible = (from == null || visible(db, access, from.id)) && (to == null || visible(db, access, to.id));
+		boolean manage = from == null || access.allowedTo("manage_issue_relations", from.projectId) || to == null
+				|| access.allowedTo("manage_issue_relations", to.projectId);
+		if (!visible || !manage) {
+			throw new ForbiddenException();
+		}
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		db.inTransaction(tx -> {
+			tx.update(PreparedSql.of("delete from issue_relations where id = ?", relationId));
+			if (from != null) {
+				relationJournal(tx, user, access, st, from, rel.type(), rel.to(), null, null, now);
+			}
+			if (to != null) {
+				relationJournal(tx, user, access, st, to, SYM.getOrDefault(rel.type(), rel.type()), rel.from(), null, null, now);
+			}
+			return null;
+		});
+	}
+
+	/** journalize_relation and current_journal.save: into the issue's journal of this save, or a new one. */
+	private long relationJournal(SqlOperations tx, UserAccount user, AccessControl access, IssueSettings st, IssueRecord issue, String key,
+			Long oldId, Long newId, Long existingJournal, Instant now) {
+		long journalId;
+		if (existingJournal != null) {
+			journalId = existingJournal;
+		} else {
+			Edit je = new Edit(user, access, st);
+			IssueRecord current = IssueRecord.load(tx, issue.id).orElse(issue);
+			je.before = current;
+			je.r = current;
+			je.journal = true;
+			je.journalUserId = user.id();
+			journalId = insertJournal(tx, je, "", false, now);
+		}
+		insertDetails(tx, journalId, List.<String[]>of(new String[] { "relation", key, oldId == null ? null : String.valueOf(oldId),
+				newId == null ? null : String.valueOf(newId) }));
+		return journalId;
+	}
+
+	/** circular_dependency?. */
+	private boolean circular(String type, IssueRecord from, IssueRecord to) {
+		return switch (type) {
+		case "follows" -> wouldReschedule(from.id, to.id);
+		case "precedes" -> wouldReschedule(to.id, from.id);
+		case "blocked" -> blocks(from.id, to.id);
+		case "blocks" -> blocks(to.id, from.id);
+		case "relates" -> db.queryOne(PreparedSql.of("select count(*) from issue_relations where issue_from_id = ? and issue_to_id = ?",
+				to.id, from.id), r -> r.getLong(1)).orElse(0L) > 0;
+		default -> false;
+		};
+	}
+
+	/** Issue#blocks?: following "blocks" relations from the issue reaches the other. */
+	private boolean blocks(long issueId, long other) {
+		return reaches(issueId, other, id -> db.queryList(PreparedSql.of("select issue_to_id from issue_relations where issue_from_id = ?"
+				+ " and relation_type = ?", id, "blocks"), r -> r.getLong(1)));
+	}
+
+	/** Issue#would_reschedule?: precedes relations, leaves, and the precedes relations of the ancestors. */
+	private boolean wouldReschedule(long issueId, long other) {
+		return reaches(issueId, other, id -> {
+			List<Long> next = new ArrayList<>(db.queryList(PreparedSql.of("select issue_to_id from issue_relations where issue_from_id = ?"
+					+ " and relation_type = ?", id, "precedes"), r -> r.getLong(1)));
+			IssueRecord i = IssueRecord.load(db, id).orElse(null);
+			if (i != null && i.rootId != null && i.lft != null) {
+				next.addAll(db.queryList(PreparedSql.of("select id from issues where root_id = ? and lft > ? and rgt < ? and rgt - lft = 1",
+						i.rootId, i.lft, i.rgt), r -> r.getLong(1)));
+				next.addAll(db.queryList(PreparedSql.of("select ir.issue_to_id from issue_relations ir join issues a on a.id = ir.issue_from_id"
+						+ " where a.root_id = ? and a.lft < ? and a.rgt > ? and ir.relation_type = ?", i.rootId, i.lft, i.rgt, "precedes"),
+						r -> r.getLong(1)));
+			}
+			return next;
+		});
+	}
+
+	private static boolean reaches(long start, long other, java.util.function.Function<Long, List<Long>> next) {
+		Set<Long> all = new HashSet<>(List.of(start));
+		List<Long> last = List.of(start);
+		while (!last.isEmpty()) {
+			Set<Long> current = new LinkedHashSet<>();
+			for (long i : last) {
+				current.addAll(next.apply(i));
+			}
+			current.removeAll(last);
+			current.removeAll(all);
+			if (current.contains(other)) {
+				return true;
+			}
+			last = new ArrayList<>(current);
+			all.addAll(current);
+		}
+		return false;
 	}
 
 	// =========================================================================================

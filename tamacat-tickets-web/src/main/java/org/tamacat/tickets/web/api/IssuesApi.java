@@ -250,12 +250,89 @@ public class IssuesApi extends ApiServlet {
 			ApiSupport.ok(res, formJson(service.form(user, issueId, params), IssueDetailService.minutesFormat(app().settings())).build());
 			return;
 		}
+		if (seg.length == 2 && seg[0].matches("\\d+")) {
+			long issueId = id(seg[0]);
+			switch (seg[1]) {
+			case "relations" -> {
+				// {"relation_type": "blocks", "issue_to_id": "12, 13", "delay": "2"}
+				var results = service.addRelations(issueId, user, body.containsKey("relation_type") && !body.isNull("relation_type")
+						? body.getString("relation_type") : null, str(body, "issue_to_id"), str(body, "delay"));
+				JsonArrayBuilder a = Json.createArrayBuilder();
+				results.forEach(r -> {
+					JsonObjectBuilder o = Json.createObjectBuilder().add("issueTo", r.issueTo());
+					if (r.relationId() == null) {
+						o.addNull("id");
+					} else {
+						o.add("id", r.relationId());
+					}
+					JsonObjectBuilder errs = Json.createObjectBuilder();
+					r.errors().forEach(errs::add);
+					a.add(o.add("errors", errs));
+				});
+				ApiSupport.ok(res, Json.createObjectBuilder().add("results", a).build());
+				return;
+			}
+			case "watchers" -> {
+				List<Long> ids = new ArrayList<>();
+				if (body.containsKey("user_ids")) {
+					body.getJsonArray("user_ids").forEach(v -> ids.add(Long.parseLong(v.toString().replace("\"", ""))));
+				}
+				new org.tamacat.tickets.issue.edit.WatcherService(app().db()).add(issueId, user, ids);
+				ApiSupport.ok(res, Json.createObjectBuilder().add("id", issueId).build());
+				return;
+			}
+			case "watch" -> {
+				new org.tamacat.tickets.issue.edit.WatcherService(app().db()).watch(issueId, user);
+				ApiSupport.ok(res, Json.createObjectBuilder().add("id", issueId).build());
+				return;
+			}
+			default -> throw new NotFoundException(req.getPathInfo());
+			}
+		}
 		if (seg.length > 0) {
 			throw new NotFoundException(req.getPathInfo());
 		}
 		IssueEditService.Saved saved = service.create(user, params);
 		ApiSupport.write(res, HttpServletResponse.SC_CREATED, Json.createObjectBuilder().add("id", saved.issueId())
 				.add("lockVersion", saved.lockVersion()).build());
+	}
+
+	/**
+	 * {@code DELETE /api/issues/{id}/watch} (stop watching), {@code DELETE /api/issues/{id}/watchers/{userId}},
+	 * {@code DELETE /api/issues/{id}/relations/{relationId}}.
+	 */
+	@Override
+	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		UserAccount user = user(req);
+		String[] seg = segments(req);
+		if (seg.length >= 2 && seg[0].matches("\\d+")) {
+			long issueId = id(seg[0]);
+			var watchers = new org.tamacat.tickets.issue.edit.WatcherService(app().db());
+			if (seg.length == 2 && seg[1].equals("watch")) {
+				watchers.unwatch(issueId, user);
+				ApiSupport.ok(res, Json.createObjectBuilder().add("id", issueId).build());
+				return;
+			}
+			if (seg.length == 3 && seg[1].equals("watchers")) {
+				watchers.remove(issueId, user, id(seg[2]));
+				ApiSupport.ok(res, Json.createObjectBuilder().add("id", issueId).build());
+				return;
+			}
+			if (seg.length == 3 && seg[1].equals("relations")) {
+				app().issueEdit().deleteRelation(id(seg[2]), user);
+				ApiSupport.ok(res, Json.createObjectBuilder().add("id", issueId).build());
+				return;
+			}
+		}
+		throw new NotFoundException(req.getPathInfo());
+	}
+
+	private static String str(jakarta.json.JsonObject o, String key) {
+		if (!o.containsKey(key) || o.isNull(key)) {
+			return null;
+		}
+		jakarta.json.JsonValue v = o.get(key);
+		return v instanceof jakarta.json.JsonString s ? s.getString() : v.toString();
 	}
 
 	/** {@code PUT /api/issues/{id}} {"issue": {..., "notes", "lock_version"}}: 409 when someone saved it meanwhile. */
@@ -386,6 +463,11 @@ public class IssuesApi extends ApiServlet {
 				// what the user may do here (the server checks again on each change)
 				.add("canEdit", access.allowedTo("edit_issues", pid) || access.allowedTo("add_issue_notes", pid)
 						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
+				.add("watching", app().db().queryOne(org.tamacat.dao.PreparedSql.of("select count(*) from watchers where watchable_type = ?"
+						+ " and watchable_id = ? and user_id = ?", "Issue", id, user.id()), r -> r.getLong(1)).orElse(0L) > 0)
+				.add("canAddWatchers", access.allowedTo("add_issue_watchers", pid))
+				.add("canDeleteWatchers", access.allowedTo("delete_issue_watchers", pid))
+				.add("canManageRelations", access.allowedTo("manage_issue_relations", pid))
 				.add("canEditAttributes", access.allowedTo("edit_issues", pid)
 						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
 				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid));
@@ -429,6 +511,18 @@ public class IssuesApi extends ApiServlet {
 			relations.add(o);
 		});
 		b.add("relations", relations);
+		// who may be added as a watcher: active users and groups of the project (Redmine's users_for_new_watcher)
+		if (access.allowedTo("add_issue_watchers", pid)) {
+			JsonArrayBuilder cand = Json.createArrayBuilder();
+			app().db().queryList(org.tamacat.dao.PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from members m"
+					+ " join users u on u.id = m.user_id where m.project_id = ? and u.status = 1 and u.type in ('User', 'Group')"
+					+ " and u.id not in (select w.user_id from watchers w where w.watchable_type = 'Issue' and w.watchable_id = ?)", pid, id),
+					r -> Json.createObjectBuilder().add("id", r.getLong("id")).add("name", "User".equals(r.getString("type"))
+							? ((nz(r.getString("firstname")) + " " + nz(r.getString("lastname"))).strip()) : nz(r.getString("lastname")))
+							.add("group", !"User".equals(r.getString("type"))))
+					.forEach(cand::add);
+			b.add("watcherCandidates", cand);
+		}
 		if (d.watchers() == null) {
 			b.addNull("watchers");
 		} else {
