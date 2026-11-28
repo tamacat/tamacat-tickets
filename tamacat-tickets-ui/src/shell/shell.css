@@ -19,3 +19,24 @@
   margin: 0;
   padding-left: 1.25rem;
 }
+
+/* formatted texts (T-109): Redmine's markup, sanitized on the server */
+.ttkt-wiki { overflow-wrap: anywhere; line-height: 1.5; }
+.ttkt-wiki > :first-child { margin-top: 0; }
+.ttkt-wiki > :last-child { margin-bottom: 0; }
+.ttkt-wiki table { border-collapse: collapse; margin: 0.5rem 0; }
+.ttkt-wiki th, .ttkt-wiki td { border: 1px solid rgba(127, 127, 127, 0.45); padding: 0.25rem 0.5rem; }
+.ttkt-wiki pre { background: rgba(127, 127, 127, 0.15); padding: 0.75rem; overflow-x: auto; border-radius: 4px; }
+.ttkt-wiki code { font-family: monospace; font-size: 0.9em; }
+.ttkt-wiki blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid rgba(127, 127, 127, 0.45); opacity: 0.85; }
+.ttkt-wiki img { max-width: 100%; }
+.ttkt-wiki ul.contains-task-list { list-style: none; padding-left: 1.25rem; }
+.ttkt-wiki .markdown-alert { border-left: 4px solid #0972d3; padding: 0.25rem 0.75rem; margin: 0.5rem 0; }
+.ttkt-wiki .markdown-alert-warning, .ttkt-wiki .markdown-alert-caution { border-left-color: #d91515; }
+.ttkt-wiki .markdown-alert-tip { border-left-color: #037f0c; }
+.ttkt-wiki .markdown-alert-title { font-weight: bold; margin: 0.25rem 0; }
+.ttkt-wiki a.wiki-anchor { visibility: hidden; margin-left: 0.25rem; text-decoration: none; }
+.ttkt-wiki h1:hover a.wiki-anchor, .ttkt-wiki h2:hover a.wiki-anchor, .ttkt-wiki h3:hover a.wiki-anchor,
+.ttkt-wiki h4:hover a.wiki-anchor, .ttkt-wiki h5:hover a.wiki-anchor, .ttkt-wiki h6:hover a.wiki-anchor { visibility: visible; }
+.ttkt-wiki a.issue.closed { text-decoration: line-through; }
+.ttkt-wiki a.wiki-page.new { color: #d91515; }

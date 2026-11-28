@@ -272,10 +272,14 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
 
 ### 5.5 テキスト整形
 - `Setting.text_formatting`：Redmine 7.0 の既定は `common_mark`（`markdown` は 2024-10 のマイグレーションで `common_mark` に置き換え済み）。古い DB には `textile` の本文が多い。
-- CommonMark：commonmark-java（GFM のテーブル・取り消し線・自動リンク・タスクリスト拡張）で HTML にし、**許可リスト方式のサニタイザ**（自前）で無害化する。Redmine の CommonMark 実装（commonmarker + 独自サニタイズ）との出力差は正解比較テストで管理する。
+- CommonMark：commonmark-java（GFM のテーブル・取り消し線・自動リンク・タスクリスト拡張）で HTML にし、**許可リスト方式のサニタイザ**（jsoup の木に Redmine と同じ規則を適用）で無害化する。Redmine の CommonMark 実装（commonmarker + 独自サニタイズ）との出力差は正解比較テストで管理する。
 - Redmine 記法：`#123`（チケット）、`r123`、`[[Wiki]]` / `[[project:Wiki|表示名]]`、`version#3`、`attachment:file.png`、`@user`、`{{toc}}` / `{{child_pages}}` / `{{include}}` / `{{collapse}}` などのマクロは、構文木の後処理として実装する（コード部分には適用しない）。
 - Textile：Phase 1 は「整形しない（エスケープして改行だけ反映）」表示とし、Phase 3 で自前の Textile サブセット変換を実装する（ISSUES.md Q-04）。
 - 変換結果は本文のハッシュをキーにメモリキャッシュする（Redmine の `cache_formatted_text` 相当）。
+- **T-109 で実装した範囲**（`org.tamacat.tickets.format`）：commonmark-java 0.33（表・取り消し線・自動リンク・脚注・タスクリスト・アラート）で HTML にし（生 HTML は残し、GFM のタグフィルターで `script` などを無効化。改行は Redmine の既定 `common_mark_enable_hardbreaks: true` と同じく `<br>`）、jsoup の木に対して Redmine の `SanitizationFilter` と同じ許可リスト・変換（コードの `language-*`、アラート、タスクリスト、脚注の id、`a href` の危険なスキーム、`style` の許可プロパティ）を適用する。続いて Redmine のスクラバー（外部リンクの `external` / `email`、自動リンクの補正、アラートの見出し、添付の画像 `![](pic.png)` の URL）、Redmine 記法のリンク（`pre` / `code` / `a` の外のテキストだけ。チケット `#12` / `##12` / `#12#note-3` / `#note-3`、`!` による無効化、`attachment:`、`user:` / `user#` / `@login`、`project:` / `project#`、`version:` / `version#`、`[[Wiki]]`）、見出しのアンカー（`<a name>` と「¶」）。
+- Redmine 7.0.3 の `textilizable` と出力を正規化して突き合わせ済み（TextFormatCompatTest：33 の文 × 3 ユーザー。比較から外すのは、コードブロックのコピーボタン・アイコン・構文ハイライトの `span`・`title`・意味のない CSS クラス）。
+- まだ：構文ハイライト（`language-x` のまま）、マクロ（T-202）、文書・フォーラム・ニュース・メッセージ・リポジトリへのリンク（P2 以降。テキストのまま）、Textile（エスケープして段落と改行だけ。C-11）、変換結果のキャッシュ。
+- 画面：チケットの説明・注記はサーバーで変換した HTML を表示する。入力欄には「プレビュー」タブ（`POST /api/preview`）。
 
 ### 5.6 添付ファイルとストレージプラグイン
 ```java

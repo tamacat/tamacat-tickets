@@ -14,12 +14,12 @@ import ProgressBar from '@cloudscape-design/components/progress-bar';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import Textarea from '@cloudscape-design/components/textarea';
 
 import { api, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { formatTime, hoursText, issuePath, type IssueRow, type Ref } from '../lib/issues';
 import { IssueForm } from '../lib/IssueForm';
+import { TextEditor, WikiText } from '../lib/TextEditor';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
 import { Shell, useFlash } from '../shell/Shell';
@@ -48,6 +48,7 @@ interface Journal {
   user: Ref | null;
   updatedBy: Ref | null;
   notes: string | null;
+  notesHtml: string;
   privateNotes: boolean;
   createdOn: string | null;
   updatedOn: string | null;
@@ -58,6 +59,7 @@ interface Journal {
 interface IssueData {
   issue: IssueRow;
   description: string | null;
+  descriptionHtml: string;
   lockVersion: number;
   disabledCoreFields: string[];
   showCategory: boolean;
@@ -257,7 +259,7 @@ function IssuePage() {
                 {!disabled('description') && data.description ? (
                   <SpaceBetween size="xs">
                     <Box variant="awsui-key-label">{t('field.description')}</Box>
-                    <div className="ttkt-pre">{data.description}</div>
+                    <WikiText html={data.descriptionHtml} />
                   </SpaceBetween>
                 ) : null}
                 {data.attachments.length > 0 && (
@@ -351,7 +353,7 @@ function IssuePage() {
               ) : (
                 <SpaceBetween size="l">
                   {journals.map((j) => (
-                    <JournalEntry key={j.id} j={j} canSetPrivate={data.canSetNotesPrivate} onSaved={reload}
+                    <JournalEntry key={j.id} j={j} issueId={id} canSetPrivate={data.canSetNotesPrivate} onSaved={reload}
                       onError={(m) => push('error', m)} />
                   ))}
                 </SpaceBetween>
@@ -383,7 +385,7 @@ function IssuePage() {
 mount(<IssuePage />);
 
 /** One entry of the history: changes, notes, and editing the notes when allowed (Redmine's journals#edit). */
-function JournalEntry(props: { j: Journal; canSetPrivate: boolean; onSaved: () => void; onError: (m: string) => void }) {
+function JournalEntry(props: { j: Journal; issueId: number; canSetPrivate: boolean; onSaved: () => void; onError: (m: string) => void }) {
   const { j } = props;
   const [editing, setEditing] = useState(false);
   const [notes, setNotes] = useState(j.notes ?? '');
@@ -424,7 +426,7 @@ function JournalEntry(props: { j: Journal; canSetPrivate: boolean; onSaved: () =
         )}
         {editing ? (
           <SpaceBetween size="xs">
-            <Textarea value={notes} rows={5} onChange={(e) => setNotes(e.detail.value)} ariaLabel={t('issue.form.notes')} />
+            <TextEditor value={notes} rows={5} onChange={setNotes} ariaLabel={t('issue.form.notes')} issueId={props.issueId} />
             {props.canSetPrivate && (
               <Checkbox checked={priv} onChange={(e) => setPriv(e.detail.checked)}>
                 {t('issue.privateNotes')}
@@ -440,7 +442,7 @@ function JournalEntry(props: { j: Journal; canSetPrivate: boolean; onSaved: () =
             </SpaceBetween>
           </SpaceBetween>
         ) : j.notes ? (
-          <div className="ttkt-pre">{j.notes}</div>
+          <WikiText html={j.notesHtml} />
         ) : null}
       </SpaceBetween>
     </div>

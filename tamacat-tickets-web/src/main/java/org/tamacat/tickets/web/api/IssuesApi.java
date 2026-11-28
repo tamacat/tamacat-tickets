@@ -22,6 +22,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.tickets.common.NotFoundException;
+import org.tamacat.tickets.format.FormatContext;
+import org.tamacat.tickets.format.TextFormatter;
 import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.issue.IssueDetailService;
 import org.tamacat.tickets.issue.edit.IssueEditService;
@@ -61,7 +63,7 @@ public class IssuesApi extends ApiServlet {
 		AccessControl access = app().access(user);
 		String[] path = segments(req);
 		if (path.length == 1 && path[0].matches("\\d+")) {
-			detail(res, Long.parseLong(path[0]), access, user);
+			detail(req, res, Long.parseLong(path[0]), access, user);
 			return;
 		}
 		Project project = null;
@@ -368,7 +370,8 @@ public class IssuesApi extends ApiServlet {
 	// ---- one issue (T-105) ------------------------------------------------------------------
 
 	/** {@code GET /api/issues/{id}}: 404 when it does not exist, 403 when the user may not see it. */
-	private void detail(HttpServletResponse res, long id, AccessControl access, UserAccount user) throws IOException {
+	private void detail(HttpServletRequest req, HttpServletResponse res, long id, AccessControl access, UserAccount user)
+			throws IOException {
 		IssueDetailService.IssueDetail d = new IssueDetailService(app().db(), app().settings()).detail(id, access, user);
 		long pid = d.issue().projectId();
 		boolean minutes = IssueDetailService.minutesFormat(app().settings());
@@ -387,6 +390,12 @@ public class IssuesApi extends ApiServlet {
 						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
 				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid));
 		nullable(b, "description", d.description());
+		// T-109: the texts as Redmine shows them (sanitized HTML), for this user
+		TextFormatter formatter = new TextFormatter(app().db(), app().settings());
+		FormatContext fctx = new FormatContext(access, user, pid, d.attachments().stream().map(a -> new FormatContext.AttachmentRef(a.id(),
+				a.filename(), a.description(), a.createdOn())).toList(), req.getContextPath());
+		b.add("descriptionHtml", formatter.toHtml(d.description(), fctx));
+		b.add("textFormatting", formatter.formatting());
 		nullable(b, "estimatedHoursText", d.issue().estimatedHours() == null ? null
 				: IssueDetailService.formatHours(d.issue().estimatedHours().doubleValue(), minutes));
 		nullable(b, "totalEstimatedHoursText", d.totalEstimatedHours() == null ? null
@@ -434,6 +443,7 @@ public class IssuesApi extends ApiServlet {
 			ref(o, "user", j.userId(), j.userName());
 			ref(o, "updatedBy", j.updatedById(), j.updatedByName());
 			nullable(o, "notes", j.notes());
+			o.add("notesHtml", formatter.toHtml(j.notes(), fctx));
 			ApiSupport.addInstant(o, "createdOn", j.createdOn());
 			ApiSupport.addInstant(o, "updatedOn", j.updatedOn());
 			JsonArrayBuilder details = Json.createArrayBuilder();

@@ -15,6 +15,7 @@ import Spinner from '@cloudscape-design/components/spinner';
 import Textarea from '@cloudscape-design/components/textarea';
 
 import { api, ApiError, errorText, uploadFile } from './api';
+import { TextEditor } from './TextEditor';
 import { t } from './boot';
 
 interface Option {
@@ -253,7 +254,8 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
           field('subject', t('field.subject'), <Input value={value('subject')} onChange={(e) => set('subject', e.detail.value)} />)}
         {safe('description') &&
           field('description', t('field.description'),
-            <Textarea value={value('description')} rows={8} onChange={(e) => set('description', e.detail.value)} />)}
+            <TextEditor value={value('description')} rows={8} onChange={(v) => set('description', v)}
+              issueId={props.issueId} project={props.project} />)}
         {safe('is_private') && (
           <Checkbox checked={value('is_private') === 'true' || value('is_private') === '1'}
             onChange={(e) => set('is_private', e.detail.checked ? '1' : '0')}>
@@ -297,7 +299,7 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
               onChange={(e) => set('watcher_user_ids', e.detail.selectedOptions.map((o) => o.value ?? ''))}
             />)}
         {props.issueId && form.notes &&
-          field('notes', t('issue.form.notes'), <Textarea value={value('notes')} rows={4} onChange={(e) => set('notes', e.detail.value)} />)}
+          field('notes', t('issue.form.notes'), <TextEditor value={value('notes')} rows={4} onChange={(v) => set('notes', v)} issueId={props.issueId} />)}
         {props.issueId && form.privateNotes && (
           <Checkbox checked={value('private_notes') === '1'} onChange={(e) => set('private_notes', e.detail.checked ? '1' : '0')}>
             {t('issue.privateNotes')}
