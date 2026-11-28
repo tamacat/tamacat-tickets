@@ -77,20 +77,45 @@ public final class TextFormatter {
 
 	/** The HTML of a text (an issue description, notes) for a viewer; empty for a blank text. */
 	public String toHtml(String text, FormatContext ctx) {
+		return render(text, ctx, new Macros.State(), true);
+	}
+
+	/**
+	 * textilizable: macros taken out, the text formatted, links, macros put back, then (unless
+	 * {@code headings} is false, as for included pages and collapsed blocks) heading anchors and
+	 * {@code {{toc}}} over the whole result.
+	 */
+	String render(String text, FormatContext ctx, Macros.State state, boolean headings) {
 		if (text == null || text.isBlank()) {
 			return "";
 		}
+		Macros.Caught caught = Macros.catchMacros(text);
 		Element body;
 		if (formatting().equals("common_mark")) {
-			body = markdown(text);
+			body = markdown(caught.text());
 			HtmlSanitizer.sanitize(body);
 			scrub(body, ctx);
 		} else {
-			body = plain(text);
+			body = plain(caught.text());
 		}
 		new RedmineLinks(db, ctx).apply(body);
-		headings(body);
-		return body.html();
+		String html;
+		if (caught.macros().isEmpty()) {
+			html = body.html();
+		} else {
+			Macros.mark(body, caught);
+			html = new Macros(db, this).inject(body.html(), caught, ctx, state);
+		}
+		if (headings) {
+			// parse_headings and replace_toc work on the HTML string, as Redmine's (a heading anchor
+			// lands where the string puts it, e.g. inside the paragraph of an included page)
+			List<Heading> hs = new java.util.ArrayList<>();
+			html = headings(html, hs);
+			if (!hs.isEmpty()) {
+				html = toc(html, hs, ctx);
+			}
+		}
+		return html;
 	}
 
 	// ---- CommonMark ----------------------------------------------------------------------------
@@ -224,18 +249,73 @@ public final class TextFormatter {
 
 	// ---- headings -------------------------------------------------------------------------------
 
-	/** parse_headings: an anchor before each heading and a "¶" link in it (numbered when repeated). */
-	private static void headings(Element body) {
+	/** A heading for the table of contents: level, anchor, text. */
+	private record Heading(int level, String anchor, String item) {
+	}
+
+	private static final Pattern HEADING_RE = Pattern.compile("(<h(\\d)( [^>]+)?>(.+?)</h(\\d)>)",Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+	/**
+	 * parse_headings on the HTML string: {@code <a name="anchor"></a>} before each heading and a
+	 * "¶" link in it (the anchor numbered when repeated); the headings are collected for the TOC.
+	 */
+	private static String headings(String html, List<Heading> out) {
 		Map<String, Integer> seen = new HashMap<>();
-		for (Element h : body.select("h1, h2, h3, h4, h5, h6")) {
-			String anchor = anchorName(h.text().strip());
+		Matcher m = HEADING_RE.matcher(html);
+		StringBuilder sb = new StringBuilder();
+		while (m.find()) {
+			int level = Integer.parseInt(m.group(2));
+			String attrs = m.group(3);
+			String content = m.group(4);
+			String item = content.replaceAll("(?s)<!--.*?-->", "").replaceAll("<[^>]*>", "").strip(); // strip_tags
+			String anchor = anchorName(item);
 			int n = seen.merge(anchor, 1, Integer::sum);
 			if (n > 1) {
 				anchor = anchor + "-" + n;
 			}
-			h.before(new Element("a").attr("name", anchor));
-			h.appendElement("a").attr("href", "#" + anchor).addClass("wiki-anchor").text("¶");
+			out.add(new Heading(level, anchor, item));
+			m.appendReplacement(sb, Matcher.quoteReplacement("<a name=\"" + anchor + "\"></a>\n<h" + level + " " + (attrs == null ? "" : attrs)
+					+ ">" + content + "<a href=\"#" + anchor + "\" class=\"wiki-anchor\">&para;</a></h" + level + ">"));
 		}
+		m.appendTail(sb);
+		return sb.toString();
+	}
+
+	private static final Pattern TOC_RE = Pattern.compile("<p>\\{\\{((<|&lt;)|(>|&gt;))?toc\\}\\}</p>",Pattern.CASE_INSENSITIVE);
+
+	/** replace_toc: a paragraph with only {{toc}} ({{<toc}} / {{>toc}} floated) becomes the list of headings 1 to 4. */
+	private static String toc(String html, List<Heading> headings, FormatContext ctx) {
+		Matcher m = TOC_RE.matcher(html);
+		StringBuilder sb = new StringBuilder();
+		while (m.find()) {
+			List<Heading> hs = headings.stream().filter(x -> x.level() <= 4).toList();
+			if (hs.isEmpty()) {
+				m.appendReplacement(sb, "");
+				continue;
+			}
+			String cls = "toc" + (m.group(3) != null ? " right" : "") + (m.group(2) != null ? " left" : "");
+			StringBuilder out = new StringBuilder("<ul class=\"" + cls + "\"><li><strong>" + Macros.msg(ctx, "label_table_of_contents")
+					+ "</strong></li><li>");
+			int root = hs.stream().mapToInt(Heading::level).min().orElse(1);
+			int current = root;
+			boolean started = false;
+			for (Heading x : hs) {
+				if (x.level() > current) {
+					out.append("<ul><li>".repeat(x.level() - current));
+				} else if (x.level() < current) {
+					out.append("</li></ul>\n".repeat(current - x.level())).append("</li><li>");
+				} else if (started) {
+					out.append("</li><li>");
+				}
+				out.append("<a href=\"#").append(x.anchor()).append("\">").append(x.item()).append("</a>");
+				current = x.level();
+				started = true;
+			}
+			out.append("</li></ul>".repeat(current - root)).append("</li></ul>");
+			m.appendReplacement(sb, Matcher.quoteReplacement(out.toString()));
+		}
+		m.appendTail(sb);
+		return sb.toString();
 	}
 
 	/** sanitize_anchor_name: word characters, spaces and dashes; spaces (and following dashes) to "-". */

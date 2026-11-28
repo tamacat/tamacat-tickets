@@ -290,8 +290,15 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
 - 変換結果は本文のハッシュをキーにメモリキャッシュする（Redmine の `cache_formatted_text` 相当）。
 - **T-109 で実装した範囲**（`org.tamacat.tickets.format`）：commonmark-java 0.33（表・取り消し線・自動リンク・脚注・タスクリスト・アラート）で HTML にし（生 HTML は残し、GFM のタグフィルターで `script` などを無効化。改行は Redmine の既定 `common_mark_enable_hardbreaks: true` と同じく `<br>`）、jsoup の木に対して Redmine の `SanitizationFilter` と同じ許可リスト・変換（コードの `language-*`、アラート、タスクリスト、脚注の id、`a href` の危険なスキーム、`style` の許可プロパティ）を適用する。続いて Redmine のスクラバー（外部リンクの `external` / `email`、自動リンクの補正、アラートの見出し、添付の画像 `![](pic.png)` の URL）、Redmine 記法のリンク（`pre` / `code` / `a` の外のテキストだけ。チケット `#12` / `##12` / `#12#note-3` / `#note-3`、`!` による無効化、`attachment:`、`user:` / `user#` / `@login`、`project:` / `project#`、`version:` / `version#`、`[[Wiki]]`）、見出しのアンカー（`<a name>` と「¶」）。
 - Redmine 7.0.3 の `textilizable` と出力を正規化して突き合わせ済み（TextFormatCompatTest：33 の文 × 3 ユーザー。比較から外すのは、コードブロックのコピーボタン・アイコン・構文ハイライトの `span`・`title`・意味のない CSS クラス）。
-- まだ：構文ハイライト（`language-x` のまま）、マクロ（T-202）、文書・フォーラム・ニュース・メッセージ・リポジトリへのリンク（P2 以降。テキストのまま）、Textile（エスケープして段落と改行だけ。C-11）、変換結果のキャッシュ。
+- まだ：構文ハイライト（`language-x` のまま）、文書・フォーラム・ニュース・メッセージ・リポジトリへのリンク（P2 以降。テキストのまま）、Textile（エスケープして段落と改行だけ。C-11）、変換結果のキャッシュ。
 - 画面：チケットの説明・注記はサーバーで変換した HTML を表示する。入力欄には「プレビュー」タブ（`POST /api/preview`）。
+- **T-202 マクロ**（`Macros`）：Redmine と同じく、整形の前にマクロを `{{macro(n)}}` に置き換えて取り出し、リンクの処理のあとで `pre` / `code` の外に出力を戻す（中では元の文字列に戻す。`!{{x}}` は `{{x}}` と表示）。見出しのアンカーと `{{toc}}` は、マクロの出力を含む HTML の文字列全体に対して Redmine の `parse_headings` / `replace_toc` と同じ正規表現で処理する（取り込んだページの見出しも目次に入る）。
+  - `{{toc}}` / `{{>toc}}` / `{{<toc}}`（見出し 1〜4、右・左寄せ）、`{{child_pages}}`（引数なしは Wiki ページから。`Foo`、`project:Foo`、`parent=1`、`depth=n`）、`{{include(Foo)}}`（見出しのアンカーなしで整形、循環の検出、閲覧権限）、`{{collapse(表示, 隠す)
+本文
+}}`、`{{thumbnail(file.png, size=300, title=...)}}`、`{{issue(123, project=true, subject=false, tracker=false)}}`、`{{recent_pages(days=, limit=, time=, project=, include_subprojects=)}}`。引数の分割（`split_macro_args`）・`key=value` の取り出し・エラー表示（`flash error`、利用者の言語）も Redmine のまま。
+  - `collapse` は CSP がインラインの `onclick` を禁じるため、`onclick` を付けず `hidden` 属性を加え、画面側（`WikiText`）が `a.collapsible` のクリックで開閉する。`thumbnail` の画像は `/attachments/thumbnail/{id}/{size}`（縮小は T-211 まで行わず画像そのものを返す）。
+  - 比較（MacroCompatTest）：38 の文を Wiki ページとチケットの文脈で、3 ユーザー・英語と日本語で `textilizable` と突き合わせて一致（`collapse` の乱数の id と Redmine の `onclick` だけ除外）。
+  - 対象外：`hello_world`（見本）、`macro_list`、プラグインのマクロ。Textile の本文のマクロは CommonMark と同じ扱い。
 
 ### 5.6 添付ファイルとストレージプラグイン
 ```java

@@ -48,7 +48,8 @@ public class PreviewApi extends ApiServlet {
 					.visibleProject(body.getString("project"), access).id();
 		}
 		String html = new TextFormatter(app().db(), app().settings())
-				.toHtml(text, new FormatContext(access, user, projectId, attachments, req.getContextPath()));
+				.toHtml(text, new FormatContext(access, user, projectId, attachments, req.getContextPath())
+						.withLocale(org.tamacat.tickets.web.WebSession.locale(req)));
 		ApiSupport.ok(res, Json.createObjectBuilder().add("html", html).build());
 	}
 }

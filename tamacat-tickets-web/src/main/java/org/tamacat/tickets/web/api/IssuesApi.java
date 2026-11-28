@@ -475,7 +475,7 @@ public class IssuesApi extends ApiServlet {
 		// T-109: the texts as Redmine shows them (sanitized HTML), for this user
 		TextFormatter formatter = new TextFormatter(app().db(), app().settings());
 		FormatContext fctx = new FormatContext(access, user, pid, d.attachments().stream().map(a -> new FormatContext.AttachmentRef(a.id(),
-				a.filename(), a.description(), a.createdOn())).toList(), req.getContextPath());
+				a.filename(), a.description(), a.createdOn())).toList(), req.getContextPath()).withLocale(org.tamacat.tickets.web.WebSession.locale(req));
 		b.add("descriptionHtml", formatter.toHtml(d.description(), fctx));
 		b.add("textFormatting", formatter.formatting());
 		nullable(b, "estimatedHoursText", d.issue().estimatedHours() == null ? null

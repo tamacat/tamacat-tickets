@@ -90,7 +90,8 @@ class TextFormatCompatTest {
 	static final Set<String> CLASSES = Set.of("issue", "closed", "external", "email", "wiki-page", "new", "attachment", "user",
 			"user-mention", "active", "locked", "wiki-anchor", "project", "version", "task-list-item", "contains-task-list",
 			"task-list-item-checkbox", "markdown-alert", "markdown-alert-note", "markdown-alert-warning", "markdown-alert-title",
-			"icon-label");
+			"icon-label", "pages-hierarchy", "toc", "right", "left", "flash", "error", "collapsible", "collapsed-text", "icon",
+			"icon-collapsed", "icon-expanded", "thumbnail");
 
 	static String normalize(String html) {
 		Element body = Jsoup.parseBodyFragment(html).body();

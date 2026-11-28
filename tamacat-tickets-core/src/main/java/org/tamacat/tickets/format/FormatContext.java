@@ -16,7 +16,7 @@ import org.tamacat.tickets.user.UserAccount;
  * images) and the context path URLs start with.
  */
 public record FormatContext(AccessControl access, UserAccount user, Long projectId, List<AttachmentRef> attachments,
-		String contextPath, WikiPageRef wikiPage) {
+		String contextPath, WikiPageRef wikiPage, String locale) {
 
 	/** An attachment of the object being rendered. */
 	public record AttachmentRef(long id, String filename, String description, Instant createdOn) {
@@ -33,9 +33,25 @@ public record FormatContext(AccessControl access, UserAccount user, Long project
 	public FormatContext {
 		attachments = attachments == null ? List.of() : List.copyOf(attachments);
 		contextPath = contextPath == null ? "" : contextPath;
+		locale = locale == null || locale.isBlank() ? "en" : locale;
+	}
+
+	public FormatContext(AccessControl access, UserAccount user, Long projectId, List<AttachmentRef> attachments, String contextPath,
+			WikiPageRef wikiPage) {
+		this(access, user, projectId, attachments, contextPath, wikiPage, null);
+	}
+
+	/** The same context in the viewer's language (macro labels and errors). */
+	public FormatContext withLocale(String l) {
+		return new FormatContext(access, user, projectId, attachments, contextPath, wikiPage, l);
+	}
+
+	/** The same context for another object's text (include: another wiki page and its attachments). */
+	public FormatContext forObject(List<AttachmentRef> otherAttachments, WikiPageRef otherPage) {
+		return new FormatContext(access, user, projectId, otherAttachments, contextPath, otherPage, locale);
 	}
 
 	public FormatContext(AccessControl access, UserAccount user, Long projectId, List<AttachmentRef> attachments, String contextPath) {
-		this(access, user, projectId, attachments, contextPath, null);
+		this(access, user, projectId, attachments, contextPath, null, null);
 	}
 }

@@ -59,7 +59,8 @@ class TextFormatterTest {
 	@Test
 	void markdownSanitizedWithLinks() {
 		String html = formatter.toHtml("# Hello\n\nSee #7 and !#7, <script>x()</script> [js](javascript:x) ![](pic.png)\nnext", ctx);
-		assertTrue(html.contains("<a name=\"Hello\"></a><h1>Hello<a href=\"#Hello\" class=\"wiki-anchor\">¶</a></h1>"), html);
+		// parse_headings' string, as Redmine writes it
+		assertTrue(html.contains("<a name=\"Hello\"></a>\n<h1 >Hello<a href=\"#Hello\" class=\"wiki-anchor\">&para;</a></h1>"), html);
 		assertTrue(html.contains("href=\"/tickets/issues/7\">#7</a>"), html);
 		assertTrue(html.contains(" #7,"), html); // escaped with "!"
 		assertTrue(html.contains("&lt;script&gt;x()&lt;/script&gt;"), html);

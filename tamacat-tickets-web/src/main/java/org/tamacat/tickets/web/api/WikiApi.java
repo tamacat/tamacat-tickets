@@ -172,7 +172,8 @@ public class WikiApi extends ApiServlet {
 				.map(a -> new FormatContext.AttachmentRef(a.id(), a.filename(), a.description(), a.createdOn())).toList();
 		String html = new TextFormatter(app().db(), app().settings()).toHtml(v.text(),
 				new FormatContext(c.access(), c.user(), pid, refs, req.getContextPath(), new FormatContext.WikiPageRef(page.id(), page.title(),
-						version == null || (page.version() != null && v.version() == page.version()))));
+						version == null || (page.version() != null && v.version() == page.version()))).withLocale(
+								org.tamacat.tickets.web.WebSession.locale(req)));
 		Map<Long, String> titles = new HashMap<>();
 		List<Page> ancestors = c.service().ancestors(page);
 		JsonArrayBuilder anc = Json.createArrayBuilder();

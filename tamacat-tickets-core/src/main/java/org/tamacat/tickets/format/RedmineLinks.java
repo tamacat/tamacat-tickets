@@ -368,7 +368,7 @@ final class RedmineLinks {
 		String ident = db.queryOne(PreparedSql.of("select identifier from projects where id = ?", pid), r -> r.getString(1)).orElseThrow();
 		// parent: a missing page linked from the current version of a page of the same project
 		String parent = !exists && self != null && self.currentVersion() && Objects.equals(ctx.projectId(), project) ? self.title() : null;
-		String url = ctx.contextPath() + "/projects/" + ident + "/wiki" + (titleized == null ? "" : "/" + urlPart(titleized))
+		String url = ctx.contextPath() + "/projects/" + ident + "/wiki" + (titleized == null ? "" : "/" + Macros.segment(titleized))
 				+ (parent == null ? "" : "?parent=" + URLEncoder.encode(parent, StandardCharsets.UTF_8))
 				+ (anchor == null || anchor.isEmpty() ? "" : "#" + anchor);
 		String text = title != null && !title.isEmpty() ? esc(title) : esc(page);
@@ -379,10 +379,6 @@ final class RedmineLinks {
 	static String titleize(String title) {
 		String t = title.replaceAll("\\s+", "_").replaceAll("[,./?;|:]", "");
 		return t.isEmpty() ? t : t.substring(0, 1).toUpperCase(Locale.ROOT) + t.substring(1);
-	}
-
-	private static String urlPart(String s) {
-		return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
 	static String esc(String s) {

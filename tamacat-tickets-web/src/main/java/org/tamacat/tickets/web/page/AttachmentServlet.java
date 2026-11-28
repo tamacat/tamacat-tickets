@@ -36,7 +36,9 @@ public class AttachmentServlet extends HttpServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		String info = req.getPathInfo() == null ? "" : req.getPathInfo();
 		String[] seg = info.replaceFirst("^/", "").split("/");
-		String idPart = seg.length > 1 && seg[0].equals("download") ? seg[1] : seg[0];
+		// /attachments/thumbnail/{id}[/{size}] ({{thumbnail}}): the image itself until thumbnails are made (T-211)
+		boolean thumbnail = seg.length > 1 && seg[0].equals("thumbnail");
+		String idPart = seg.length > 1 && (seg[0].equals("download") || thumbnail) ? seg[1] : seg[0];
 		if (!idPart.matches("\\d{1,18}")) {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
@@ -50,6 +52,11 @@ public class AttachmentServlet extends HttpServlet {
 			return;
 		} catch (ForbiddenException e) {
 			res.sendError(HttpServletResponse.SC_FORBIDDEN);
+			return;
+		}
+		if (thumbnail && !d.contentType().startsWith("image/")) {
+			d.content().close();
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
 		}
 		try (InputStream in = d.content()) {
