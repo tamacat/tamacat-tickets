@@ -63,7 +63,14 @@ public class AttachmentsApi extends ApiServlet {
 		if (!req.getServletPath().equals("/api/attachments") || seg.length != 1) {
 			throw new NotFoundException(req.getRequestURI());
 		}
-		app().issueEdit().deleteAttachment(id(seg[0]), user);
+		long id = id(seg[0]);
+		var a = app().attachments().find(id).orElseThrow(() -> new NotFoundException("attachment " + id));
+		if ("WikiPage".equals(a.containerType()) && a.containerId() != null) {
+			new org.tamacat.tickets.wiki.WikiEditService(app().db(), app().settings(), app().clock(), app().attachments())
+					.deleteAttachment(id, user);
+		} else {
+			app().issueEdit().deleteAttachment(id, user);
+		}
 		ApiSupport.ok(res, Json.createObjectBuilder().add("id", id(seg[0])).build());
 	}
 

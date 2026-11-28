@@ -37,17 +37,18 @@ public class PageServlet extends HttpServlet {
 	private record PageDef(String bundle, String titleKey) {
 	}
 
-	private static final Map<String, PageDef> PAGES = Map.of(
-			"", new PageDef("home", "nav.home"),
-			"/login", new PageDef("login", "login.title"),
-			"/my/password", new PageDef("password", "password.title"),
-			"/my/account", new PageDef("account", "account.title"),
-			"/projects", new PageDef("projects", "nav.projects"),
-			"/projects/*", new PageDef("project", "nav.projects"),
-			"/issues", new PageDef("issues", "nav.issues"),
-			"/projects/*/issues", new PageDef("issues", "nav.issues"),
-			"/issues/*", new PageDef("issue", "nav.issues"),
-			"/projects/*/issues/new", new PageDef("issue-new", "issue.new"));
+	private static final Map<String, PageDef> PAGES = Map.ofEntries(
+			Map.entry("", new PageDef("home", "nav.home")),
+			Map.entry("/login", new PageDef("login", "login.title")),
+			Map.entry("/my/password", new PageDef("password", "password.title")),
+			Map.entry("/my/account", new PageDef("account", "account.title")),
+			Map.entry("/projects", new PageDef("projects", "nav.projects")),
+			Map.entry("/projects/*", new PageDef("project", "nav.projects")),
+			Map.entry("/issues", new PageDef("issues", "nav.issues")),
+			Map.entry("/projects/*/issues", new PageDef("issues", "nav.issues")),
+			Map.entry("/issues/*", new PageDef("issue", "nav.issues")),
+			Map.entry("/projects/*/issues/new", new PageDef("issue-new", "issue.new")),
+			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -59,7 +60,9 @@ public class PageServlet extends HttpServlet {
 			String[] seg = info.substring(1).split("/");
 			boolean issues = seg.length == 2 && seg[1].equals("issues");
 			boolean newIssue = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("new");
-			if (seg.length != 1 && !issues && !newIssue) {
+			// /projects/{id}/wiki[/{title}[/edit|history|diff|rename]] and /wiki/index, /wiki/date_index
+			boolean wiki = seg.length >= 2 && seg.length <= 4 && seg[1].equals("wiki");
+			if (seg.length != 1 && !issues && !newIssue && !wiki) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -83,7 +86,28 @@ public class PageServlet extends HttpServlet {
 					return;
 				}
 			}
-			path = newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
+			if (wiki) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				var project = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access);
+				var wikis = new org.tamacat.tickets.wiki.WikiService(app.db());
+				var w = wikis.wiki(project.id());
+				if (w.isEmpty()) {
+					res.sendError(HttpServletResponse.SC_NOT_FOUND);
+					return;
+				}
+				if (!access.allowedTo("view_wiki_pages", project.id())) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				if (seg.length >= 3 && !seg[2].equals("index") && !seg[2].equals("date_index")) {
+					pageTitle = org.tamacat.tickets.wiki.WikiService.prettyTitle(wikis.find(w.get(), seg[2], true)
+							.map(f -> f.page().title()).orElse(org.tamacat.tickets.wiki.WikiService.titleize(seg[2]))) + " - " + pageTitle;
+				} else if (seg.length == 2) {
+					pageTitle = org.tamacat.tickets.wiki.WikiService.prettyTitle(w.get().startPage()) + " - " + pageTitle;
+				}
+			}
+			path = wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
 		}
 		if (path.equals("/issues") && info != null && !info.equals("/")) {
 			// /issues/{id}: an issue the user may see (Redmine's title "Tracker #id: subject")

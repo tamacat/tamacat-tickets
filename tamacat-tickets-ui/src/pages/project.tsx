@@ -31,6 +31,7 @@ interface Overview {
   subprojects: ProjectSummary[];
   members: { roleId: number; role: string; principals: { id: number; name: string; group: boolean }[] }[];
   issues: { withSubprojects: boolean; visible: boolean; trackers: TrackerCount[]; open: number; closed: number; total: number };
+  wiki: boolean;
 }
 
 /** A project's overview (Redmine: /projects/{identifier}). */
@@ -60,7 +61,22 @@ function ProjectPage() {
           <Spinner size="large" />
         </Box>
       ) : (
-        <ContentLayout header={<Header variant="h1" description={p.identifier}>{p.name}</Header>}>
+        <ContentLayout
+          header={
+            <Header
+              variant="h1"
+              description={p.identifier}
+              actions={
+                <SpaceBetween direction="horizontal" size="s">
+                  {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
+                  {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
+                </SpaceBetween>
+              }
+            >
+              {p.name}
+            </Header>
+          }
+        >
           <SpaceBetween size="l">
             {p.status === PROJECT_CLOSED && <Alert type="info">{t('project.closedNotice')}</Alert>}
             <Container header={<Header variant="h2">{t('project.overview')}</Header>}>

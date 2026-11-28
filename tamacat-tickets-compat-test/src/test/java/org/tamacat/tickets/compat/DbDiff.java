@@ -78,7 +78,11 @@ final class DbDiff {
 					while (rs.next()) {
 						Map<String, String> row = new TreeMap<>();
 						for (int i = 1; i <= md.getColumnCount(); i++) {
-							row.put(md.getColumnLabel(i).toLowerCase(Locale.ROOT), rs.getString(i));
+							String type = md.getColumnTypeName(i).toUpperCase(Locale.ROOT);
+							// binary columns (wiki_content_versions.data, deflated) as hex: byte for byte
+							byte[] bytes = type.contains("BLOB") || type.contains("BINARY") ? rs.getBytes(i) : null;
+							row.put(md.getColumnLabel(i).toLowerCase(Locale.ROOT), bytes != null ? "x'" + java.util.HexFormat.of().formatHex(bytes) + "'"
+									: rs.getString(i));
 						}
 						String key = key(keys.get(t), row);
 						String k = key; // tables without a primary key: equal rows are numbered

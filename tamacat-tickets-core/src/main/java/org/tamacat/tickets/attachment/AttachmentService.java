@@ -243,8 +243,13 @@ public final class AttachmentService {
 		if (a.containerId() == null) {
 			return user != null && a.authorId() == user.id();
 		}
+		if ("WikiPage".equals(a.containerType())) {
+			// acts_as_attachable: view_wiki_pages in the project of the page's wiki
+			return db.queryOne(PreparedSql.of("select w.project_id from wiki_pages p join wikis w on w.id = p.wiki_id where p.id = ?",
+					a.containerId()), r -> r.getLong(1)).map(pid -> access.allowedTo("view_wiki_pages", pid)).orElse(false);
+		}
 		if (!"Issue".equals(a.containerType())) {
-			return false; // other containers come with P2 (wiki, files, ...)
+			return false; // other containers come later (files, documents, ...)
 		}
 		Long projectId = issueVisible(a.containerId(), access);
 		return projectId != null && access.allowedTo("view_issues", projectId);

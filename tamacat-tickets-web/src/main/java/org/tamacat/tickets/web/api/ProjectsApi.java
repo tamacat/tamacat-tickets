@@ -95,6 +95,9 @@ public class ProjectsApi extends ApiServlet {
 				.add("issues", Json.createObjectBuilder().add("withSubprojects", o.withSubprojects()).add("trackers", trackers)
 						.add("open", open).add("closed", total - open).add("total", total)
 						.add("visible", access.allowedTo("view_issues", p.id())))
+				// the wiki tab: a wiki row and view_wiki_pages (Redmine's project menu)
+				.add("wiki", access.allowedTo("view_wiki_pages", p.id())
+						&& new org.tamacat.tickets.wiki.WikiService(app().db()).wiki(p.id()).isPresent())
 				.build());
 	}
 

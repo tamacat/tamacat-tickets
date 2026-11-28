@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -351,12 +352,24 @@ final class RedmineLinks {
 		String lookup = titleized != null ? titleized
 				: db.queryOne(PreparedSql.of("select start_page from wikis where id = ?", wiki.get()), r -> r.getString(1)).map(RedmineLinks::titleize)
 						.orElse("Wiki");
-		boolean exists = db.queryOne(PreparedSql.of("select count(*) from wiki_pages where wiki_id = ? and lower(title) = lower(?)", wiki.get(),
-				lookup), r -> r.getLong(1)).orElse(0L) > 0
-				|| db.queryOne(PreparedSql.of("select count(*) from wiki_redirects where wiki_id = ? and lower(title) = lower(?)", wiki.get(),
-						lookup), r -> r.getLong(1)).orElse(0L) > 0;
+		// find_page: by title, else through a redirect (the page it leads to)
+		Optional<Long> found = db.queryOne(PreparedSql.of("select id from wiki_pages where wiki_id = ? and lower(title) = lower(?) order by id"
+				+ " limit 1", wiki.get(), lookup), r -> r.getLong(1));
+		if (found.isEmpty()) {
+			found = db.queryOne(PreparedSql.of("select p.id from wiki_redirects r join wiki_pages p on p.wiki_id = r.redirects_to_wiki_id"
+					+ " and lower(p.title) = lower(r.redirects_to) where r.wiki_id = ? and lower(r.title) = lower(?) order by r.id, p.id limit 1",
+					wiki.get(), lookup), r -> r.getLong(1));
+		}
+		boolean exists = found.isPresent();
+		FormatContext.WikiPageRef self = ctx.wikiPage();
+		if (anchor != null && !anchor.isEmpty() && exists && self != null && found.get() == self.id()) {
+			return "<a class=\"wiki-page\" href=\"#" + esc(anchor) + "\">" + (title != null && !title.isEmpty() ? esc(title) : esc(page)) + "</a>";
+		}
 		String ident = db.queryOne(PreparedSql.of("select identifier from projects where id = ?", pid), r -> r.getString(1)).orElseThrow();
+		// parent: a missing page linked from the current version of a page of the same project
+		String parent = !exists && self != null && self.currentVersion() && Objects.equals(ctx.projectId(), project) ? self.title() : null;
 		String url = ctx.contextPath() + "/projects/" + ident + "/wiki" + (titleized == null ? "" : "/" + urlPart(titleized))
+				+ (parent == null ? "" : "?parent=" + URLEncoder.encode(parent, StandardCharsets.UTF_8))
 				+ (anchor == null || anchor.isEmpty() ? "" : "#" + anchor);
 		String text = title != null && !title.isEmpty() ? esc(title) : esc(page);
 		return "<a class=\"wiki-page" + (exists ? "" : " new") + "\" href=\"" + esc(url) + "\">" + text + "</a>";

@@ -274,6 +274,13 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
 ### 5.4 Wiki
 - `wikis` / `wiki_pages`（親子、保護）/ `wiki_contents`（最新）/ `wiki_content_versions`（全版。`compression` が `gzip` なら zlib deflate）/ `wiki_redirects`（名前変更）。
 - 版の比較（差分）と注釈（annotate）は Phase 2。
+- **T-201 で実装した範囲**（`wiki` パッケージ、`WikiService` / `WikiEditService` / `WikiDiff`、`/api/wiki/{project}/...`、画面 `/projects/{id}/wiki[/{title}[/edit|history|diff|rename]]`・`/wiki/index`・`/wiki/date_index`）：
+  - 表示：題名は `Wiki.titleize`（空白を `_`、`,./?;|:` を除く、先頭を大文字）で大文字小文字を区別せずに探し、なければ `wiki_redirects` をたどる（画面の URL は新しい題名に置き換える）。版の指定は `view_wiki_edits`。ないページは編集できる利用者には新規作成の画面になり、本文の初期値は `# 題名`（Textile なら `h1. 題名`）。本文の整形は T-109 の整形器で、ページの添付を `attachment:` に使い、自分の見出しへの `[[自分#見出し]]` はアンカー、最新版から存在しないページへのリンクには `?parent=自分` を付ける（Redmine の `parse_wiki_links`）。
+  - 保存（`WikiController#update`）：新しいページは `wiki_pages`・`wiki_contents`（版 1）・`wiki_content_versions` を作る。既存のページは `wiki_contents.version` を楽観ロックに使い（古い版からの保存は 409）、本文が変わったときだけ新しい版を作る（本文が同じなら親ページなどページ自身の変更だけ）。`Setting.wiki_compression = gzip` なら版の本文を zlib の最大圧縮で保存する（Redmine と同じバイト列になる）。`Sidebar` は新規作成時に保護される。内容が不正な新規ページは、Redmine と同じくページの行を挿入してからロールバックする（ID が 1 つ進む）。添付は保存後に付ける。
+  - 名前の変更（`rename`）：古い題名から新しい題名へのリダイレクトを作り（「古い名前からのリンクを転送する」を外すと作らない）、古い題名を指していたリダイレクトも付け替える。メインページなら `wikis.start_page` も変える。別プロジェクトの Wiki への移動（移動先で `rename_wiki_pages`）では子ページも移り、移動先にない親は外れる。
+  - 保護（`protect_wiki_pages`）、ページの削除（子ページは最上位へ移す・一緒に削除・別のページの子にする、から選ぶ。版・添付・ウォッチャー・自分へのリダイレクトも消す）、版の削除（最新版を消すと 1 つ前の版がページの内容になり、最後の版を消すとページが消える）、添付の追加と削除（`delete_wiki_pages_attachments`）。
+  - 差分：`Redmine::Helpers::Diff` の単語単位の差分（LCS の移植。Redmine 側の実装の癖も含めて同じ HTML を出す）。
+  - 対象外（後のタスク）：マクロ（T-202）、見出し単位の編集、注釈（annotate）、Wiki ページのウォッチ、エクスポート（PDF / HTML / テキスト）、サイドバー（`Sidebar` ページ）の表示、通知・メンション・Webhook（Redmine 側）。
 
 ### 5.5 テキスト整形
 - `Setting.text_formatting`：Redmine 7.0 の既定は `common_mark`（`markdown` は 2024-10 のマイグレーションで `common_mark` に置き換え済み）。古い DB には `textile` の本文が多い。

@@ -40,3 +40,18 @@
 .ttkt-wiki h4:hover a.wiki-anchor, .ttkt-wiki h5:hover a.wiki-anchor, .ttkt-wiki h6:hover a.wiki-anchor { visibility: visible; }
 .ttkt-wiki a.issue.closed { text-decoration: line-through; }
 .ttkt-wiki a.wiki-page.new { color: #d91515; }
+
+/* wiki diff (Redmine's diff_in / diff_out) */
+.ttkt-wiki-diff {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: monospace;
+  line-height: 1.6;
+}
+.ttkt-wiki-diff .diff_in {
+  background: rgba(46, 160, 67, 0.25);
+}
+.ttkt-wiki-diff .diff_out {
+  background: rgba(248, 81, 73, 0.25);
+  text-decoration: line-through;
+}
