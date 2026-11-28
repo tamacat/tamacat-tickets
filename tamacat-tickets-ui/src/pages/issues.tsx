@@ -31,6 +31,7 @@ interface Sort {
 
 interface ListResponse {
   project?: { id: number; identifier: string; name: string };
+  canAddIssues?: boolean;
   query: { id?: number; name?: string; filters: Filter[]; sort: Sort[]; columns: string[] };
   savedQueries: { id: number; name: string; global: boolean }[];
   total: number;
@@ -271,6 +272,11 @@ function IssuesPage() {
             description={data?.query.name}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
+                {project && data?.canAddIssues && !boot.readOnly && (
+                  <Button variant="primary" href={url(`${projectPath(project.identifier)}/issues/new`)}>
+                    {t('issue.new')}
+                  </Button>
+                )}
                 <Select
                   selectedOption={selectedSaved}
                   options={savedOptions}

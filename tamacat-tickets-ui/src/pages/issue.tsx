@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -16,6 +17,7 @@ import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { api, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { formatTime, hoursText, issuePath, type IssueRow, type Ref } from '../lib/issues';
+import { IssueForm } from '../lib/IssueForm';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
 import { Shell, useFlash } from '../shell/Shell';
@@ -127,12 +129,17 @@ function IssuePage() {
   const id = Number(window.location.pathname.substring(boot.contextPath.length).split('/')[2]);
   const [data, setData] = useState<IssueData | null>(null);
   const [flash, push] = useFlash();
+  const [editing, setEditing] = useState(false);
+  const [formKey, setFormKey] = useState(0);
 
-  useEffect(() => {
+  const reload = () =>
     api
       .get<IssueData>(`/api/issues/${id}`)
       .then(setData)
       .catch((e) => push('error', errorText(e)));
+
+  useEffect(() => {
+    reload();
   }, []);
 
   const i = data?.issue;
@@ -203,6 +210,13 @@ function IssuePage() {
         header={
           <Header
             variant="h1"
+            actions={
+              boot.readOnly ? undefined : (
+                <Button iconName="edit" onClick={() => setEditing(!editing)}>
+                  {t('issue.edit')}
+                </Button>
+              )
+            }
             description={
               <>
                 {t('issue.addedBy', { author: i.author?.name ?? '-', time: formatTime(i.createdOn) })}
@@ -300,6 +314,22 @@ function IssuePage() {
                   ...issueColumns(),
                 ]}
               />
+            )}
+
+            {editing && (
+              <Container header={<Header variant="h2">{t('issue.edit')}</Header>}>
+                <IssueForm
+                  key={formKey}
+                  issueId={id}
+                  onSaved={() => {
+                    setEditing(false);
+                    setFormKey(formKey + 1);
+                    push('success', t('issue.form.saved'));
+                    reload();
+                  }}
+                  onCancel={() => setEditing(false)}
+                />
+              </Container>
             )}
 
             <Container header={<Header variant="h2">{t('issue.history')}</Header>}>

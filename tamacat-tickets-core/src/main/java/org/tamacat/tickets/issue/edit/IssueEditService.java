@@ -1,0 +1,2259 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.issue.edit;
+
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.tamacat.dao.BindValue;
+import org.tamacat.dao.PreparedSql;
+import org.tamacat.sql.Database;
+import org.tamacat.sql.SqlOperations;
+import org.tamacat.tickets.common.ConflictException;
+import org.tamacat.tickets.common.ForbiddenException;
+import org.tamacat.tickets.common.NotFoundException;
+import org.tamacat.tickets.common.ValidationException;
+import org.tamacat.tickets.issue.query.QueryContext;
+import org.tamacat.tickets.master.MasterRepository;
+import org.tamacat.tickets.master.Masters.CustomField;
+import org.tamacat.tickets.master.Masters.IssueStatus;
+import org.tamacat.tickets.master.Masters.Tracker;
+import org.tamacat.tickets.master.Masters.Version;
+import org.tamacat.tickets.permission.AccessControl;
+import org.tamacat.tickets.permission.Role;
+import org.tamacat.tickets.permission.SqlFragment;
+import org.tamacat.tickets.setting.SettingsRepository;
+import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserRepository;
+import org.tamacat.tickets.yaml.RubySymbol;
+import org.tamacat.tickets.yaml.RubyYaml;
+import org.tamacat.tickets.yaml.UnsupportedYamlException;
+
+/**
+ * Creates and updates issues as Redmine 7.0.3's {@code IssuesController#create / #update} and the
+ * {@code Issue} model do (T-106, DESIGN.md 5.2): the safe attributes of the user's roles and the
+ * workflow, validation, the journal of the changes, custom values, the nested set of subtasks, the
+ * derived attributes of the parents, the "child" journals of the parents, closing duplicates,
+ * rescheduling following issues and the automatic watchers.
+ * <p>
+ * Parameters are Redmine's {@code issue[...]} form values: strings, a map for
+ * {@code custom_field_values} (id to a string or a list) and lists for {@code watcher_user_ids}.
+ * Moving an existing issue to another project is not supported yet ({@code error.issue.move}).
+ */
+public final class IssueEditService {
+
+	private static final Logger LOG = LoggerFactory.getLogger(IssueEditService.class);
+
+	/** The saved issue and its lock version (for the next edit). */
+	public record Saved(long issueId, int lockVersion, Long journalId) {
+	}
+
+	private final Database db;
+	private final SettingsRepository settingsRepository;
+	private final Clock clock;
+	private final MasterRepository masters;
+	private final Workflow workflow;
+
+	public IssueEditService(Database db, SettingsRepository settings, Clock clock) {
+		this.db = Objects.requireNonNull(db, "db");
+		this.settingsRepository = Objects.requireNonNull(settings, "settings");
+		this.clock = Objects.requireNonNull(clock, "clock");
+		this.masters = new MasterRepository(db);
+		this.workflow = new Workflow(db);
+	}
+
+	// =========================================================================================
+	// the state of one edit
+	// =========================================================================================
+
+	/** A custom field value while editing: a String, or a List of Strings for a multiple field. */
+	private static final class Cf {
+		final CustomField field;
+		Object value;
+		/** the value of the CustomValue built for a field without rows (autosaved first), or none */
+		boolean built;
+		String builtValue;
+
+		Cf(CustomField field, Object value) {
+			this.field = field;
+			this.value = value;
+		}
+	}
+
+	private record StoredCv(long id, long fieldId, String value) {
+	}
+
+	private final class Edit {
+		final UserAccount user;
+		final AccessControl access;
+		final IssueSettings st;
+		IssueRecord r;
+		IssueRecord before; // null for a new issue
+		Map<Long, Cf> cf = new LinkedHashMap<>(); // available fields, by position
+		Map<Long, Object> cfBefore; // the journal's start (update)
+		List<StoredCv> stored = new ArrayList<>();
+		boolean cfChanged;
+		boolean parentAssigned; // parent_issue_id= was called
+		Long parentIssueId;
+		String invalidParent;
+		boolean journal; // init_journal was called
+		long journalUserId;
+		String notes = "";
+		boolean privateNotes;
+		List<Long> watcherIds = List.of();
+		Integer lockVersionParam;
+		final ValidationException.Collector errors = new ValidationException.Collector();
+		Map<String, String> rules; // workflow rules (cached per tracker/status)
+		Long rulesKey;
+		final Map<String, String> invalidDates = new LinkedHashMap<>();
+		String invalidEstimated;
+
+		Edit(UserAccount user, AccessControl access, IssueSettings st) {
+			this.user = user;
+			this.access = access;
+			this.st = st;
+		}
+
+		boolean isNew() {
+			return before == null;
+		}
+	}
+
+	// =========================================================================================
+	// entry points
+	// =========================================================================================
+
+	/** Creates an issue ({@code POST /projects/x/issues}). The project is {@code project_id} (an id or an identifier). */
+	public Saved create(UserAccount user, Map<String, Object> params) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		Edit e = new Edit(user, access, st);
+		e.r = new IssueRecord();
+		e.r.priorityId = masters.defaultPriority().map(p -> p.id()).orElse(null);
+		Long projectId = resolveProject(params.get("project_id"));
+		if (projectId == null || access.rolesInProject(projectId).isEmpty() && !access.admin()) {
+			throw new NotFoundException("project");
+		}
+		setProject(e, projectId);
+		e.r.authorId = user.id();
+		LocalDate today = QueryContext.of(db, settingsRepository, user, clock.getZone(), clock).today();
+		if (st.startDateToday() && e.r.startDate == null) {
+			e.r.startDate = today;
+		}
+		if (st.dueDateOffset() != null && e.r.dueDate == null) {
+			e.r.dueDate = today.plusDays(st.dueDateOffset());
+		}
+		Map<String, Object> attrs = new LinkedHashMap<>(params);
+		if ("me".equals(attrs.get("assigned_to_id"))) {
+			attrs.put("assigned_to_id", String.valueOf(user.id()));
+		}
+		safeAttributes(e, attrs);
+		if (e.r.trackerId == null) {
+			List<Tracker> allowed = allowedTargetTrackers(e);
+			if (allowed.isEmpty()) {
+				throw new ForbiddenException();
+			}
+			setTracker(e, allowed.get(0).id());
+		}
+		if (e.r.statusId == null) {
+			throw ValidationException.of("status_id", "error.issue.noDefaultStatus");
+		}
+		if (!access.allowedTo("add_issues", e.r.projectId)) {
+			throw new ForbiddenException();
+		}
+		return save(e);
+	}
+
+	// =========================================================================================
+	// the form (Redmine's issues/new, issues/edit and update_form)
+	// =========================================================================================
+
+	/** A choice in the form. */
+	public record Option(String id, String name) {
+	}
+
+	/** An editable custom field: its options for lists ({@code id} is the stored value). */
+	public record FieldDef(long id, String name, String format, boolean multiple, boolean required, boolean fullWidth,
+			String description, List<Option> options, Object value) {
+	}
+
+	/**
+	 * What the form shows for the current values: the values after the given changes, the fields the
+	 * user may change ({@code safe}), the required ones, and the choices.
+	 */
+	public record Form(Long issueId, int lockVersion, long projectId, Map<String, Object> values, Set<String> safe, Set<String> required,
+			List<Option> trackers, List<Option> statuses, List<Option> priorities, List<Option> assignees, List<Option> categories,
+			List<Option> versions, List<FieldDef> customFields, boolean notes, boolean privateNotes, List<Option> watchers) {
+	}
+
+	/**
+	 * The form for a new issue ({@code issueId} null, {@code project_id} in the parameters) or an
+	 * existing one, with the parameters applied as {@code safe_attributes=} would.
+	 */
+	public Form form(UserAccount user, Long issueId, Map<String, Object> params) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		Edit e = new Edit(user, access, st);
+		Map<String, Object> attrs = new LinkedHashMap<>(params);
+		if (issueId == null) {
+			e.r = new IssueRecord();
+			e.r.priorityId = masters.defaultPriority().map(p -> p.id()).orElse(null);
+			Long projectId = resolveProject(attrs.remove("project_id"));
+			if (projectId == null || !access.allowedTo("add_issues", projectId)) {
+				throw new ForbiddenException();
+			}
+			setProject(e, projectId);
+			e.r.authorId = user.id();
+			LocalDate today = QueryContext.of(db, settingsRepository, user, clock.getZone(), clock).today();
+			if (st.startDateToday()) {
+				e.r.startDate = today;
+			}
+			if (st.dueDateOffset() != null) {
+				e.r.dueDate = today.plusDays(st.dueDateOffset());
+			}
+		} else {
+			IssueRecord found = IssueRecord.load(db, issueId).orElseThrow(() -> new NotFoundException("issue " + issueId));
+			if (!visible(db, access, issueId)) {
+				throw new ForbiddenException();
+			}
+			e.before = found;
+			e.r = found.copy();
+			if (!attributesEditable(e) && !notesAddable(e)) {
+				throw new ForbiddenException();
+			}
+			loadCustomValues(e);
+			e.cfBefore = snapshot(e.cf);
+			e.journal = true;
+			e.journalUserId = user.id();
+		}
+		if ("me".equals(attrs.get("assigned_to_id"))) {
+			attrs.put("assigned_to_id", String.valueOf(user.id()));
+		}
+		safeAttributes(e, attrs);
+		if (e.r.trackerId == null) {
+			List<Tracker> allowed = allowedTargetTrackers(e);
+			if (allowed.isEmpty()) {
+				throw new ForbiddenException();
+			}
+			setTracker(e, allowed.get(0).id());
+		}
+		IssueRecord r = e.r;
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("tracker_id", r.trackerId);
+		values.put("status_id", r.statusId);
+		values.put("priority_id", r.priorityId);
+		values.put("subject", r.subject);
+		values.put("description", r.description);
+		values.put("assigned_to_id", r.assignedToId);
+		values.put("category_id", r.categoryId);
+		values.put("fixed_version_id", r.fixedVersionId);
+		values.put("parent_issue_id", e.parentAssigned ? e.parentIssueId : r.parentId);
+		values.put("start_date", r.startDate);
+		values.put("due_date", r.dueDate);
+		values.put("done_ratio", r.doneRatio);
+		values.put("estimated_hours", r.estimatedHours);
+		values.put("is_private", r.isPrivate);
+
+		Set<String> safe = safeNames(e);
+		safe.removeAll(disabledCoreFields(e));
+		Set<String> required = new LinkedHashSet<>(List.of("subject", "tracker_id", "status_id", "priority_id"));
+		rules(e, user.id()).forEach((k, v) -> {
+			if (Workflow.REQUIRED.equals(v)) {
+				required.add(k);
+			}
+		});
+		List<Option> trackers = allowedTargetTrackers(e).stream().map(t -> new Option(String.valueOf(t.id()), t.name())).toList();
+		List<Option> statuses = newStatusesAllowed(e).stream().map(s -> new Option(String.valueOf(s.id()), s.name())).toList();
+		if (statuses.isEmpty() && r.statusId != null) {
+			IssueStatus s = status(r.statusId);
+			statuses = s == null ? List.of() : List.of(new Option(String.valueOf(s.id()), s.name()));
+		}
+		List<Option> priorities = masters.priorities().stream().filter(p -> p.active() || Objects.equals(p.id(), r.priorityId))
+				.map(p -> new Option(String.valueOf(p.id()), p.name())).toList();
+		List<Option> assignees = principals(assignableUsers(e));
+		List<Option> categories = masters.categories(r.projectId).stream().map(c -> new Option(String.valueOf(c.id()), c.name())).toList();
+		Set<Long> versionIds = assignableVersions(e);
+		List<Option> versions = masters.sharedVersions(r.projectId).stream().filter(v -> versionIds.contains(v.id()))
+				.map(v -> new Option(String.valueOf(v.id()), v.name())).toList();
+		currentProjectId = r.projectId;
+		List<FieldDef> fields = new ArrayList<>();
+		for (CustomField f : editableCustomFields(e, user.id())) {
+			Cf cf = e.cf.get(f.id());
+			fields.add(new FieldDef(f.id(), f.name(), f.fieldFormat(), f.multiple(),
+					f.isRequired() || Workflow.REQUIRED.equals(rules(e, user.id()).get(String.valueOf(f.id()))),
+					"text".equals(f.fieldFormat()) && "1".equals(String.valueOf(f.formatStore().get("full_width_layout"))),
+					f.description(), cfOptions(cf), cf == null ? null : cf.value));
+		}
+		List<Option> watchers = List.of();
+		if (e.isNew() && safe.contains("watcher_user_ids")) {
+			watchers = principals(new LinkedHashSet<>(db.queryList(PreparedSql.of("select distinct u.id from users u join members m"
+					+ " on m.user_id = u.id where m.project_id = ? and u.status = ? and u.type in (?, ?)", r.projectId, 1, "User", "Group"),
+					x -> x.getLong(1))));
+		}
+		return new Form(r.id, r.lockVersion, r.projectId, values, safe, required, trackers, statuses, priorities, assignees, categories,
+				versions, fields, safe.contains("notes"), safe.contains("private_notes"), watchers);
+	}
+
+	/** Names of users and groups, sorted by name. */
+	private List<Option> principals(Set<Long> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return db.queryList(SqlFragment.in("id", new ArrayList<>(ids)).toSql("select id, type, firstname, lastname, login from users where"),
+				x -> {
+					String name = "User".equals(x.getString("type"))
+							? ((x.getString("firstname") == null ? "" : x.getString("firstname")) + " "
+									+ (x.getString("lastname") == null ? "" : x.getString("lastname"))).strip()
+							: x.getString("lastname");
+					return new Option(String.valueOf(x.getLong("id")), name == null || name.isEmpty() ? x.getString("login") : name);
+				}).stream().sorted((a, b) -> a.name().compareToIgnoreCase(b.name())).toList();
+	}
+
+	private List<Option> cfOptions(Cf cf) {
+		if (cf == null) {
+			return List.of();
+		}
+		CustomField f = cf.field;
+		String format = f.fieldFormat() == null ? "string" : f.fieldFormat();
+		return switch (format) {
+		case "list" -> f.possibleValues().stream().map(v -> new Option(v, v)).toList();
+		case "bool" -> List.of(new Option("1", "1"), new Option("0", "0"));
+		case "enumeration" -> db.queryList(PreparedSql.of("select id, name from custom_field_enumerations where custom_field_id = ?"
+				+ " and active = ? order by position", f.id(), true), x -> new Option(String.valueOf(x.getLong(1)), x.getString(2)));
+		case "user", "version" -> {
+			Set<String> ids = recordOptions(cf, format, null);
+			if (format.equals("user")) {
+				yield principals(ids.stream().map(Long::valueOf).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
+			}
+			yield masters.sharedVersions(currentProjectId).stream().filter(v -> ids.contains(String.valueOf(v.id())))
+					.map(v -> new Option(String.valueOf(v.id()), v.name())).toList();
+		}
+		default -> List.of();
+		};
+	}
+
+	/** Updates an issue ({@code PUT /issues/{id}}): changes and / or notes. */
+	public Saved update(long id, UserAccount user, Map<String, Object> params) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		IssueRecord found = IssueRecord.load(db, id).orElseThrow(() -> new NotFoundException("issue " + id));
+		if (!visible(db, access, id)) {
+			throw new ForbiddenException();
+		}
+		Edit e = new Edit(user, access, st);
+		e.before = found;
+		e.r = found.copy();
+		if (!attributesEditable(e) && !notesAddable(e)) {
+			throw new ForbiddenException();
+		}
+		loadCustomValues(e);
+		// init_journal: the journal starts with the current values
+		e.journal = true;
+		e.journalUserId = user.id();
+		e.cfBefore = snapshot(e.cf);
+		Map<String, Object> attrs = new LinkedHashMap<>(params);
+		if ("me".equals(attrs.get("assigned_to_id"))) {
+			attrs.put("assigned_to_id", String.valueOf(user.id()));
+		}
+		safeAttributes(e, attrs);
+		if (e.lockVersionParam != null && e.lockVersionParam != found.lockVersion) {
+			throw new ConflictException("error.issue.stale");
+		}
+		if (!Objects.equals(e.r.projectId, found.projectId)) {
+			throw ValidationException.of("project_id", "error.issue.move");
+		}
+		return save(e);
+	}
+
+	// =========================================================================================
+	// permissions
+	// =========================================================================================
+
+	/** {@code user_tracker_permission?}: the permission for the issue's tracker in its project. */
+	private boolean trackerPermission(Edit e, String permission) {
+		if (e.r.projectId == null) {
+			return false;
+		}
+		if (!e.access.allowedTo(permission, e.r.projectId)) {
+			return false;
+		}
+		if (e.access.admin()) {
+			return true;
+		}
+		long trackerId = e.r.trackerId == null ? -1 : e.r.trackerId;
+		return e.access.rolesInProject(e.r.projectId).stream().filter(r -> r.allowedTo(permission))
+				.anyMatch(r -> r.permissionsAllTrackers(permission) || r.hasPermission(permission)
+						&& r.permissionsTrackerIds(permission).contains(trackerId));
+	}
+
+	private boolean attributesEditable(Edit e) {
+		return trackerPermission(e, "edit_issues")
+				|| (trackerPermission(e, "edit_own_issues") && Objects.equals(e.r.authorId, e.user.id()));
+	}
+
+	private boolean notesAddable(Edit e) {
+		return trackerPermission(e, "add_issue_notes");
+	}
+
+	private boolean allowed(Edit e, String permission) {
+		return e.r.projectId != null && e.access.allowedTo(permission, e.r.projectId);
+	}
+
+	/** {@code safe_attribute_names(user)}. */
+	private Set<String> safeNames(Edit e) {
+		Set<String> names = new LinkedHashSet<>();
+		boolean editable = e.isNew() || attributesEditable(e);
+		if (editable) {
+			names.addAll(List.of("project_id", "tracker_id", "status_id", "category_id", "assigned_to_id", "priority_id",
+					"fixed_version_id", "subject", "description", "start_date", "due_date", "done_ratio", "estimated_hours",
+					"custom_field_values", "custom_fields", "lock_version"));
+		}
+		if (notesAddable(e)) {
+			names.add("notes");
+		}
+		if (!e.isNew() && allowed(e, "set_notes_private")) {
+			names.add("private_notes");
+		}
+		if (e.isNew() && allowed(e, "add_issue_watchers")) {
+			names.add("watcher_user_ids");
+		}
+		if (allowed(e, "set_issues_private") || (Objects.equals(e.r.authorId, e.user.id()) && allowed(e, "set_own_issues_private"))) {
+			names.add("is_private");
+		}
+		if (editable && allowed(e, "manage_subtasks")) {
+			names.add("parent_issue_id");
+		}
+		names.removeAll(disabledCoreFields(e));
+		names.removeAll(readOnly(e));
+		if (e.isNew()) {
+			names.add("project_id");
+		}
+		if (!e.r.leaf()) {
+			if (e.st.datesDerived()) {
+				names.removeAll(List.of("start_date", "due_date"));
+			}
+			if (e.st.priorityDerived()) {
+				names.remove("priority_id");
+			}
+			if (e.st.doneRatioDerived()) {
+				names.remove("done_ratio");
+			}
+		}
+		return names;
+	}
+
+	private List<String> disabledCoreFields(Edit e) {
+		return tracker(e.r.trackerId).map(Tracker::disabledCoreFields).orElse(List.of());
+	}
+
+	/** {@code workflow_rule_by_attribute(user)} for the issue's current tracker and status. */
+	private Map<String, String> rules(Edit e, long userId) {
+		if (e.r.trackerId == null || e.r.projectId == null) {
+			return Map.of();
+		}
+		long key = e.r.trackerId * 1_000_003L + (e.r.statusId == null ? 0 : e.r.statusId) * 31 + userId;
+		if (e.rules != null && e.rulesKey == key) {
+			return e.rules;
+		}
+		AccessControl access = userId == e.user.id() ? e.access
+				: new UserRepository(db).findById(userId).map(u -> AccessControl.forUser(db, u)).orElse(e.access);
+		e.rules = workflow.rules(workflow.rolesForWorkflow(access, e.r.projectId), e.r.trackerId,
+				e.r.statusId == null ? 0 : e.r.statusId);
+		e.rulesKey = key;
+		return e.rules;
+	}
+
+	private Set<String> readOnly(Edit e) {
+		Set<String> s = new HashSet<>();
+		rules(e, e.user.id()).forEach((k, v) -> {
+			if (Workflow.READONLY.equals(v)) {
+				s.add(k);
+			}
+		});
+		return s;
+	}
+
+	// =========================================================================================
+	// assigning attributes (Issue#safe_attributes=)
+	// =========================================================================================
+
+	@SuppressWarnings("unchecked")
+	private void safeAttributes(Edit e, Map<String, Object> attrs) {
+		Object p = attrs.remove("project_id");
+		if (p != null && safeNames(e).contains("project_id")) {
+			Long pid = resolveProject(p);
+			if (pid != null && allowedTargetProjects(e).contains(pid)) {
+				Long categoryWas = e.before == null ? null : e.before.categoryId;
+				Long projectWas = e.r.projectId;
+				setProject(e, pid);
+				if (!Objects.equals(projectWas, e.r.projectId) && present(attrs.get("category_id"))
+						&& String.valueOf(attrs.get("category_id")).equals(String.valueOf(categoryWas))) {
+					attrs.remove("category_id");
+				}
+			}
+		}
+		Object t = attrs.remove("tracker_id");
+		if (t != null && safeNames(e).contains("tracker_id")) {
+			long tid = toLong(t);
+			if (allowedTargetTrackers(e).stream().anyMatch(x -> x.id() == tid)) {
+				setTracker(e, tid);
+			}
+		}
+		if (e.r.projectId != null && e.r.trackerId == null) {
+			List<Tracker> allowedTrackers = allowedTargetTrackers(e);
+			Tracker chosen = null;
+			if (present(attrs.get("parent_issue_id"))) {
+				chosen = allowedTrackers.stream().filter(x -> x.coreFields().contains("parent_issue_id")).findFirst().orElse(null);
+			}
+			if (chosen == null && !allowedTrackers.isEmpty()) {
+				chosen = allowedTrackers.get(0);
+			}
+			if (chosen != null) {
+				setTracker(e, chosen.id());
+			}
+		}
+		List<IssueStatus> statusesAllowed = newStatusesAllowed(e);
+		Object s = attrs.remove("status_id");
+		if (s != null && safeNames(e).contains("status_id")) {
+			long sid = toLong(s);
+			if (statusesAllowed.stream().anyMatch(x -> x.id() == sid)) {
+				e.r.statusId = sid;
+			}
+		}
+		if (e.isNew() && statusesAllowed.stream().noneMatch(x -> Objects.equals(x.id(), e.r.statusId))) {
+			e.r.statusId = statusesAllowed.isEmpty() ? defaultStatus(e) : statusesAllowed.get(0).id();
+		}
+		if (e.isNew() && tracker(e.r.trackerId).map(Tracker::privateByDefault).orElse(false) && !attrs.containsKey("is_private")
+				&& safeNames(e).contains("is_private")) {
+			attrs.put("is_private", "1");
+		}
+		Object u = attrs.remove("assigned_to_id");
+		if (u != null && safeNames(e).contains("assigned_to_id")) {
+			e.r.assignedToId = toNullableLong(u);
+		}
+		Set<String> safe = safeNames(e);
+		attrs.keySet().removeIf(k -> !safe.contains(k));
+		if (attrs.isEmpty()) {
+			return;
+		}
+		if (present(attrs.get("parent_issue_id"))) {
+			Matcher m = Pattern.compile("\\A#?(\\d+)\\z").matcher(String.valueOf(attrs.get("parent_issue_id")).strip());
+			if (!(m.matches() && (m.group(1).equals(String.valueOf(e.r.parentId))
+					|| visible(db, e.access, Long.parseLong(m.group(1)))))) {
+				e.invalidParent = String.valueOf(attrs.remove("parent_issue_id"));
+				e.parentAssigned = true;
+			}
+		}
+		if (attrs.get("custom_field_values") instanceof Map<?, ?> m && !m.isEmpty()) {
+			Set<String> editable = new HashSet<>();
+			editableCustomFields(e, e.user.id()).forEach(f -> editable.add(String.valueOf(f.id())));
+			Map<String, Object> filtered = new LinkedHashMap<>();
+			((Map<Object, Object>) m).forEach((k, v) -> {
+				if (editable.contains(String.valueOf(k))) {
+					filtered.put(String.valueOf(k), v);
+				}
+			});
+			attrs.put("custom_field_values", filtered);
+		}
+		attrs.forEach((k, v) -> assign(e, k, v));
+	}
+
+	@SuppressWarnings("unchecked")
+	private void assign(Edit e, String name, Object v) {
+		switch (name) {
+		case "subject" -> e.r.subject = v == null ? null : String.valueOf(v);
+		case "description" -> e.r.description = v == null ? null : String.valueOf(v).replaceAll("\r\n|\n|\r", "\r\n");
+		case "start_date" -> e.r.startDate = date(e, "start_date", v);
+		case "due_date" -> e.r.dueDate = date(e, "due_date", v);
+		case "done_ratio" -> e.r.doneRatio = present(v) ? (int) rubyToI(String.valueOf(v)) : null;
+		case "estimated_hours" -> {
+			e.invalidEstimated = null;
+			if (!present(v)) {
+				e.r.estimatedHours = null;
+			} else {
+				Double h = toHours(String.valueOf(v));
+				if (h == null) {
+					e.invalidEstimated = String.valueOf(v);
+					e.r.estimatedHours = null;
+				} else {
+					e.r.estimatedHours = h;
+				}
+			}
+		}
+		case "category_id" -> e.r.categoryId = toNullableLong(v);
+		case "priority_id" -> e.r.priorityId = toNullableLong(v);
+		case "fixed_version_id" -> e.r.fixedVersionId = toNullableLong(v);
+		case "is_private" -> e.r.isPrivate = toBool(v);
+		case "parent_issue_id" -> {
+			e.parentAssigned = true;
+			String str = v == null ? "" : String.valueOf(v).strip();
+			Matcher m = Pattern.compile("\\A#?(\\d+)\\z").matcher(str);
+			if (m.matches() && IssueRecord.load(db, Long.parseLong(m.group(1))).isPresent()) {
+				e.parentIssueId = Long.parseLong(m.group(1));
+				e.invalidParent = null;
+			} else if (str.isEmpty()) {
+				e.parentIssueId = null;
+				e.invalidParent = null;
+			} else {
+				e.parentIssueId = null;
+				e.invalidParent = str;
+			}
+		}
+		case "custom_field_values" -> {
+			if (v instanceof Map<?, ?> m) {
+				((Map<Object, Object>) m).forEach((k, x) -> {
+					Cf cf = e.cf.get(toLong(k));
+					if (cf != null) {
+						cf.value = normalizeCf(cf.field, x);
+					}
+				});
+				e.cfChanged = true;
+			}
+		}
+		case "watcher_user_ids" -> {
+			List<Long> ids = new ArrayList<>();
+			if (v instanceof Collection<?> c) {
+				c.forEach(x -> {
+					if (present(x)) {
+						ids.add(toLong(x));
+					}
+				});
+			}
+			e.watcherIds = List.copyOf(new LinkedHashSet<>(ids));
+		}
+		case "notes" -> e.notes = v == null ? null : String.valueOf(v);
+		case "private_notes" -> e.privateNotes = toBool(v);
+		case "lock_version" -> e.lockVersionParam = present(v) ? (int) rubyToI(String.valueOf(v)) : null;
+		default -> {
+			// custom_fields (API form) and others are not used by this form
+		}
+		}
+	}
+
+	/** {@code set_custom_field_value}: lists without blanks (or [""]), floats with "." as separator. */
+	private static Object normalizeCf(CustomField f, Object v) {
+		if (v instanceof Collection<?> c) {
+			List<String> out = new ArrayList<>();
+			for (Object x : c) {
+				String s = x == null ? "" : String.valueOf(x);
+				if (!s.isEmpty() && !out.contains(s)) {
+					out.add(s);
+				}
+			}
+			if (out.isEmpty()) {
+				out.add("");
+			}
+			return out;
+		}
+		return v == null ? "" : String.valueOf(v);
+	}
+
+	private LocalDate date(Edit e, String field, Object v) {
+		e.invalidDates.remove(field);
+		if (!present(v)) {
+			return null;
+		}
+		String s = String.valueOf(v).strip();
+		Matcher m = Pattern.compile("\\A(\\d{4}-\\d{2}-\\d{2})( 00:00:00)?\\z").matcher(s);
+		if (m.matches()) {
+			try {
+				return LocalDate.parse(m.group(1));
+			} catch (DateTimeParseException ex) {
+				// falls through
+			}
+		}
+		e.invalidDates.put(field, s);
+		return null;
+	}
+
+	/** Issue#project= : the default version of a new issue (if open and shared). */
+	private void setProject(Edit e, long projectId) {
+		Long was = e.r.projectId;
+		e.r.projectId = projectId;
+		if (was != null && was != projectId) {
+			if (e.r.trackerId != null && masters.trackers(projectId).stream().noneMatch(t -> t.id() == e.r.trackerId)) {
+				List<Tracker> ts = masters.trackers(projectId);
+				setTracker(e, ts.isEmpty() ? null : ts.get(0).id());
+			}
+			if (e.r.categoryId != null) {
+				String name = masters.categories(was).stream().filter(c -> c.id() == e.r.categoryId).map(c -> c.name()).findFirst()
+						.orElse(null);
+				e.r.categoryId = masters.categories(projectId).stream().filter(c -> c.name().equals(name)).map(c -> c.id()).findFirst()
+						.orElse(null);
+			}
+			if (e.r.fixedVersionId != null && masters.sharedVersions(projectId).stream().noneMatch(v -> v.id() == e.r.fixedVersionId)) {
+				e.r.fixedVersionId = null;
+			}
+			reassignCustomFieldValues(e);
+		}
+		if (e.isNew() && e.r.fixedVersionId == null) {
+			Long dv = db.queryOne(PreparedSql.of("select default_version_id from projects where id = ?", projectId),
+					r -> r.getNullableLong(1)).orElse(null);
+			if (dv != null && masters.sharedVersions(projectId).stream().anyMatch(v -> v.id() == dv && "open".equals(v.status()))) {
+				e.r.fixedVersionId = dv;
+			}
+		}
+		if (was == null) {
+			reassignCustomFieldValues(e);
+		}
+	}
+
+	/** Issue#tracker= : the status falls back to the tracker's default. */
+	private void setTracker(Edit e, Long trackerId) {
+		Long was = e.r.trackerId;
+		e.r.trackerId = trackerId;
+		if (!Objects.equals(was, trackerId)) {
+			Long wasDefault = tracker(was).map(Tracker::defaultStatusId).orElse(null);
+			if (e.r.statusId != null && Objects.equals(e.r.statusId, wasDefault)) {
+				e.r.statusId = null;
+			} else if (e.r.statusId != null && trackerId != null && !trackerStatusIds(trackerId).contains(e.r.statusId)) {
+				e.r.statusId = null;
+			}
+			reassignCustomFieldValues(e);
+		}
+		if (e.r.statusId == null) {
+			e.r.statusId = defaultStatus(e);
+		}
+	}
+
+	private Long defaultStatus(Edit e) {
+		return tracker(e.r.trackerId).map(Tracker::defaultStatusId).orElse(null);
+	}
+
+	/** Tracker#issue_status_ids: the statuses of its transitions (empty for a new tracker). */
+	private Set<Long> trackerStatusIds(long trackerId) {
+		Set<Long> ids = new HashSet<>();
+		db.queryList(PreparedSql.of("select distinct old_status_id, new_status_id from workflows where type = ? and tracker_id = ?"
+				+ " and old_status_id <> new_status_id", "WorkflowTransition", trackerId), r -> {
+					ids.add(r.getLong(1));
+					ids.add(r.getLong(2));
+					return null;
+				});
+		return ids;
+	}
+
+	private Optional<Tracker> tracker(Long id) {
+		return id == null ? Optional.empty() : masters.trackers().stream().filter(t -> t.id() == id).findFirst();
+	}
+
+	/** {@code allowed_target_projects}: where the user may add issues (or the current project), with trackers. */
+	private Set<Long> allowedTargetProjects(Edit e) {
+		SqlFragment cond = e.access.projectCondition("add_issues");
+		if (e.r.projectId != null) {
+			cond = SqlFragment.of("((" + cond.sql() + ") OR projects.id = ?)", concat(cond.args(), e.r.projectId));
+		}
+		return new HashSet<>(db.queryList(cond.toSql("select projects.id from projects where")
+				.append("and exists (select 1 from projects_trackers pt where pt.project_id = projects.id)"), r -> r.getLong(1)));
+	}
+
+	private static Object[] concat(List<Object> args, Object last) {
+		List<Object> all = new ArrayList<>(args);
+		all.add(last);
+		return all.toArray();
+	}
+
+	/** {@code allowed_target_trackers}: the project's trackers the user may add issues with (and the current one). */
+	private List<Tracker> allowedTargetTrackers(Edit e) {
+		if (e.r.projectId == null) {
+			return List.of();
+		}
+		List<Tracker> trackers = masters.trackers(e.r.projectId);
+		if (e.access.admin()) {
+			return trackers;
+		}
+		List<Role> roles = e.access.rolesInProject(e.r.projectId).stream().filter(r -> r.allowedTo("add_issues")).toList();
+		if (roles.stream().anyMatch(r -> r.permissionsAllTrackers("add_issues"))) {
+			return trackers;
+		}
+		Set<Long> ids = new HashSet<>();
+		roles.forEach(r -> ids.addAll(r.permissionsTrackerIds("add_issues")));
+		if (e.before != null && e.before.trackerId != null) {
+			ids.add(e.before.trackerId);
+		}
+		return trackers.stream().filter(t -> ids.contains(t.id())).toList();
+	}
+
+	/** Issue#new_statuses_allowed_to(user). */
+	private List<IssueStatus> newStatusesAllowed(Edit e) {
+		if (e.r.trackerId == null || e.r.projectId == null) {
+			return List.of();
+		}
+		Long initial = null;
+		if (!e.isNew()) {
+			if (!Objects.equals(e.r.trackerId, e.before.trackerId)) {
+				Long wasDefault = tracker(e.before.trackerId).map(Tracker::defaultStatusId).orElse(null);
+				if (Objects.equals(wasDefault, e.before.statusId)) {
+					initial = defaultStatus(e);
+				} else if (trackerStatusIds(e.r.trackerId).contains(e.before.statusId)) {
+					initial = e.before.statusId;
+				} else {
+					initial = defaultStatus(e);
+				}
+			} else {
+				initial = e.before.statusId;
+			}
+		}
+		Long initialAssignee = e.isNew() ? null
+				: !Objects.equals(e.r.assignedToId, e.before.assignedToId) ? e.before.assignedToId : e.r.assignedToId;
+		if (e.isNew()) {
+			initialAssignee = null; // assigned_to_id_was is nil for a new record
+		}
+		boolean assignee = initialAssignee != null && (initialAssignee == e.user.id() || groupIds(e.user.id()).contains(initialAssignee));
+		Set<Long> ids = new LinkedHashSet<>(workflow.transitions(initial, workflow.rolesForWorkflow(e.access, e.r.projectId),
+				e.r.trackerId, Objects.equals(e.r.authorId, e.user.id()), assignee));
+		if (!ids.isEmpty() && initial != null) {
+			ids.add(initial);
+		}
+		if (e.isNew() && ids.isEmpty()) {
+			Long d = defaultStatus(e);
+			if (d != null) {
+				ids.add(d);
+			}
+		}
+		List<IssueStatus> statuses = new ArrayList<>(Workflow.sorted(masters.statuses(), ids));
+		if (!e.isNew()) {
+			if (!closable(e.r)) {
+				statuses.removeIf(IssueStatus::isClosed);
+			}
+			if (!reopenable(e.r)) {
+				statuses.removeIf(x -> !x.isClosed());
+			}
+		}
+		return statuses;
+	}
+
+	/** The statuses the user may choose (the form). */
+	public List<IssueStatus> allowedStatuses(long issueId, UserAccount user) {
+		IssueRecord r = IssueRecord.load(db, issueId).orElseThrow(() -> new NotFoundException("issue " + issueId));
+		Edit e = new Edit(user, AccessControl.forUser(db, user), IssueSettings.of(settingsRepository));
+		e.before = r;
+		e.r = r.copy();
+		return newStatusesAllowed(e);
+	}
+
+	private boolean closable(IssueRecord r) {
+		if (r.id == null) {
+			return true;
+		}
+		if (!r.leaf() && db.queryOne(PreparedSql.of("select count(*) from issues i join issue_statuses s on s.id = i.status_id"
+				+ " where i.root_id = ? and i.lft > ? and i.rgt < ? and s.is_closed = ?", r.rootId, r.lft, r.rgt, false),
+				x -> x.getLong(1)).orElse(0L) > 0) {
+			return false;
+		}
+		return db.queryOne(PreparedSql.of("select count(*) from issue_relations ir join issues f on f.id = ir.issue_from_id"
+				+ " join issue_statuses s on s.id = f.status_id where ir.issue_to_id = ? and ir.relation_type = ? and s.is_closed = ?",
+				r.id, "blocks", false), x -> x.getLong(1)).orElse(0L) == 0;
+	}
+
+	private boolean reopenable(IssueRecord r) {
+		if (r.id == null || r.rootId == null) {
+			return true;
+		}
+		return db.queryOne(PreparedSql.of("select count(*) from issues i join issue_statuses s on s.id = i.status_id"
+				+ " where i.root_id = ? and i.lft < ? and i.rgt > ? and s.is_closed = ?", r.rootId, r.lft, r.rgt, true),
+				x -> x.getLong(1)).orElse(0L) == 0;
+	}
+
+	private List<Long> groupIds(long userId) {
+		return db.queryList(PreparedSql.of("select group_id from groups_users where user_id = ?", userId), r -> r.getLong(1));
+	}
+
+	// =========================================================================================
+	// custom fields
+	// =========================================================================================
+
+	private void loadCustomValues(Edit e) {
+		e.stored = new ArrayList<>(db.queryList(PreparedSql.of("select id, custom_field_id, `value` from custom_values"
+				+ " where customized_type = ? and customized_id = ? order by id", "Issue", e.r.id),
+				r -> new StoredCv(r.getLong(1), r.getLong(2), r.getString(3))));
+		e.cf = buildCustomFieldValues(e, false);
+	}
+
+	/**
+	 * {@code custom_field_values}: the available fields with their stored values; a field without a
+	 * row gets its default value when {@code set_custom_field_default?} (new issue, or project /
+	 * tracker changed), else nil.
+	 */
+	private Map<Long, Cf> buildCustomFieldValues(Edit e, boolean useDefault) {
+		Map<Long, Cf> out = new LinkedHashMap<>();
+		if (e.r.projectId == null || e.r.trackerId == null) {
+			return out;
+		}
+		for (CustomField f : masters.availableCustomFields(e.r.projectId, e.r.trackerId)) {
+			List<String> rows = e.stored.stream().filter(s -> s.fieldId() == f.id()).map(StoredCv::value).toList();
+			if (f.multiple()) {
+				List<String> values = new ArrayList<>(rows);
+				Cf cf = new Cf(f, values);
+				if (values.isEmpty()) {
+					values.add(useDefault ? f.defaultValue() : null);
+					cf.built = true;
+					cf.builtValue = values.get(0);
+				}
+				out.put(f.id(), cf);
+			} else {
+				Cf cf = new Cf(f, rows.isEmpty() ? (useDefault ? f.defaultValue() : null) : rows.get(0));
+				if (rows.isEmpty()) {
+					cf.built = true;
+					cf.builtValue = (String) cf.value;
+				}
+				out.put(f.id(), cf);
+			}
+		}
+		return out;
+	}
+
+	/** reassign_custom_field_values: keeps the values of the fields that stay available. */
+	private void reassignCustomFieldValues(Edit e) {
+		Map<Long, Object> keep = new LinkedHashMap<>();
+		e.cf.forEach((id, cf) -> keep.put(id, cf.value));
+		boolean useDefault = e.isNew() || (e.before != null && (!Objects.equals(e.before.projectId, e.r.projectId)
+				|| !Objects.equals(e.before.trackerId, e.r.trackerId)));
+		e.cf = buildCustomFieldValues(e, useDefault);
+		keep.forEach((id, v) -> {
+			Cf cf = e.cf.get(id);
+			if (cf != null) {
+				cf.value = normalizeCf(cf.field, v);
+			}
+		});
+	}
+
+	private static Map<Long, Object> snapshot(Map<Long, Cf> cf) {
+		Map<Long, Object> s = new LinkedHashMap<>();
+		cf.forEach((id, c) -> s.put(id, c.value instanceof List<?> l ? new ArrayList<>(l) : c.value));
+		return s;
+	}
+
+	/** editable_custom_field_values(user): visible to the user and not read-only by the workflow. */
+	private List<CustomField> editableCustomFields(Edit e, long userId) {
+		Set<String> readOnly = new HashSet<>();
+		rules(e, userId).forEach((k, v) -> {
+			if (Workflow.READONLY.equals(v)) {
+				readOnly.add(k);
+			}
+		});
+		AccessControl access = userId == e.user.id() ? e.access
+				: new UserRepository(db).findById(userId).map(u -> AccessControl.forUser(db, u)).orElse(e.access);
+		List<CustomField> out = new ArrayList<>();
+		for (Cf cf : e.cf.values()) {
+			if (masters.visibleBy(cf.field, e.r.projectId, access) && !readOnly.contains(String.valueOf(cf.field.id()))) {
+				out.add(cf.field);
+			}
+		}
+		return out;
+	}
+
+	/** CustomField#validate_custom_value, with the formats' rules. Returns a message key or null. */
+	private String validateCf(Cf cf, Object valueWas) {
+		CustomField f = cf.field;
+		List<String> values = new ArrayList<>();
+		if (cf.value instanceof List<?> l) {
+			l.forEach(x -> {
+				if (x != null && !String.valueOf(x).isEmpty()) {
+					values.add(String.valueOf(x));
+				}
+			});
+		} else if (cf.value != null && !String.valueOf(cf.value).isEmpty()) {
+			values.add(String.valueOf(cf.value));
+		}
+		String format = f.fieldFormat() == null ? "string" : f.fieldFormat();
+		String err = null;
+		switch (format) {
+		case "list" -> {
+			List<String> was = valueWas instanceof List<?> l ? l.stream().map(String::valueOf).toList()
+					: valueWas == null ? List.of() : List.of(String.valueOf(valueWas));
+			if (values.stream().anyMatch(v -> !was.contains(v) && !f.possibleValues().contains(v))) {
+				err = "error.inclusion";
+			}
+		}
+		case "bool" -> {
+			if (values.stream().anyMatch(v -> !v.equals("1") && !v.equals("0"))) {
+				err = "error.inclusion";
+			}
+		}
+		case "enumeration", "user", "version" -> {
+			Set<String> options = recordOptions(cf, format, valueWas);
+			if (values.stream().anyMatch(v -> !options.contains(v))) {
+				err = "error.inclusion";
+			}
+		}
+		default -> {
+			for (String v : values) {
+				err = validateSingle(f, format, v);
+				if (err != null) {
+					break;
+				}
+			}
+		}
+		}
+		if (err != null) {
+			return err;
+		}
+		if (cf.value instanceof List<?> l) {
+			if (!f.multiple()) {
+				return "error.invalid";
+			}
+			if (f.isRequired() && l.stream().noneMatch(x -> x != null && !String.valueOf(x).isBlank())) {
+				return "error.blank";
+			}
+		} else if (f.isRequired() && (cf.value == null || String.valueOf(cf.value).isBlank())) {
+			return "error.blank";
+		}
+		return null;
+	}
+
+	private static String validateSingle(CustomField f, String format, String v) {
+		if (!format.equals("date") && !format.equals("attachment")) {
+			// Unbounded (string, text, link, int, float, progressbar): regexp and lengths
+			if (f.regexp() != null && !f.regexp().isBlank()) {
+				try {
+					if (!Pattern.compile(f.regexp()).matcher(v).find()) {
+						return "error.invalid";
+					}
+				} catch (RuntimeException ex) {
+					return "error.invalid";
+				}
+			}
+			if (f.minLength() != null && v.length() < f.minLength()) {
+				return "error.tooShort";
+			}
+			if (f.maxLength() != null && f.maxLength() > 0 && v.length() > f.maxLength()) {
+				return "error.tooLong";
+			}
+		}
+		switch (format) {
+		case "int":
+			return v.strip().matches("[+-]?\\d+") ? null : "error.notANumber";
+		case "float":
+			return v.strip().matches("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?") ? null : "error.invalid";
+		case "progressbar":
+			if (!v.strip().matches("\\d*")) {
+				return "error.notANumber";
+			}
+			long n = rubyToI(v);
+			return n >= 0 && n <= 100 ? null : "error.invalid";
+		case "date":
+			try {
+				LocalDate.parse(v);
+				return v.matches("\\d{4}-\\d{2}-\\d{2}") ? null : "error.notADate";
+			} catch (DateTimeParseException ex) {
+				return "error.notADate";
+			}
+		default:
+			return null;
+		}
+	}
+
+	/** RecordList#possible_custom_value_options: active enumerations, project users, shared versions; plus the previous values. */
+	private Set<String> recordOptions(Cf cf, String format, Object valueWas) {
+		Set<String> ids = new HashSet<>();
+		CustomField f = cf.field;
+		switch (format) {
+		case "enumeration" -> ids.addAll(db.queryList(PreparedSql.of("select id from custom_field_enumerations where custom_field_id = ?"
+				+ " and active = ?", f.id(), true), r -> String.valueOf(r.getLong(1))));
+		case "user" -> {
+			List<String> roles = stringList(f.formatStore().get("user_role"));
+			String extra = roles.isEmpty() ? "" : " and m.id in (select mr.member_id from member_roles mr where mr.role_id in ("
+					+ String.join(",", roles.stream().map(x -> String.valueOf(rubyToI(x))).toList()) + "))";
+			ids.addAll(db.queryList(PreparedSql.of("select distinct u.id from users u join members m on m.user_id = u.id"
+					+ " where m.project_id = ? and u.type in (?, ?) and u.status = ?" + extra, currentProject(cf), "User", "AnonymousUser", 1),
+					r -> String.valueOf(r.getLong(1))));
+		}
+		case "version" -> {
+			List<String> statuses = stringList(f.formatStore().get("version_status"));
+			for (Version v : masters.sharedVersions(currentProject(cf))) {
+				if (statuses.isEmpty() || statuses.contains(v.status())) {
+					ids.add(String.valueOf(v.id()));
+				}
+			}
+		}
+		default -> {
+		}
+		}
+		if (valueWas instanceof List<?> l) {
+			l.forEach(x -> {
+				if (x != null) {
+					ids.add(String.valueOf(x));
+				}
+			});
+		} else if (valueWas != null) {
+			ids.add(String.valueOf(valueWas));
+		}
+		return ids;
+	}
+
+	private long currentProjectId;
+
+	private long currentProject(Cf cf) {
+		return currentProjectId;
+	}
+
+	private static List<String> stringList(Object v) {
+		List<String> out = new ArrayList<>();
+		if (v instanceof Collection<?> c) {
+			c.forEach(x -> {
+				if (x != null && !String.valueOf(x).isBlank()) {
+					out.add(String.valueOf(x));
+				}
+			});
+		}
+		return out;
+	}
+
+	// =========================================================================================
+	// validation
+	// =========================================================================================
+
+	private void beforeValidation(Edit e) {
+		if (e.isNew()) {
+			defaultAssign(e);
+			if (e.cfChanged) {
+				Set<Long> editable = new HashSet<>();
+				editableCustomFields(e, e.r.authorId).forEach(f -> editable.add(f.id()));
+				e.cf.values().forEach(cf -> {
+					if (!editable.contains(cf.field.id())) {
+						cf.value = cf.field.defaultValue();
+					}
+				});
+			}
+		}
+		// clear_disabled_fields
+		for (String f : disabledCoreFields(e)) {
+			switch (f) {
+			case "assigned_to_id" -> e.r.assignedToId = null;
+			case "category_id" -> e.r.categoryId = null;
+			case "fixed_version_id" -> e.r.fixedVersionId = null;
+			case "parent_issue_id" -> {
+				e.parentAssigned = true;
+				e.parentIssueId = null;
+				e.invalidParent = null;
+			}
+			case "start_date" -> e.r.startDate = null;
+			case "due_date" -> e.r.dueDate = null;
+			case "estimated_hours" -> e.r.estimatedHours = null;
+			case "done_ratio" -> e.r.doneRatio = null;
+			case "description" -> e.r.description = null;
+			case "priority_id" -> e.r.priorityId = null;
+			default -> {
+			}
+			}
+		}
+		if (e.r.trackerId != null) {
+			if (e.r.priorityId == null) {
+				e.r.priorityId = masters.defaultPriority().map(p -> p.id())
+						.orElse(masters.priorities().stream().filter(p -> p.active()).map(p -> p.id()).findFirst().orElse(null));
+			}
+			if (e.r.doneRatio == null) {
+				e.r.doneRatio = 0;
+			}
+		}
+	}
+
+	/** Issue#default_assign: the category's assignee, else the project's default assignee (when assignable). */
+	private void defaultAssign(Edit e) {
+		if (e.r.assignedToId != null) {
+			return;
+		}
+		Long categoryAssignee = e.r.categoryId == null ? null
+				: masters.categories(e.r.projectId).stream().filter(c -> c.id() == e.r.categoryId).map(c -> c.assignedToId())
+						.filter(Objects::nonNull).findFirst().orElse(null);
+		Set<Long> assignable = assignableUsers(e);
+		if (categoryAssignee != null && assignable.contains(categoryAssignee)) {
+			e.r.assignedToId = categoryAssignee;
+			return;
+		}
+		Long projectDefault = db.queryOne(PreparedSql.of("select default_assigned_to_id from projects where id = ?", e.r.projectId),
+				r -> r.getNullableLong(1)).orElse(null);
+		if (projectDefault != null && assignable.contains(projectDefault)) {
+			e.r.assignedToId = projectDefault;
+		}
+	}
+
+	/** Issue#assignable_users: active members with an assignable role that sees the tracker, the author, the previous assignee. */
+	private Set<Long> assignableUsers(Edit e) {
+		Set<Long> ids = new LinkedHashSet<>();
+		if (e.r.projectId == null) {
+			return ids;
+		}
+		List<String> types = e.st.groupAssignment() ? List.of("User", "Group") : List.of("User");
+		List<Long> roleIds = new ArrayList<>();
+		if (e.r.trackerId != null) {
+			for (Role role : new org.tamacat.tickets.permission.RoleRepository(db).findAll().values()) {
+				if (role.permissionsAllTrackers("view_issues") || role.hasPermission("view_issues")
+						&& role.permissionsTrackerIds("view_issues").contains(e.r.trackerId)) {
+					roleIds.add(role.id());
+				}
+			}
+		}
+		SqlFragment where = SqlFragment.join("AND", List.of(
+				SqlFragment.of("u.status = ? AND m.project_id = ? AND r.assignable = ?", 1, e.r.projectId, true),
+				(types.size() == 2 ? SqlFragment.of("u.type IN (?, ?)", "User", "Group") : SqlFragment.of("u.type = ?", "User")),
+				e.r.trackerId == null ? SqlFragment.of("1=1") : SqlFragment.in("r.id", roleIds.isEmpty() ? List.of(-1L) : roleIds)));
+		ids.addAll(db.queryList(where.toSql("select distinct u.id from users u join members m on m.user_id = u.id"
+				+ " join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id where"), r -> r.getLong(1)));
+		if (e.r.authorId != null && db.queryOne(PreparedSql.of("select status from users where id = ? and type = ?", e.r.authorId, "User"),
+				r -> r.getInt(1)).orElse(0) == 1) {
+			ids.add(e.r.authorId);
+		}
+		Long was = e.before == null ? null : e.before.assignedToId;
+		if (was != null && db.queryOne(PreparedSql.of("select id from users where id = ?", was), r -> r.getLong(1)).isPresent()) {
+			ids.add(was);
+		}
+		return ids;
+	}
+
+	private void validate(Edit e) {
+		ValidationException.Collector c = e.errors;
+		IssueRecord r = e.r;
+		boolean isNew = e.isNew();
+		if (r.subject == null || r.subject.isBlank()) {
+			c.add("subject", "error.blank");
+		} else if (r.subject.codePointCount(0, r.subject.length()) > 255) {
+			c.add("subject", "error.tooLong");
+		}
+		if (r.projectId == null) {
+			c.add("project_id", "error.blank");
+		}
+		if (r.trackerId == null) {
+			c.add("tracker_id", "error.blank");
+		}
+		if ((isNew || !Objects.equals(r.priorityId, e.before.priorityId)) && (r.priorityId == null
+				|| masters.priorities().stream().noneMatch(p -> p.id() == r.priorityId))) {
+			c.add("priority_id", "error.blank");
+		}
+		if ((isNew || !Objects.equals(r.statusId, e.before.statusId)) && (r.statusId == null || status(r.statusId) == null)) {
+			c.add("status_id", "error.blank");
+		}
+		if (r.doneRatio == null || r.doneRatio < 0 || r.doneRatio > 100) {
+			c.add("done_ratio", "error.inclusion");
+		}
+		if (e.invalidEstimated != null || (r.estimatedHours != null && r.estimatedHours < 0)) {
+			c.add("estimated_hours", "error.invalid");
+		}
+		e.invalidDates.keySet().forEach(f -> c.add(f, "error.notADate"));
+		// validate_issue
+		boolean datesChanged = isNew || !Objects.equals(r.startDate, e.before.startDate) || !Objects.equals(r.dueDate, e.before.dueDate);
+		if (r.dueDate != null && r.startDate != null && datesChanged && r.dueDate.isBefore(r.startDate)) {
+			c.add("due_date", "error.greaterThanStartDate");
+		}
+		if (r.startDate != null && (isNew || !Objects.equals(r.startDate, e.before.startDate))) {
+			LocalDate soonest = soonestStart(db, e, r);
+			if (soonest != null && r.startDate.isBefore(soonest)) {
+				c.add("start_date", "error.earlierThanMinimumStartDate");
+			}
+		}
+		if (r.projectId != null && r.fixedVersionId != null) {
+			Optional<Version> v = versionById(r.fixedVersionId);
+			if (v.isEmpty() || !assignableVersions(e).contains(r.fixedVersionId)) {
+				c.add("fixed_version_id", "error.inclusion");
+			} else if (reopening(e) && "closed".equals(v.get().status())) {
+				c.add("base", "error.issue.reopenOnClosedVersion");
+			}
+		}
+		if (r.projectId != null && r.categoryId != null && masters.categories(r.projectId).stream().noneMatch(x -> x.id() == r.categoryId)) {
+			c.add("category_id", "error.inclusion");
+		}
+		if (r.projectId != null && r.trackerId != null && (isNew || !Objects.equals(r.trackerId, e.before.trackerId))
+				&& masters.trackers(r.projectId).stream().noneMatch(t -> t.id() == r.trackerId)) {
+			c.add("tracker_id", "error.inclusion");
+		}
+		if (r.projectId != null && r.assignedToId != null && (isNew || !Objects.equals(r.assignedToId, e.before.assignedToId))
+				&& !assignableUsers(e).contains(r.assignedToId)) {
+			c.add("assigned_to_id", "error.invalid");
+		}
+		validateParent(e);
+		validateRequired(e);
+		// custom values (editable ones only)
+		if (isNew || e.cfChanged) {
+			long userId = isNew ? r.authorId : e.journalUserId;
+			currentProjectId = r.projectId;
+			Set<Long> editable = new HashSet<>();
+			editableCustomFields(e, userId).forEach(f -> editable.add(f.id()));
+			for (Cf cf : e.cf.values()) {
+				if (editable.contains(cf.field.id())) {
+					String err = validateCf(cf, e.cfBefore == null ? null : e.cfBefore.get(cf.field.id()));
+					if (err != null) {
+						c.add("custom_field_values." + cf.field.id(), err);
+					}
+				}
+			}
+		}
+		c.throwIfAny();
+	}
+
+	private void validateParent(Edit e) {
+		if (e.invalidParent != null && !e.invalidParent.isEmpty()) {
+			e.errors.add("parent_issue_id", "error.invalid");
+			return;
+		}
+		if (!e.parentAssigned || e.parentIssueId == null) {
+			return;
+		}
+		IssueRecord parent = IssueRecord.load(db, e.parentIssueId).orElse(null);
+		if (parent == null) {
+			e.errors.add("parent_issue_id", "error.invalid");
+			return;
+		}
+		if (!validParentProject(e, parent)) {
+			e.errors.add("parent_issue_id", "error.invalid");
+		} else if (!isClosed(e.r.statusId) && isClosed(parent.statusId)) {
+			e.errors.add("base", "error.issue.openIssueWithClosedParent");
+		} else if (!e.isNew() && !Objects.equals(parent.id, e.before.parentId)) {
+			// move_possible?: not into its own subtree
+			if (Objects.equals(parent.rootId, e.r.rootId) && parent.lft != null && e.r.lft != null && e.r.lft <= parent.lft
+					&& parent.rgt <= e.r.rgt) {
+				e.errors.add("parent_issue_id", "error.invalid");
+			}
+		}
+	}
+
+	private boolean validParentProject(Edit e, IssueRecord parent) {
+		if (Objects.equals(parent.projectId, e.r.projectId)) {
+			return true;
+		}
+		record P(long id, long lft, long rgt, Long parentId) {
+		}
+		java.util.function.Function<Long, P> load = id -> db.queryOne(PreparedSql.of("select id, lft, rgt, parent_id from projects"
+				+ " where id = ?", id), x -> new P(x.getLong(1), x.getLong(2), x.getLong(3), x.getNullableLong(4))).orElseThrow();
+		P pp = load.apply(parent.projectId);
+		P ip = load.apply(e.r.projectId);
+		return switch (e.st.crossProjectSubtasks()) {
+		case "system" -> true;
+		case "tree" -> rootOf(pp.lft(), pp.rgt()) == rootOf(ip.lft(), ip.rgt());
+		case "hierarchy" -> (pp.lft() <= ip.lft() && ip.rgt() <= pp.rgt()) || (pp.lft() > ip.lft() && pp.rgt() < ip.rgt());
+		case "descendants" -> pp.lft() <= ip.lft() && ip.rgt() <= pp.rgt();
+		default -> false;
+		};
+	}
+
+	private long rootOf(long lft, long rgt) {
+		return db.queryOne(PreparedSql.of("select id from projects where parent_id is null and lft <= ? and rgt >= ?", lft, rgt),
+				r -> r.getLong(1)).orElse(-1L);
+	}
+
+	/** validate_required_fields: for the author (new) or the journal's user. */
+	private void validateRequired(Edit e) {
+		long userId = e.isNew() ? e.r.authorId : e.journalUserId;
+		List<String> disabled = disabledCoreFields(e);
+		rules(e, userId).forEach((attr, rule) -> {
+			if (!Workflow.REQUIRED.equals(rule)) {
+				return;
+			}
+			if (attr.matches("\\d+")) {
+				Cf cf = e.cf.get(Long.parseLong(attr));
+				if (cf != null) {
+					boolean blank = cf.value instanceof List<?> l ? l.stream().noneMatch(x -> x != null && !String.valueOf(x).isBlank())
+							: cf.value == null || String.valueOf(cf.value).isBlank();
+					if (blank) {
+						e.errors.add("custom_field_values." + attr, "error.blank");
+					}
+				}
+				return;
+			}
+			if (disabled.contains(attr)) {
+				return;
+			}
+			Object v;
+			switch (attr) {
+			case "parent_issue_id" -> v = e.parentAssigned ? e.parentIssueId : e.r.parentId;
+			case "tracker_id", "project_id", "subject", "description", "due_date", "category_id", "status_id", "assigned_to_id",
+					"priority_id", "fixed_version_id", "author_id", "start_date", "done_ratio", "estimated_hours", "is_private" -> v = e.r
+							.get(attr);
+			default -> {
+				return; // respond_to? false
+			}
+			}
+			if (IssueRecord.blank(v)) {
+				if (attr.equals("category_id") && masters.categories(e.r.projectId).isEmpty()) {
+					return;
+				}
+				if (attr.equals("fixed_version_id") && assignableVersions(e).isEmpty()) {
+					return;
+				}
+				e.errors.add(attr, "error.blank");
+			}
+		});
+	}
+
+	/** Issue#assignable_versions. */
+	private Set<Long> assignableVersions(Edit e) {
+		Set<Long> ids = new LinkedHashSet<>();
+		masters.sharedVersions(e.r.projectId).stream().filter(v -> "open".equals(v.status())).forEach(v -> ids.add(v.id()));
+		if (e.r.fixedVersionId != null && e.before != null && Objects.equals(e.r.fixedVersionId, e.before.fixedVersionId)) {
+			if (!Objects.equals(e.r.projectId, e.before.projectId)) {
+				if (masters.sharedVersions(e.r.projectId).stream().anyMatch(v -> v.id() == e.r.fixedVersionId)) {
+					ids.add(e.r.fixedVersionId);
+				}
+			} else {
+				ids.add(e.r.fixedVersionId);
+			}
+		}
+		return ids;
+	}
+
+	private Optional<Version> versionById(long id) {
+		return db.queryOne(PreparedSql.of("select id, project_id, status from versions where id = ?", id),
+				r -> new Version(r.getLong(1), r.getLong(2), null, null, null, null, null, null, r.getString(3), null));
+	}
+
+	private IssueStatus status(Long id) {
+		return id == null ? null : masters.statuses().stream().filter(s -> s.id() == id).findFirst().orElse(null);
+	}
+
+	private boolean isClosed(Long statusId) {
+		IssueStatus s = status(statusId);
+		return s != null && s.isClosed();
+	}
+
+	private boolean reopening(Edit e) {
+		return !e.isNew() && !Objects.equals(e.r.statusId, e.before.statusId) && !isClosed(e.r.statusId) && isClosed(e.before.statusId);
+	}
+
+	private boolean closing(IssueRecord r, IssueRecord before) {
+		if (before == null) {
+			return isClosed(r.statusId);
+		}
+		return !Objects.equals(r.statusId, before.statusId) && isClosed(r.statusId) && !isClosed(before.statusId);
+	}
+
+	/** Issue#soonest_start: the precedes relations and, with derived dates, the parent's soonest start. */
+	private LocalDate soonestStart(SqlOperations q, Edit e, IssueRecord r) {
+		DateCalc calc = new DateCalc(e.st.nonWorkingDays());
+		LocalDate max = null;
+		if (r.id != null) {
+			for (Object[] rel : q.queryList(PreparedSql.of("select f.start_date, f.due_date, ir.delay from issue_relations ir"
+					+ " join issues f on f.id = ir.issue_from_id where ir.issue_to_id = ? and ir.relation_type = ?", r.id, "precedes"),
+					x -> new Object[] { x.getLocalDate(1), x.getLocalDate(2), x.getNullableInt(3) })) {
+				LocalDate base = rel[1] != null ? (LocalDate) rel[1] : (LocalDate) rel[0];
+				if (rel[2] != null && base != null) {
+					LocalDate d = calc.addWorkingDays(base, 1 + (Integer) rel[2]);
+					max = max == null || d.isAfter(max) ? d : max;
+				}
+			}
+		}
+		Long parentId = e != null && e.parentAssigned && r == e.r ? e.parentIssueId : r.parentId;
+		if (parentId != null && e.st.datesDerived()) {
+			IssueRecord p = IssueRecord.load(q, parentId).orElse(null);
+			if (p != null) {
+				LocalDate d = soonestStart(q, e, p);
+				if (d != null && (max == null || d.isAfter(max))) {
+					max = d;
+				}
+			}
+		}
+		return max;
+	}
+
+	// =========================================================================================
+	// saving
+	// =========================================================================================
+
+	private Saved save(Edit e) {
+		beforeValidation(e);
+		validate(e);
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		AfterCommit after = db.inTransaction(tx -> {
+			AfterCommit a = new AfterCommit();
+			saveInTx(tx, e, now, a);
+			return a;
+		});
+		// after_commit callbacks: the parents' "subtask" journals, then the automatic watchers
+		for (long[] childJournal : after.parentJournals) {
+			db.inTransaction(tx -> {
+				addChildJournal(tx, e, childJournal[0], childJournal[1] == 0 ? null : childJournal[1],
+						childJournal[2] == 0 ? null : childJournal[2], now);
+				return null;
+			});
+		}
+		if (e.isNew()) {
+			db.inTransaction(tx -> {
+				addAutoWatchers(tx, e);
+				return null;
+			});
+		}
+		return new Saved(e.r.id, e.r.lockVersion, after.journalId);
+	}
+
+	private static final class AfterCommit {
+		final List<long[]> parentJournals = new ArrayList<>(); // child id, old parent, new parent
+		Long journalId;
+	}
+
+	private void saveInTx(SqlOperations tx, Edit e, Instant now, AfterCommit after) {
+		IssueRecord r = e.r;
+		IssueRecord before = e.before;
+		// before_save: set_parent_id, close_duplicates, done ratio from status, updated_on, closed_on
+		if (e.parentAssigned) {
+			r.parentId = e.parentIssueId;
+		}
+		if (e.st.closeDuplicates() && closing(r, before) && r.id != null) {
+			closeDuplicates(tx, e, now);
+		}
+		if (e.st.doneRatioFromStatus()) {
+			IssueStatus s = status(r.statusId);
+			if (s != null && s.defaultDoneRatio() != null) {
+				r.doneRatio = s.defaultDoneRatio();
+			}
+		}
+		boolean journalNotEmpty = e.journal && e.notes != null && !e.notes.isBlank();
+		if (before == null || r.changed(before) || journalNotEmpty) {
+			r.updatedOn = now;
+			if (before == null) {
+				r.createdOn = now;
+			}
+		}
+		if (closing(r, before)) {
+			r.closedOn = r.updatedOn;
+		}
+		boolean parentChanged = before == null ? r.parentId != null : !Objects.equals(r.parentId, before.parentId);
+		if (before == null) {
+			if (r.parentId != null) {
+				addToNestedSet(tx, r);
+			}
+			r.lockVersion = 0;
+			r.id = insertIssue(tx, r);
+			if (r.parentId == null) {
+				r.rootId = r.id;
+				r.lft = 1;
+				r.rgt = 2;
+				// add_as_root: update_all with a Hash also increments the lock version (Rails optimistic locking)
+				r.lockVersion = 1;
+				tx.update(PreparedSql.of("update issues set root_id = ?, lft = ?, rgt = ?, lock_version = lock_version + 1 where id = ?",
+						r.rootId, r.lft, r.rgt, r.id));
+			}
+			for (Long w : e.watcherIds) {
+				tx.insertAndGetKey(PreparedSql.of("insert into watchers (watchable_type, watchable_id, user_id) values (?, ?, ?)", "Issue",
+						r.id, w));
+			}
+		} else {
+			if (parentChanged) {
+				handleParentChange(tx, r, before);
+			}
+			boolean issueChanged = r.changed(before) || !Objects.equals(r.rootId, before.rootId);
+			if (issueChanged) {
+				updateIssue(tx, r, before);
+			}
+		}
+		// after_save: custom values, following issues, nested set, parent, journal
+		boolean cvChanged = saveCustomValues(tx, e);
+		if (before != null && cvChanged && !r.changed(before)) {
+			// touch: updated_on and the lock version
+			r.updatedOn = now;
+			r.lockVersion = r.lockVersion + 1;
+			tx.update(PreparedSql.of("update issues set updated_on = ?, lock_version = ? where id = ?", now, r.lockVersion, r.id));
+		}
+		if (before != null && (!Objects.equals(r.startDate, before.startDate) || !Objects.equals(r.dueDate, before.dueDate))) {
+			rescheduleFollowing(tx, e, r, now);
+		}
+		if (before != null && parentChanged && before.parentId != null) {
+			recalculate(tx, e, before.parentId, now);
+		}
+		if (r.parentId != null) {
+			recalculate(tx, e, r.parentId, now);
+		}
+		if (e.journal) {
+			after.journalId = saveJournal(tx, e, now);
+		}
+		if (parentChanged) {
+			after.parentJournals.add(new long[] { r.id, before == null || before.parentId == null ? 0 : before.parentId,
+					r.parentId == null ? 0 : r.parentId });
+		}
+	}
+
+	private long insertIssue(SqlOperations tx, IssueRecord r) {
+		return tx.insertAndGetKey(PreparedSql.of("insert into issues (tracker_id, project_id, subject, description, due_date, category_id,"
+				+ " status_id, assigned_to_id, priority_id, fixed_version_id, author_id, lock_version, created_on, updated_on, start_date,"
+				+ " done_ratio, estimated_hours, parent_id, root_id, lft, rgt, is_private, closed_on)"
+				+ " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				r.trackerId, r.projectId, r.subject, str(r.description), date(r.dueDate), num(r.categoryId), r.statusId,
+				num(r.assignedToId), r.priorityId, num(r.fixedVersionId), r.authorId, r.lockVersion, r.createdOn, r.updatedOn,
+				date(r.startDate), r.doneRatio, dbl(r.estimatedHours), num(r.parentId), num(r.rootId), integer(r.lft),
+				integer(r.rgt), r.isPrivate, time(r.closedOn)));
+	}
+
+	/** An UPDATE of the whole row with the next lock version, guarded by the one read. */
+	private void updateIssue(SqlOperations tx, IssueRecord r, IssueRecord before) {
+		int next = before.lockVersion + 1;
+		int n = tx.update(PreparedSql.of("update issues set tracker_id = ?, project_id = ?, subject = ?, description = ?, due_date = ?,"
+				+ " category_id = ?, status_id = ?, assigned_to_id = ?, priority_id = ?, fixed_version_id = ?, author_id = ?,"
+				+ " lock_version = ?, updated_on = ?, start_date = ?, done_ratio = ?, estimated_hours = ?, parent_id = ?, root_id = ?,"
+				+ " lft = ?, rgt = ?, is_private = ?, closed_on = ? where id = ? and lock_version = ?",
+				r.trackerId, r.projectId, r.subject, str(r.description), date(r.dueDate), num(r.categoryId), r.statusId,
+				num(r.assignedToId), r.priorityId, num(r.fixedVersionId), r.authorId, next, time(r.updatedOn), date(r.startDate),
+				r.doneRatio, dbl(r.estimatedHours), num(r.parentId), num(r.rootId), integer(r.lft), integer(r.rgt), r.isPrivate,
+				time(r.closedOn), r.id, before.lockVersion));
+		if (n == 0) {
+			throw new ConflictException("error.issue.stale");
+		}
+		r.lockVersion = next;
+	}
+
+	// ---- nested set (Redmine::NestedSet::IssueNestedSet) ---------------------------------------
+
+	private int[] nested(SqlOperations tx, long id) {
+		return tx.queryOne(PreparedSql.of("select root_id, lft, rgt from issues where id = ?", id),
+				x -> new int[] { x.getInt(1), x.getInt(2), x.getInt(3) }).orElseThrow();
+	}
+
+	private int targetLft(SqlOperations tx, long rootId, Long parentId, Long id) {
+		PreparedSql sql = PreparedSql.of("select max(rgt) from issues where root_id = ? and parent_id " + (parentId == null ? "is null"
+				: "= " + parentId), rootId);
+		if (id != null) {
+			sql = sql.append("and id < ?", id);
+		}
+		Integer maxRgt = tx.queryOne(sql, x -> x.getNullableInt(1)).orElse(null);
+		if (maxRgt != null) {
+			return maxRgt + 1;
+		}
+		if (parentId != null) {
+			return nested(tx, parentId)[1] + 1;
+		}
+		return 1;
+	}
+
+	private void addToNestedSet(SqlOperations tx, IssueRecord r) {
+		int[] p = nested(tx, r.parentId);
+		r.rootId = (long) p[0];
+		r.lft = targetLft(tx, r.rootId, r.parentId, null);
+		r.rgt = r.lft + 1;
+		tx.update(PreparedSql.of("update issues set lft = case when lft >= ? then lft + 2 else lft end,"
+				+ " rgt = case when rgt >= ? then rgt + 2 else rgt end where root_id = ? and (lft >= ? or rgt >= ?)",
+				r.lft, r.lft, r.rootId, r.lft, r.lft));
+	}
+
+	private void handleParentChange(SqlOperations tx, IssueRecord r, IssueRecord before) {
+		int[] cur = nested(tx, r.id);
+		r.rootId = (long) cur[0];
+		r.lft = cur[1];
+		r.rgt = cur[2];
+		if (before.parentId != null) {
+			// remove_from_nested_set
+			int shift = r.lft - 1;
+			tx.update(PreparedSql.of("update issues set root_id = ?, lft = lft - ?, rgt = rgt - ? where root_id = ? and lft >= ? and rgt <= ?",
+					r.id, shift, shift, r.rootId, r.lft, r.rgt));
+			int width = r.rgt - r.lft + 1;
+			tx.update(PreparedSql.of("update issues set lft = case when lft >= ? then lft - ? else lft end,"
+					+ " rgt = case when rgt >= ? then rgt - ? else rgt end where root_id = ?", r.lft, width, r.lft, width, r.rootId));
+			r.rootId = r.id;
+			r.rgt = r.rgt - r.lft + 1;
+			r.lft = 1;
+		}
+		if (r.parentId != null) {
+			// move_to_nested_set
+			long previousRoot = r.rootId;
+			int[] p = nested(tx, r.parentId);
+			r.rootId = (long) p[0];
+			int lftAfter = targetLft(tx, r.rootId, r.parentId, r.id);
+			int width = r.rgt - r.lft + 1;
+			tx.update(PreparedSql.of("update issues set lft = case when lft >= ? then lft + ? else lft end,"
+					+ " rgt = case when rgt >= ? then rgt + ? else rgt end where root_id = ?", lftAfter, width, lftAfter, width, p[0]));
+			int shift = lftAfter - r.lft;
+			tx.update(PreparedSql.of("update issues set root_id = ?, lft = lft + ?, rgt = rgt + ? where root_id = ?", p[0], shift, shift,
+					previousRoot));
+			r.rgt = r.rgt - r.lft + lftAfter;
+			r.lft = lftAfter;
+		}
+		int[] now = nested(tx, r.id);
+		r.rootId = (long) now[0];
+		r.lft = now[1];
+		r.rgt = now[2];
+		// the issue's own UPDATE writes these again; keep the read values in "before" so the row counts as changed
+	}
+
+	// ---- custom values (acts_as_customizable#save_custom_field_values) -----------------------
+
+	/** Saves the values; true when a row was inserted, updated or deleted. */
+	private boolean saveCustomValues(SqlOperations tx, Edit e) {
+		List<StoredCv> existing = e.isNew() ? new ArrayList<>() : new ArrayList<>(e.stored);
+		boolean inserted = false;
+		// the CustomValues built for fields without rows are saved first (has_many autosave)
+		for (Cf cf : e.cf.values()) {
+			if (cf.built && existing.stream().noneMatch(x -> x.fieldId() == cf.field.id())) {
+				long id = tx.insertAndGetKey(PreparedSql.of("insert into custom_values (customized_type, customized_id, custom_field_id,"
+						+ " `value`) values (?, ?, ?, ?)", "Issue", e.r.id, cf.field.id(),
+						cf.builtValue == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : cf.builtValue));
+				existing.add(new StoredCv(id, cf.field.id(), cf.builtValue));
+				inserted = true;
+			}
+		}
+		List<Object[]> target = new ArrayList<>(); // [StoredCv or null, fieldId, value]
+		Set<Long> used = new HashSet<>();
+		for (Cf cf : e.cf.values()) {
+			if (cf.value instanceof List<?> l) {
+				for (Object v : l) {
+					String s = v == null ? null : String.valueOf(v);
+					StoredCv match = existing.stream().filter(x -> x.fieldId() == cf.field.id() && !used.contains(x.id())
+							&& Objects.equals(x.value(), s)).findFirst().orElse(null);
+					if (match != null) {
+						used.add(match.id());
+					}
+					target.add(new Object[] { match, cf.field.id(), s });
+				}
+			} else {
+				StoredCv match = existing.stream().filter(x -> x.fieldId() == cf.field.id()).findFirst().orElse(null);
+				if (match != null) {
+					used.add(match.id());
+				}
+				target.add(new Object[] { match, cf.field.id(), cf.value == null ? null : String.valueOf(cf.value) });
+			}
+		}
+		boolean changed = inserted;
+		for (StoredCv s : existing) {
+			if (!used.contains(s.id())) {
+				tx.update(PreparedSql.of("delete from custom_values where id = ?", s.id()));
+				changed = true;
+			}
+		}
+		List<StoredCv> now = new ArrayList<>();
+		for (Object[] t : target) {
+			StoredCv s = (StoredCv) t[0];
+			String v = (String) t[2];
+			if (s == null) {
+				long id = tx.insertAndGetKey(PreparedSql.of("insert into custom_values (customized_type, customized_id, custom_field_id,"
+						+ " `value`) values (?, ?, ?, ?)", "Issue", e.r.id, t[1], v == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : v));
+				now.add(new StoredCv(id, (Long) t[1], v));
+				changed = true;
+			} else {
+				if (!Objects.equals(s.value(), v)) {
+					tx.update(PreparedSql.of("update custom_values set `value` = ? where id = ?",
+							v == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : v, s.id()));
+					changed = true;
+				}
+				now.add(new StoredCv(s.id(), s.fieldId(), v));
+			}
+		}
+		e.stored = now;
+		return changed;
+	}
+
+	// ---- journal ---------------------------------------------------------------------------
+
+	/** Journal#save: the changes as details; nothing when no notes and no changes. Returns the journal id. */
+	private Long saveJournal(SqlOperations tx, Edit e, Instant now) {
+		List<String[]> details = new ArrayList<>(); // property, prop_key, old, new
+		List<String> disabled = disabledCoreFields(e);
+		for (String attr : IssueRecord.JOURNALIZED) {
+			if (disabled.contains(attr)) {
+				continue;
+			}
+			Object b = e.before.get(attr);
+			Object a = e.r.get(attr);
+			if (Objects.equals(b, a) || (IssueRecord.blank(b) && IssueRecord.blank(a))) {
+				continue;
+			}
+			details.add(new String[] { "attr", attr, IssueRecord.journalValue(b), IssueRecord.journalValue(a) });
+		}
+		Map<Long, Object> after = new LinkedHashMap<>();
+		e.cfBefore.keySet().forEach(k -> after.put(k, null));
+		e.cf.forEach((k, cf) -> after.put(k, cf.value));
+		after.forEach((id, a) -> {
+			Object b = e.cfBefore.get(id);
+			if (Objects.equals(b, a) || (blankCf(b) && blankCf(a))) {
+				return;
+			}
+			if (b instanceof List<?> || a instanceof List<?>) {
+				List<String> bl = asList(b);
+				List<String> al = asList(a);
+				bl.stream().filter(x -> !al.contains(x)).filter(x -> x != null && !x.isBlank()).distinct()
+						.forEach(x -> details.add(new String[] { "cf", String.valueOf(id), x, null }));
+				al.stream().filter(x -> !bl.contains(x)).filter(x -> x != null && !x.isBlank()).distinct()
+						.forEach(x -> details.add(new String[] { "cf", String.valueOf(id), null, x }));
+			} else {
+				details.add(new String[] { "cf", String.valueOf(id), b == null ? null : String.valueOf(b), a == null ? null : String.valueOf(a) });
+			}
+		});
+		String notes = e.notes;
+		boolean notesPresent = notes != null && !notes.isBlank();
+		if (!notesPresent && details.isEmpty()) {
+			return null;
+		}
+		boolean privateNotes = e.privateNotes;
+		Long detailsJournal = null;
+		if (privateNotes) {
+			if (notesPresent) {
+				if (!details.isEmpty()) {
+					// split: the changes in a public journal, the private notes in another
+					detailsJournal = insertJournal(tx, e, null, false, now);
+					insertDetails(tx, detailsJournal, details);
+					details.clear();
+				}
+			} else {
+				privateNotes = false;
+			}
+		}
+		long journalId = insertJournal(tx, e, notes, privateNotes, now);
+		insertDetails(tx, journalId, details);
+		return journalId;
+	}
+
+	private long insertJournal(SqlOperations tx, Edit e, String notes, boolean privateNotes, Instant now) {
+		journalAutoWatchers(tx, e.r.id, e.journalUserId, e.r.assignedToId, e.r.projectId);
+		return tx.insertAndGetKey(PreparedSql.of("insert into journals (journalized_id, journalized_type, user_id, notes, created_on,"
+				+ " updated_on, private_notes) values (?, ?, ?, ?, ?, ?, ?)", e.r.id, "Issue", e.journalUserId,
+				notes == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : notes, now, now, privateNotes));
+	}
+
+	private static void insertDetails(SqlOperations tx, long journalId, List<String[]> details) {
+		for (String[] d : details) {
+			tx.insertAndGetKey(PreparedSql.of("insert into journal_details (journal_id, property, prop_key, old_value, `value`)"
+					+ " values (?, ?, ?, ?, ?)", journalId, d[0], d[1], d[2] == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : d[2],
+					d[3] == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : d[3]));
+		}
+	}
+
+	private static boolean blankCf(Object v) {
+		if (v == null) {
+			return true;
+		}
+		if (v instanceof List<?> l) {
+			return l.isEmpty();
+		}
+		return String.valueOf(v).isBlank();
+	}
+
+	private static List<String> asList(Object v) {
+		if (v instanceof List<?> l) {
+			List<String> out = new ArrayList<>();
+			l.forEach(x -> out.add(x == null ? null : String.valueOf(x)));
+			return out;
+		}
+		List<String> out = new ArrayList<>();
+		out.add(v == null ? null : String.valueOf(v));
+		return out;
+	}
+
+	// ---- watchers ----------------------------------------------------------------------------
+
+	/** Journal#add_watcher: the contributor and the assignee, when their preferences say so. */
+	private void journalAutoWatchers(SqlOperations tx, long issueId, long userId, Long assigneeId, long projectId) {
+		if (autoWatchOn(userId).contains("issue_contributed_to")) {
+			watchIfValid(tx, issueId, userId, projectId);
+		}
+		if (assigneeId != null && isUser(assigneeId) && autoWatchOn(assigneeId).contains("issue_assigned_to_me")) {
+			watchIfValid(tx, issueId, assigneeId, projectId);
+		}
+	}
+
+	/** Issue#add_auto_watcher (after the issue is created). */
+	private void addAutoWatchers(SqlOperations tx, Edit e) {
+		if (e.r.authorId != null && isUser(e.r.authorId) && autoWatchOn(e.r.authorId).contains("issue_created")) {
+			watchIfValid(tx, e.r.id, e.r.authorId, e.r.projectId);
+		}
+		if (e.r.assignedToId != null && isUser(e.r.assignedToId) && autoWatchOn(e.r.assignedToId).contains("issue_assigned_to_me")) {
+			watchIfValid(tx, e.r.id, e.r.assignedToId, e.r.projectId);
+		}
+	}
+
+	/** auto_watcher? / valid_watcher?: active, may add watchers, sees the issue, not watching yet. */
+	private void watchIfValid(SqlOperations tx, long issueId, long userId, long projectId) {
+		Optional<UserAccount> u = new UserRepository(db).findById(userId);
+		if (u.isEmpty() || u.get().status() != 1) {
+			return;
+		}
+		AccessControl access = AccessControl.forUser(db, u.get());
+		if (!access.allowedTo("add_issue_watchers", projectId) || !visible(tx, access, issueId)) {
+			return;
+		}
+		boolean watching = tx.queryOne(PreparedSql.of("select count(*) from watchers where watchable_type = ? and watchable_id = ?"
+				+ " and (user_id = ? or user_id in (select group_id from groups_users where user_id = ?))", "Issue", issueId, userId, userId),
+				x -> x.getLong(1)).orElse(0L) > 0;
+		if (!watching) {
+			tx.insertAndGetKey(PreparedSql.of("insert into watchers (watchable_type, watchable_id, user_id) values (?, ?, ?)", "Issue",
+					issueId, userId));
+		}
+	}
+
+	private boolean isUser(long id) {
+		return db.queryOne(PreparedSql.of("select type from users where id = ?", id), r -> r.getString(1)).map("User"::equals)
+				.orElse(false);
+	}
+
+	/** UserPreference#auto_watch_on: the stored list, or the setting's default for a user without preferences. */
+	private List<String> autoWatchOn(long userId) {
+		Optional<String> others = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", userId),
+				r -> r.getString(1) == null ? "" : r.getString(1));
+		if (others.isEmpty()) {
+			return IssueSettings.of(settingsRepository).defaultAutoWatchOn();
+		}
+		try {
+			if (!others.get().isBlank() && RubyYaml.load(others.get()) instanceof Map<?, ?> m) {
+				for (var en : m.entrySet()) {
+					String k = en.getKey() instanceof RubySymbol s ? s.name() : String.valueOf(en.getKey());
+					if (k.equals("auto_watch_on") && en.getValue() instanceof List<?> l) {
+						return l.stream().map(String::valueOf).toList();
+					}
+				}
+			}
+		} catch (UnsupportedYamlException ex) {
+			LOG.debug("user_preferences.others not readable: {}", ex.getMessage());
+		}
+		return List.of();
+	}
+
+	// ---- parents -----------------------------------------------------------------------------
+
+	/** Issue#recalculate_attributes_for: the derived priority, dates and done ratio of a parent, then its parent. */
+	private void recalculate(SqlOperations tx, Edit e, long parentId, Instant now) {
+		IssueRecord p = IssueRecord.load(tx, parentId).orElse(null);
+		if (p == null) {
+			return;
+		}
+		IssueRecord before = p.copy();
+		boolean leaf = p.leaf();
+		if (!leaf && e.st.priorityDerived()) {
+			Integer pos = tx.queryOne(PreparedSql.of("select max(e.position) from issues c join issue_statuses s on s.id = c.status_id"
+					+ " join enumerations e on e.id = c.priority_id where c.parent_id = ? and s.is_closed = ?", p.id, false),
+					x -> x.getNullableInt(1)).orElse(null);
+			if (pos != null) {
+				p.priorityId = tx.queryOne(PreparedSql.of("select id from enumerations where type = ? and position = ? order by id",
+						"IssuePriority", pos), x -> x.getLong(1)).orElse(p.priorityId);
+			} else {
+				Long def = masters.defaultPriority().map(x -> x.id()).orElse(null);
+				if (def != null) {
+					p.priorityId = def;
+				}
+			}
+		}
+		if (!leaf && e.st.datesDerived()) {
+			LocalDate[] d = tx.queryOne(PreparedSql.of("select min(start_date), max(due_date) from issues where parent_id = ?", p.id),
+					x -> new LocalDate[] { x.getLocalDate(1), x.getLocalDate(2) }).orElseThrow();
+			p.startDate = d[0];
+			p.dueDate = d[1];
+			if (p.startDate != null && p.dueDate != null && p.dueDate.isBefore(p.startDate)) {
+				LocalDate t = p.startDate;
+				p.startDate = p.dueDate;
+				p.dueDate = t;
+			}
+		}
+		if (!leaf && e.st.doneRatioDerived()) {
+			IssueStatus st = status(p.statusId);
+			if (!(e.st.doneRatioFromStatus() && st != null && st.defaultDoneRatio() != null)) {
+				recalculateDoneRatio(tx, e, p);
+			}
+		}
+		// p.save(validate: false)
+		if (e.st.doneRatioFromStatus()) {
+			IssueStatus s = status(p.statusId);
+			if (s != null && s.defaultDoneRatio() != null) {
+				p.doneRatio = s.defaultDoneRatio();
+			}
+		}
+		if (p.changed(before)) {
+			p.updatedOn = now;
+			updateIssue(tx, p, before);
+		}
+		Edit pe = new Edit(e.user, e.access, e.st);
+		pe.before = before;
+		pe.r = p;
+		pe.stored = new ArrayList<>(tx.queryList(PreparedSql.of("select id, custom_field_id, `value` from custom_values"
+				+ " where customized_type = ? and customized_id = ? order by id", "Issue", p.id),
+				x -> new StoredCv(x.getLong(1), x.getLong(2), x.getString(3))));
+		pe.cf = buildCustomFieldValues(pe, false);
+		boolean cv = saveCustomValues(tx, pe);
+		if (cv && !p.changed(before)) {
+			p.updatedOn = now;
+			p.lockVersion = p.lockVersion + 1;
+			tx.update(PreparedSql.of("update issues set updated_on = ?, lock_version = ? where id = ?", now, p.lockVersion, p.id));
+		}
+		if (!Objects.equals(p.startDate, before.startDate) || !Objects.equals(p.dueDate, before.dueDate)) {
+			rescheduleFollowing(tx, pe, p, now);
+		}
+		if (p.parentId != null) {
+			recalculate(tx, e, p.parentId, now);
+		}
+	}
+
+	/** The done ratio of a parent: the children's ratios weighted by their total estimated hours. */
+	private void recalculateDoneRatio(SqlOperations tx, Edit e, IssueRecord p) {
+		List<IssueRecord> children = tx.queryList(PreparedSql.of("select " + IssueRecord.COLUMNS + " from issues where parent_id = ?"
+				+ " order by id", p.id), IssueRecord::map);
+		if (children.isEmpty()) {
+			return;
+		}
+		MathContext mc = MathContext.DECIMAL128;
+		List<BigDecimal> totals = new ArrayList<>();
+		for (IssueRecord c : children) {
+			totals.add(totalEstimatedHours(tx, e, c));
+		}
+		List<BigDecimal> positive = totals.stream().filter(t -> t.signum() > 0).toList();
+		BigDecimal average = positive.isEmpty() ? BigDecimal.ONE
+				: positive.stream().reduce(BigDecimal.ZERO, BigDecimal::add).divide(BigDecimal.valueOf(positive.size()), mc);
+		BigDecimal done = BigDecimal.ZERO;
+		for (int i = 0; i < children.size(); i++) {
+			IssueRecord c = children.get(i);
+			BigDecimal est = totals.get(i).signum() > 0 ? totals.get(i) : average;
+			int ratio = isClosed(c.statusId) ? 100 : (c.doneRatio == null ? 0 : c.doneRatio);
+			done = done.add(est.multiply(BigDecimal.valueOf(ratio)));
+		}
+		BigDecimal progress = done.divide(average.multiply(BigDecimal.valueOf(children.size())), mc);
+		p.doneRatio = progress.setScale(0, RoundingMode.FLOOR).intValue();
+	}
+
+	/** total_estimated_hours.to_f: a leaf's own hours, else the sum over the visible self and descendants. */
+	private BigDecimal totalEstimatedHours(SqlOperations tx, Edit e, IssueRecord c) {
+		if (c.leaf()) {
+			return c.estimatedHours == null ? BigDecimal.ZERO : new BigDecimal(IssueRecord.rubyFloat(c.estimatedHours));
+		}
+		SqlFragment where = SqlFragment.join("AND", List.of(e.access.issueVisibleCondition(),
+				SqlFragment.of("issues.root_id = ? AND issues.lft >= ? AND issues.rgt <= ?", c.rootId, c.lft, c.rgt)));
+		Double sum = tx.queryOne(where.toSql("select sum(issues.estimated_hours) from issues join projects on projects.id = issues.project_id"
+				+ " where"), x -> {
+					Object o = x.resultSet().getObject(1);
+					return o == null ? null : ((Number) o).doubleValue();
+				}).orElse(null);
+		return sum == null ? BigDecimal.ZERO : new BigDecimal(Double.toString(sum));
+	}
+
+	/** create_parent_issue_journal: "Subtask #n added / deleted" on the old and new parent, by the current user. */
+	private void addChildJournal(SqlOperations tx, Edit e, long childId, Long oldParent, Long newParent, Instant now) {
+		if (oldParent != null) {
+			parentJournal(tx, e, oldParent, childId, true, now);
+		}
+		if (newParent != null) {
+			parentJournal(tx, e, newParent, childId, false, now);
+		}
+	}
+
+	private void parentJournal(SqlOperations tx, Edit e, long parentId, long childId, boolean removed, Instant now) {
+		if (!visible(tx, e.access, parentId)) {
+			return;
+		}
+		IssueRecord p = IssueRecord.load(tx, parentId).orElse(null);
+		if (p == null) {
+			return;
+		}
+		IssueRecord before = p.copy();
+		Edit pe = new Edit(e.user, e.access, e.st);
+		pe.before = before;
+		pe.r = p;
+		pe.journal = true;
+		pe.journalUserId = e.user.id();
+		// the journal is not empty: updated_on is set; within the same second (a recalculation just saved the
+		// parent) the value does not change and Rails writes nothing
+		p.updatedOn = now;
+		if (p.changed(before)) {
+			updateIssue(tx, p, before);
+		}
+		pe.stored = new ArrayList<>(tx.queryList(PreparedSql.of("select id, custom_field_id, `value` from custom_values"
+				+ " where customized_type = ? and customized_id = ? order by id", "Issue", p.id),
+				x -> new StoredCv(x.getLong(1), x.getLong(2), x.getString(3))));
+		pe.cf = buildCustomFieldValues(pe, false);
+		saveCustomValues(tx, pe);
+		if (p.parentId != null) {
+			recalculate(tx, e, p.parentId, now);
+		}
+		long journalId = insertJournal(tx, pe, "", false, now);
+		insertDetails(tx, journalId, List.<String[]>of(new String[] { "attr", "child_id", removed ? String.valueOf(childId) : null,
+				removed ? null : String.valueOf(childId) }));
+	}
+
+	// ---- duplicates and following issues -------------------------------------------------------
+
+	/** close_duplicates: the issues that duplicate this one get its (closed) status, with the same user and notes. */
+	private void closeDuplicates(SqlOperations tx, Edit e, Instant now) {
+		List<Long> dups = tx.queryList(PreparedSql.of("select issue_from_id from issue_relations where issue_to_id = ? and relation_type = ?"
+				+ " order by id", e.r.id, "duplicates"), x -> x.getLong(1));
+		for (long id : dups) {
+			IssueRecord d = IssueRecord.load(tx, id).orElse(null);
+			if (d == null || isClosed(d.statusId)) {
+				continue;
+			}
+			Edit de = new Edit(e.user, e.access, e.st);
+			de.before = d.copy();
+			de.r = d;
+			de.stored = new ArrayList<>(tx.queryList(PreparedSql.of("select id, custom_field_id, `value` from custom_values"
+					+ " where customized_type = ? and customized_id = ? order by id", "Issue", d.id),
+					x -> new StoredCv(x.getLong(1), x.getLong(2), x.getString(3))));
+			de.cf = buildCustomFieldValues(de, false);
+			de.cfBefore = snapshot(de.cf);
+			de.journal = true;
+			de.journalUserId = e.journalUserId;
+			de.notes = e.notes;
+			de.privateNotes = e.privateNotes;
+			d.statusId = e.r.statusId;
+			saveInTx(tx, de, now, new AfterCommit());
+		}
+	}
+
+	/** reschedule_following_issues: the issues this one precedes move after its new dates. */
+	private void rescheduleFollowing(SqlOperations tx, Edit e, IssueRecord r, Instant now) {
+		DateCalc calc = new DateCalc(e.st.nonWorkingDays());
+		for (Object[] rel : tx.queryList(PreparedSql.of("select issue_to_id, delay from issue_relations where issue_from_id = ?"
+				+ " and relation_type = ? order by id", r.id, "precedes"), x -> new Object[] { x.getLong(1), x.getNullableInt(2) })) {
+			if (rel[1] == null || (r.startDate == null && r.dueDate == null)) {
+				continue;
+			}
+			LocalDate soonest = calc.addWorkingDays(r.dueDate != null ? r.dueDate : r.startDate, 1 + (Integer) rel[1]);
+			rescheduleOn(tx, e, (Long) rel[0], soonest, now, calc);
+		}
+	}
+
+	/** Issue#reschedule_on!: a leaf moves keeping its working duration; a parent with derived dates moves its leaves. */
+	private void rescheduleOn(SqlOperations tx, Edit e, long issueId, LocalDate date, Instant now, DateCalc calc) {
+		IssueRecord t = IssueRecord.load(tx, issueId).orElse(null);
+		if (t == null || date == null) {
+			return;
+		}
+		if (t.leaf() || !e.st.datesDerived()) {
+			if (t.startDate == null || !t.startDate.equals(date)) {
+				if (t.startDate != null && t.startDate.isAfter(date)) {
+					LocalDate soonest = soonestStart(tx, e, t);
+					if (soonest != null && soonest.isAfter(date)) {
+						date = soonest;
+					}
+				}
+				Edit te = new Edit(e.user, e.access, e.st);
+				te.before = t.copy();
+				te.r = t;
+				te.stored = new ArrayList<>(tx.queryList(PreparedSql.of("select id, custom_field_id, `value` from custom_values"
+						+ " where customized_type = ? and customized_id = ? order by id", "Issue", t.id),
+						x -> new StoredCv(x.getLong(1), x.getLong(2), x.getString(3))));
+				te.cf = buildCustomFieldValues(te, false);
+				te.cfBefore = snapshot(te.cf);
+				if (e.journal) {
+					te.journal = true;
+					te.journalUserId = e.journalUserId;
+				}
+				int wd = t.startDate != null && t.dueDate != null ? calc.workingDays(t.startDate, t.dueDate) : 0;
+				LocalDate start = calc.nextWorkingDate(date);
+				t.startDate = start;
+				t.dueDate = calc.addWorkingDays(start, wd);
+				saveInTx(tx, te, now, new AfterCommit());
+			}
+		} else {
+			for (IssueRecord leaf : tx.queryList(PreparedSql.of("select " + IssueRecord.COLUMNS + " from issues where root_id = ?"
+					+ " and lft > ? and rgt < ? and rgt - lft = 1 order by lft", t.rootId, t.lft, t.rgt), IssueRecord::map)) {
+				if (leaf.startDate == null || Objects.equals(t.startDate, leaf.startDate) || date.isAfter(leaf.startDate)) {
+					rescheduleOn(tx, new Edit(e.user, e.access, e.st), leaf.id, date, now, calc);
+				}
+			}
+		}
+	}
+
+	// =========================================================================================
+	// helpers
+	// =========================================================================================
+
+	/** The issue is visible to the user (on this connection: it sees the transaction's changes). */
+	private static boolean visible(SqlOperations q, AccessControl access, long issueId) {
+		return q.queryOne(SqlFragment.join("AND", List.of(access.issueVisibleCondition(), SqlFragment.of("issues.id = ?", issueId)))
+				.toSql("select issues.id from issues join projects on projects.id = issues.project_id where"), r -> r.getLong(1))
+				.isPresent();
+	}
+
+	private Long resolveProject(Object p) {
+		if (p == null) {
+			return null;
+		}
+		String s = String.valueOf(p).strip();
+		if (s.matches("\\d*")) {
+			return s.isEmpty() ? null : Long.parseLong(s);
+		}
+		return db.queryOne(PreparedSql.of("select id from projects where identifier = ?", s), r -> r.getLong(1)).orElse(null);
+	}
+
+	private static boolean present(Object v) {
+		return v != null && !String.valueOf(v).isBlank();
+	}
+
+	private static long toLong(Object v) {
+		return rubyToI(String.valueOf(v));
+	}
+
+	private static Long toNullableLong(Object v) {
+		return present(v) ? rubyToI(String.valueOf(v)) : null;
+	}
+
+	/** Ruby's {@code to_i}. */
+	static long rubyToI(String s) {
+		Matcher m = Pattern.compile("^\\s*([+-]?\\d+)").matcher(s == null ? "" : s);
+		return m.find() ? Long.parseLong(m.group(1).replace("+", "")) : 0;
+	}
+
+	/** ActiveModel's boolean cast: "", nil are nil (false here); "0", "f", "false", "off" are false. */
+	static boolean toBool(Object v) {
+		if (v == null) {
+			return false;
+		}
+		if (v instanceof Boolean b) {
+			return b;
+		}
+		String s = String.valueOf(v);
+		return !(s.isEmpty() || List.of("0", "f", "F", "false", "FALSE", "off", "OFF").contains(s));
+	}
+
+	/** String#to_hours: "2", "2.5", "2,5", "2h", "2:30", "2h30", "30m"; null when not a number. */
+	static Double toHours(String v) {
+		String s = v.strip();
+		Matcher m = Pattern.compile("^(\\d+([.,]\\d+)?)h?$").matcher(s);
+		if (m.matches()) {
+			s = m.group(1);
+		} else {
+			Matcher hm = Pattern.compile("^(\\d+):(\\d+)$").matcher(s);
+			if (hm.matches()) {
+				s = String.valueOf(Long.parseLong(hm.group(1)) + Long.parseLong(hm.group(2)) / 60.0);
+			} else {
+				Matcher x = Pattern.compile("^((\\d+)\\s*(h|hours?))?\\s*((\\d+)\\s*(m|min)?)?$", Pattern.CASE_INSENSITIVE).matcher(s);
+				if (x.matches() && (x.group(1) != null || x.group(4) != null)) {
+					long h = x.group(2) == null ? 0 : Long.parseLong(x.group(2));
+					long mi = x.group(5) == null ? 0 : Long.parseLong(x.group(5));
+					s = String.valueOf(h + mi / 60.0);
+				}
+			}
+		}
+		s = s.replace(',', '.');
+		try {
+			if (!s.matches("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?")) {
+				return null;
+			}
+			return IssueRecord.roundFloat(Double.parseDouble(s));
+		} catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static Object num(Long v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.INTEGER) : v;
+	}
+
+	private static Object integer(Integer v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.INTEGER) : v;
+	}
+
+	private static Object str(String v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : v;
+	}
+
+	private static Object date(LocalDate v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.DATE) : v;
+	}
+
+	private static Object time(Instant v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.TIMESTAMP) : v;
+	}
+
+	private static Object dbl(Double v) {
+		return v == null ? BindValue.ofNull(java.sql.Types.NUMERIC) : new BigDecimal(IssueRecord.rubyFloat(v));
+	}
+}

@@ -45,7 +45,8 @@ public class PageServlet extends HttpServlet {
 			"/projects/*", new PageDef("project", "nav.projects"),
 			"/issues", new PageDef("issues", "nav.issues"),
 			"/projects/*/issues", new PageDef("issues", "nav.issues"),
-			"/issues/*", new PageDef("issue", "nav.issues"));
+			"/issues/*", new PageDef("issue", "nav.issues"),
+			"/projects/*/issues/new", new PageDef("issue-new", "issue.new"));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -56,7 +57,8 @@ public class PageServlet extends HttpServlet {
 			// /projects/{identifier}: the overview of a project the user may see (P1 adds the pages under it)
 			String[] seg = info.substring(1).split("/");
 			boolean issues = seg.length == 2 && seg[1].equals("issues");
-			if (seg.length != 1 && !issues) {
+			boolean newIssue = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("new");
+			if (seg.length != 1 && !issues && !newIssue) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -71,7 +73,16 @@ public class PageServlet extends HttpServlet {
 				res.sendError(HttpServletResponse.SC_FORBIDDEN);
 				return;
 			}
-			path = issues ? "/projects/*/issues" : "/projects/*";
+			if (newIssue) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				if (!access.allowedTo("add_issues", pid)) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+			}
+			path = newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
 		}
 		if (path.equals("/issues") && info != null && !info.equals("/")) {
 			// /issues/{id}: an issue the user may see (Redmine's title "Tracker #id: subject")

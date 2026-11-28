@@ -331,8 +331,8 @@ journal_details
 | C-02 | `settings.yml` のシリアライズ対象と既定値の一覧 | P1 |
 | C-03 | 権限の一覧（モジュール、公開権限、`require`） | P1 ✅（T-101。`redmine-7.0.3-permissions.txt`、DESIGN.md 5.1） |
 | C-04 | `user_format` ごとの表示名、`users_visibility` | P1 |
-| C-05 | ワークフローの author / assignee 遷移、複数ロール時の項目権限 | P1 |
-| C-06 | 親チケットの再計算、`closed_on`、削除の連鎖 | P1〜P2 |
+| C-05 | ワークフローの author / assignee 遷移、複数ロール時の項目権限 | P1 ✅（T-106。IssueEditCompatTest、DESIGN.md 5.2） |
+| C-06 | 親チケットの再計算、`closed_on`、削除の連鎖 | 再計算・`closed_on` は P1 ✅（T-106）、削除の連鎖は P2 |
 | C-07 | CommonMark の HTML 出力（Redmine のサニタイズ後）と Redmine 記法・マクロ | P1〜P2 |
 | C-08 | プロジェクトのネストセットと継承メンバー（`inherit_members`） | P2 |
 | C-09 | クエリのフィルター演算子の SQL（日付演算子、カスタムフィールド、関連） | P2 |

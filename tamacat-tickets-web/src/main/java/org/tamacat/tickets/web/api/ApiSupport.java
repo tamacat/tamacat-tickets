@@ -51,7 +51,12 @@ public final class ApiSupport {
 
 	/** Reads a JSON object body: at most 64 KiB, {@code Content-Type: application/json}. */
 	public static JsonObject readObject(HttpServletRequest req) throws IOException {
-		if (req.getContentLengthLong() > MAX_BODY) {
+		return readObject(req, MAX_BODY);
+	}
+
+	/** Reads a JSON object body of at most {@code max} characters. */
+	public static JsonObject readObject(HttpServletRequest req, long max) throws IOException {
+		if (req.getContentLengthLong() > max) {
 			throw new BadRequestException("body too large");
 		}
 		String ct = req.getContentType();
@@ -59,7 +64,7 @@ public final class ApiSupport {
 			throw new BadRequestException("content type must be application/json");
 		}
 		req.setCharacterEncoding("UTF-8");
-		try (Reader r = new LimitedReader(req.getReader(), MAX_BODY); JsonReader jr = Json.createReader(r)) {
+		try (Reader r = new LimitedReader(req.getReader(), max); JsonReader jr = Json.createReader(r)) {
 			return jr.readObject();
 		} catch (JsonException | IllegalStateException e) {
 			throw new BadRequestException("invalid JSON");

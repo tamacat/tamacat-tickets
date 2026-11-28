@@ -87,6 +87,15 @@ public final class Row {
 		return rs.getObject(column, java.time.LocalDate.class);
 	}
 
+	public java.time.LocalDate getLocalDate(int index) throws SQLException {
+		return rs.getObject(index, java.time.LocalDate.class);
+	}
+
+	public Integer getNullableInt(int index) throws SQLException {
+		int v = rs.getInt(index);
+		return rs.wasNull() ? null : v;
+	}
+
 	/** For integer columns holding seconds since the epoch. */
 	public Instant getEpochSecond(String column) throws SQLException {
 		long v = rs.getLong(column);

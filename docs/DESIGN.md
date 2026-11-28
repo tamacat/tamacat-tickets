@@ -251,6 +251,14 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
   - 子チケットは見える子孫を `lft` 順に並べて深さを付ける（`issue_list`）。関連は種類の順（関連・重複・ブロック・先行・コピー）→ ID 順で、相手が見えるものだけ。ウォッチャーは `view_issue_watchers` か `add_issue_watchers` があるときだけ（ユーザー → グループ、名前順）。予定工数の合計は見える子孫を含めた合計。
   - 説明と注記は T-109 までは整形せずに表示する。いずれも Redmine 7.0.3 と突き合わせ済み（IssueDetailCompatTest：5 ユーザー × 全チケット）。
 
+- **作成・編集（T-106）**：Redmine の `IssuesController#create / #update` と `Issue` モデルの順序どおりに処理する（`IssueEditService`）。
+  - 受け付ける項目は `safe_attribute_names`（ロールの権限・トラッカーの無効項目・ワークフローの読み取り専用・親で導出される日付 / 優先度 / 進捗率を除く）。ステータスは `new_statuses_allowed_to`（作成者 / 担当者の遷移、子が未完了・ブロック中なら完了不可、親が完了なら再オープン不可）。必須はワークフローの `required`（複数ロールで規則が異なれば必須）。
+  - 保存の順序と副作用：`set_parent_id` → 重複チケットのクローズ（`close_duplicate_issues`）→ `updated_on` / `closed_on` → ネストセット（`add_to_nested_set` / 親の変更）→ 行の INSERT / UPDATE（`lock_version` で楽観ロック、ルートの作成は `update_all` で 1 になる）→ カスタム値（値のない項目の行を先に作り、複数値は値ごとの行を残す / 足す / 消す）→ 後続チケットの日程変更（`precedes`、稼働日）→ 親の再計算（優先度・日付・進捗率、さらにその親）→ ジャーナル（非公開注記と変更は 2 つに分ける、投稿者・担当者の自動ウォッチ）→ コミット後に親へ「子チケット」の履歴と、作成時の自動ウォッチ。
+  - 同じ秒の中で親が二度保存されるとき、Rails は `updated_on` が変わらないため 2 度目を書かない。tamacat-tickets は 1 回の操作で 1 つの時刻を使うので、常にこの形になる（Redmine は秒をまたぐと `lock_version` が 1 多くなる）。
+  - 既存チケットの別プロジェクトへの移動は未対応（`error.issue.move`）。
+  - API：`POST /api/issues`、`PUT /api/issues/{id}`（409 は競合）、`POST /api/issues/form`（Redmine の `update_form`：トラッカー・ステータスを変えるたびに項目と選択肢を取り直す）。画面は `/projects/{identifier}/issues/new` と詳細画面の「編集」。値は変えた項目だけを送る。
+  - Redmine 7.0.3 と DB 差分で突き合わせ済み（IssueEditCompatTest：作成・更新・検証エラー・子チケット・非公開注記・トラッカー変更・ワークフロー・重複のクローズ・日程変更・競合・権限の 21 操作）。
+
 ### 5.3 カスタムフィールド
 - 形式（`field_format`）：`string`、`text`、`int`、`float`、`date`、`bool`、`list`、`enumeration`、`user`、`version`、`link`、`attachment`。複数値（`multiple`）は `custom_values` を複数行。
 - 対象：`IssueCustomField`、`ProjectCustomField`、`UserCustomField`、`TimeEntryCustomField`、`VersionCustomField`、`GroupCustomField`、各 Enumeration 用。

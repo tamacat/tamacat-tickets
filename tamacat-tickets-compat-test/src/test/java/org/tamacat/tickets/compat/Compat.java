@@ -111,6 +111,16 @@ final class Compat {
 		return capture(p.redmineDb(), () -> runner.run(p.redmineDb(), ruby));
 	}
 
+	/** The changes Redmine makes and the lines it prints ("OUT:" lines). */
+	record Run(List<String> diff, List<String> out) {
+	}
+
+	Run redmineWithOutput(Pair p, String ruby) {
+		List<List<String>> out = new java.util.ArrayList<>();
+		List<String> diff = capture(p.redmineDb(), () -> out.add(runner.run(p.redmineDb(), ruby)));
+		return new Run(diff, out.get(0));
+	}
+
 	/**
 	 * The changes tamacat-tickets makes on its copy. The database is opened first (schema check,
 	 * extension tables), so only the operation's own changes are captured.

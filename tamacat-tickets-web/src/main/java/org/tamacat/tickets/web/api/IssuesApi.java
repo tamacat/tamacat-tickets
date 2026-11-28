@@ -23,6 +23,7 @@ import org.tamacat.dao.PreparedSql;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.issue.IssueDetailService;
+import org.tamacat.tickets.issue.edit.IssueEditService;
 import org.tamacat.tickets.issue.query.IssueQuery;
 import org.tamacat.tickets.issue.query.IssueQuery.Filter;
 import org.tamacat.tickets.issue.query.IssueQuery.Sort;
@@ -137,6 +138,7 @@ public class IssuesApi extends ApiServlet {
 		if (project != null) {
 			top.add("project", Json.createObjectBuilder().add("id", project.id()).add("identifier", project.identifier())
 					.add("name", project.name()));
+			top.add("canAddIssues", access.allowedTo("add_issues", project.id()));
 		}
 		ApiSupport.ok(res, top
 				.add("query", q)
@@ -222,6 +224,144 @@ public class IssuesApi extends ApiServlet {
 		} catch (NumberFormatException e) {
 			return def;
 		}
+	}
+
+	// ---- create, update and the form (T-106) ------------------------------------------------
+
+	/** Issue texts (descriptions) may be long: 1 MiB of JSON. */
+	private static final long MAX_ISSUE_BODY = 1024 * 1024;
+
+	/**
+	 * {@code POST /api/issues} {"issue": {"project_id": "demo", ...}}: 201 {"id"}.
+	 * {@code POST /api/issues/form} {"issueId": 12 (or none), "issue": {...}}: the form for these values.
+	 */
+	@Override
+	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		UserAccount user = user(req);
+		String[] seg = segments(req);
+		jakarta.json.JsonObject body = ApiSupport.readObject(req, MAX_ISSUE_BODY);
+		Map<String, Object> params = params(body.getJsonObject("issue"));
+		IssueEditService service = new IssueEditService(app().db(), app().settings(), app().clock());
+		if (seg.length == 1 && seg[0].equals("form")) {
+			Long issueId = body.containsKey("issueId") && !body.isNull("issueId") ? body.getJsonNumber("issueId").longValue() : null;
+			ApiSupport.ok(res, formJson(service.form(user, issueId, params), IssueDetailService.minutesFormat(app().settings())).build());
+			return;
+		}
+		if (seg.length > 0) {
+			throw new NotFoundException(req.getPathInfo());
+		}
+		IssueEditService.Saved saved = service.create(user, params);
+		ApiSupport.write(res, HttpServletResponse.SC_CREATED, Json.createObjectBuilder().add("id", saved.issueId())
+				.add("lockVersion", saved.lockVersion()).build());
+	}
+
+	/** {@code PUT /api/issues/{id}} {"issue": {..., "notes", "lock_version"}}: 409 when someone saved it meanwhile. */
+	@Override
+	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		UserAccount user = user(req);
+		String[] seg = segments(req);
+		if (seg.length != 1) {
+			throw new NotFoundException(req.getPathInfo());
+		}
+		long id = id(seg[0]);
+		jakarta.json.JsonObject body = ApiSupport.readObject(req, MAX_ISSUE_BODY);
+		IssueEditService.Saved saved = new IssueEditService(app().db(), app().settings(), app().clock())
+				.update(id, user, params(body.getJsonObject("issue")));
+		JsonObjectBuilder b = Json.createObjectBuilder().add("id", saved.issueId()).add("lockVersion", saved.lockVersion());
+		if (saved.journalId() == null) {
+			b.addNull("journalId");
+		} else {
+			b.add("journalId", saved.journalId());
+		}
+		ApiSupport.ok(res, b.build());
+	}
+
+	/** Redmine's issue[...] parameters from JSON: strings, lists of strings, maps (custom_field_values). */
+	static Map<String, Object> params(jakarta.json.JsonObject o) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		if (o == null) {
+			return m;
+		}
+		o.forEach((k, v) -> m.put(k, param(v)));
+		return m;
+	}
+
+	private static Object param(jakarta.json.JsonValue v) {
+		return switch (v.getValueType()) {
+		case NULL -> "";
+		case STRING -> ((jakarta.json.JsonString) v).getString();
+		case TRUE -> "1";
+		case FALSE -> "0";
+		case NUMBER -> v.toString();
+		case ARRAY -> {
+			List<Object> l = new ArrayList<>();
+			v.asJsonArray().forEach(x -> l.add(param(x)));
+			yield l;
+		}
+		case OBJECT -> params(v.asJsonObject());
+		};
+	}
+
+	private static JsonObjectBuilder formJson(IssueEditService.Form f, boolean minutes) {
+		JsonObjectBuilder values = Json.createObjectBuilder();
+		f.values().forEach((k, v) -> {
+			if (v == null) {
+				values.addNull(k);
+			} else if (v instanceof Boolean bo) {
+				values.add(k, bo);
+			} else if (v instanceof Double d) {
+				values.add(k, IssueDetailService.formatHours(d, minutes));
+			} else {
+				values.add(k, String.valueOf(v));
+			}
+		});
+		JsonArrayBuilder fields = Json.createArrayBuilder();
+		f.customFields().forEach(cf -> {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("id", cf.id()).add("name", cf.name()).add("format", nz(cf.format()))
+					.add("multiple", cf.multiple()).add("required", cf.required()).add("fullWidth", cf.fullWidth())
+					.add("options", options(cf.options()));
+			nullable(o, "description", cf.description());
+			if (cf.value() instanceof List<?> l) {
+				JsonArrayBuilder a = Json.createArrayBuilder();
+				l.forEach(x -> {
+					if (x != null && !String.valueOf(x).isEmpty()) {
+						a.add(String.valueOf(x));
+					}
+				});
+				o.add("value", a);
+			} else {
+				nullable(o, "value", cf.value() == null ? null : String.valueOf(cf.value()));
+			}
+			fields.add(o);
+		});
+		JsonObjectBuilder b = Json.createObjectBuilder()
+				.add("projectId", f.projectId())
+				.add("lockVersion", f.lockVersion())
+				.add("values", values)
+				.add("safe", strings(new ArrayList<>(f.safe())))
+				.add("required", strings(new ArrayList<>(f.required())))
+				.add("trackers", options(f.trackers()))
+				.add("statuses", options(f.statuses()))
+				.add("priorities", options(f.priorities()))
+				.add("assignees", options(f.assignees()))
+				.add("categories", options(f.categories()))
+				.add("versions", options(f.versions()))
+				.add("customFields", fields)
+				.add("notes", f.notes())
+				.add("privateNotes", f.privateNotes())
+				.add("watchers", options(f.watchers()));
+		if (f.issueId() == null) {
+			b.addNull("issueId");
+		} else {
+			b.add("issueId", f.issueId());
+		}
+		return b;
+	}
+
+	private static JsonArrayBuilder options(List<IssueEditService.Option> list) {
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		list.forEach(o -> a.add(Json.createObjectBuilder().add("id", o.id()).add("name", nz(o.name()))));
+		return a;
 	}
 
 	// ---- one issue (T-105) ------------------------------------------------------------------
