@@ -53,6 +53,18 @@
               </arguments>
             </configuration>
           </execution>
+          <execution>
+            <!-- CycloneDX SBOM of the packages bundled into the pages (target/bom.json) -->
+            <id>npm-sbom</id>
+            <phase>package</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <arguments>
+                <argument>run</argument>
+                <argument>sbom</argument>
+              </arguments>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
     </plugins>

@@ -25,8 +25,12 @@ Java 25、Maven 3.9、Node.js 24（UI のビルド）。
 ```
 mvn verify                       # tamacat-tickets-web/target/tickets.war
 mvn verify -Dskip.ui             # npm を動かさない（既存の dist/ を使う）
-mvn -Psbom -DskipTests package   # target/bom.json（CycloneDX SBOM）
 ```
+
+`package` で SBOM（CycloneDX、JSON）も出力する。
+
+- `target/bom.json`：Java のライブラリ（テスト用は除く）
+- `tamacat-tickets-ui/target/bom.json`：画面に同梱する npm パッケージ（開発用は除く）
 
 ## 設定
 

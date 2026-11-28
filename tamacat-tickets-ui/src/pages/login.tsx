@@ -95,12 +95,9 @@ function LoginPage() {
             <Container
               header={<Header variant="h2">{t('login.title')}</Header>}
               footer={
-                <SpaceBetween size="xs">
-                  <SpaceBetween direction="horizontal" size="s">
-                    <Link onFollow={() => void changeLocale('en')} variant={boot.locale === 'en' ? 'secondary' : 'primary'}>English</Link>
-                    <Link onFollow={() => void changeLocale('ja')} variant={boot.locale === 'ja' ? 'secondary' : 'primary'}>日本語</Link>
-                  </SpaceBetween>
-                  <Box variant="small" color="text-body-secondary">{t('app.notice')}</Box>
+                <SpaceBetween direction="horizontal" size="s">
+                  <Link onFollow={() => void changeLocale('en')} variant={boot.locale === 'en' ? 'secondary' : 'primary'}>English</Link>
+                  <Link onFollow={() => void changeLocale('ja')} variant={boot.locale === 'ja' ? 'secondary' : 'primary'}>日本語</Link>
                 </SpaceBetween>
               }
             >

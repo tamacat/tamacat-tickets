@@ -53,7 +53,7 @@ Redmine の名前は、**互換対象を説明する場合にだけ**使う。
 - 使ってよい：「Redmine 7.0 のデータベースと互換」「Redmine 互換 REST API」のような説明文、ドキュメントの互換仕様、検証環境のコンテナ名（本物の Redmine を動かすもの）。
 - 使わない：製品名、画面のタイトル・ロゴ・ファビコン、パッケージ名・クラス名の接頭辞、環境変数・テーブル・Cookie の名前、ドメイン。Redmine のロゴや配色・画面デザインも使わない。
 - ソースコード中で互換対象を指す記述的な名前（`RedmineSchemaVersion`、`RedmineYaml` など）は、接続先を示す用途として許容する（tamacat-monitor の `ZabbixQueryService` と同じ扱い）。
-- README・画面のフッター・ドキュメントに非公式であることを書く：「tamacat-tickets は Redmine プロジェクトとは関係のない非公式のソフトウェアです。」（英語：「tamacat-tickets is an independent project and is not affiliated with or endorsed by the Redmine project.」）
+- README・ドキュメントに非公式であることを書く（画面には Redmine の名前を出さないので、画面には書かない）：「tamacat-tickets は Redmine プロジェクトとは関係のない非公式のソフトウェアです。」（英語：「tamacat-tickets is an independent project and is not affiliated with or endorsed by the Redmine project.」）
 
 ---
 
@@ -374,6 +374,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 - SQL は bind 専用（tamacat-dao 改良版）。クエリのフィルター（列名・演算子）は許可リストで SQL に変換する。
 - 秘密情報：`database_cipher_key`（Redmine と共通の値が必要）、DB パスワード、S3 の認証情報は `*_FILE`（コンテナのシークレット）で受け取る。ログに出さない。
 - 監査ログ：管理操作・認証イベントを `ttkt_audit_log` に記録する（拡張）。
+- サプライチェーン：`mvn package` で CycloneDX の SBOM を 2 つ出力する（Java のライブラリ：`target/bom.json`、画面に同梱する npm パッケージ：`tamacat-tickets-ui/target/bom.json`。テスト用・開発用は含めない）。CI で成果物として保存する。依存の脆弱性は CI の `npm audit --omit=dev`、プルリクエストの `dependency-review-action`、Dependabot（Maven・npm・Docker・GitHub Actions）で見る。
 
 ---
 

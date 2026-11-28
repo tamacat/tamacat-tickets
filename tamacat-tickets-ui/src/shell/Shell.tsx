@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import AppLayout from '@cloudscape-design/components/app-layout';
-import Box from '@cloudscape-design/components/box';
 import BreadcrumbGroup, { type BreadcrumbGroupProps } from '@cloudscape-design/components/breadcrumb-group';
 import Flashbar, { type FlashbarProps } from '@cloudscape-design/components/flashbar';
 import SideNavigation, { type SideNavigationProps } from '@cloudscape-design/components/side-navigation';
@@ -116,14 +115,7 @@ export function Shell({ active, flash, children, navigationHide, breadcrumbs, co
       </div>
       <AppLayout
         headerSelector="#ttkt-top"
-        navigation={
-          <>
-            <SideNavigation activeHref={url(active)} items={navigationItems()} />
-            <Box padding={{ horizontal: 'l', vertical: 'm' }} variant="small" color="text-body-secondary">
-              {t('app.notice')}
-            </Box>
-          </>
-        }
+        navigation={<SideNavigation activeHref={url(active)} items={navigationItems()} />}
         navigationHide={navigationHide}
         toolsHide
         contentType={contentType}

@@ -221,31 +221,25 @@
         </plugin>
       </plugins>
     </pluginManagement>
+    <plugins>
+      <!-- CycloneDX SBOM of the Java libraries (target/bom.json); the UI's npm packages: tamacat-tickets-ui/target/bom.json -->
+      <plugin>
+        <groupId>org.cyclonedx</groupId>
+        <artifactId>cyclonedx-maven-plugin</artifactId>
+        <inherited>false</inherited>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>makeAggregateBom</goal></goals>
+          </execution>
+        </executions>
+        <configuration>
+          <outputFormat>json</outputFormat>
+          <includeTestScope>false</includeTestScope>
+          <excludeArtifactId>tamacat-tickets-compat-test</excludeArtifactId>
+        </configuration>
+      </plugin>
+    </plugins>
   </build>
 
-  <profiles>
-    <!-- mvn -Psbom package : writes a CycloneDX SBOM (target/bom.json) for vulnerability scanning -->
-    <profile>
-      <id>sbom</id>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.cyclonedx</groupId>
-            <artifactId>cyclonedx-maven-plugin</artifactId>
-            <inherited>false</inherited>
-            <executions>
-              <execution>
-                <phase>package</phase>
-                <goals><goal>makeAggregateBom</goal></goals>
-              </execution>
-            </executions>
-            <configuration>
-              <outputFormat>json</outputFormat>
-              <includeTestScope>false</includeTestScope>
-            </configuration>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-  </profiles>
 </project>
