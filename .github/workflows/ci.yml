@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # weekly, so that new vulnerabilities in unchanged dependencies are found too
+  schedule:
+    - cron: '41 2 * * 1'
 
 permissions:
   contents: read
@@ -28,6 +31,24 @@ jobs:
         run: npm audit --omit=dev --audit-level=moderate
       - name: Build and test (also writes the CycloneDX SBOMs)
         run: mvn -B -ntp verify
+      # SCA: known vulnerabilities (with a fixed version) in the Java libraries and the bundled npm packages
+      - name: Scan the Java SBOM (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: target/bom.json
+          severity: MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Scan the UI SBOM (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: tamacat-tickets-ui/target/bom.json
+          severity: MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
       - uses: actions/upload-artifact@v7
         with:
           name: sbom

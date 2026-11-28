@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && node build.mjs",
-    "sbom": "cyclonedx-npm --omit dev --output-reproducible --output-format JSON --output-file target/bom.json"
+    "sbom": "cyclonedx-npm --omit dev --spec-version 1.6 --output-reproducible --output-format JSON --output-file target/bom.json"
   },
   "dependencies": {
     "@cloudscape-design/components": "3.0.1421",

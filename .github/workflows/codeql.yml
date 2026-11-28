@@ -1,0 +1,54 @@
+name: CodeQL
+
+# SAST: GitHub CodeQL on the Java code and the UI's TypeScript (security-extended queries).
+# Results go to the repository's Security tab (Code scanning).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '25'
+          cache: maven
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - '**/dist/**'
+              - '**/target/**'
+              - '**/node_modules/**'
+      - if: matrix.build-mode == 'manual'
+        name: Compile (the UI bundle is not needed for the Java analysis)
+        run: mvn -B -ntp -Dskip.ui -DskipTests test-compile
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

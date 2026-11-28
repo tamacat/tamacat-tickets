@@ -32,6 +32,8 @@ mvn verify -Dskip.ui             # npm を動かさない（既存の dist/ を�
 - `target/bom.json`：Java のライブラリ（テスト用は除く）
 - `tamacat-tickets-ui/target/bom.json`：画面に同梱する npm パッケージ（開発用は除く）
 
+CI では SBOM を Trivy で調べ（SCA）、CodeQL でコードを解析する（SAST）。手元で調べるときは `trivy sbom target/bom.json`。
+
 ## 設定
 
 キーはドット区切りの小文字（`db.url`）。後のものが前のものを上書きする。
