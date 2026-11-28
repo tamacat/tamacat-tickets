@@ -53,8 +53,13 @@ services:
       TTKT_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       # plain HTTP in development only; keep the default (true) behind TLS
       TTKT_SESSION_COOKIE_SECURE: "false"
+      # attachments: the same volume as Redmine's files/ (Redmine runs as UID 999, tickets as 65532:
+      # the files must be readable and writable by both, e.g. group-writable with a shared GID)
+      TTKT_ATTACHMENT_LOCAL_PATH: /app/files
       TAMACAT_LOG_FORMAT: text
     secrets: [db_password, admin_password]
+    volumes:
+      - redmine-files:/app/files
 
   # ---- Redmine 7.0.3 on the same database (coexistence, DESIGN.md 4.6) ----
   # Start it after tamacat-tickets has created the database (or the other way round: let Redmine
@@ -75,7 +80,7 @@ services:
       REDMINE_SECRET_KEY_BASE_FILE: /run/secrets/redmine_secret_key_base
     secrets: [db_password, redmine_secret_key_base]
     volumes:
-      # attachments; tamacat-tickets will mount the same volume (T-108; UID 999 vs 65532, DESIGN.md 7)
+      # attachments; tamacat-tickets mounts the same volume at /app/files (UID 999 vs 65532, DESIGN.md 7)
       - redmine-files:/usr/src/redmine/files
 
 secrets:

@@ -1,0 +1,103 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.web.api;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Locale;
+
+import jakarta.json.Json;
+import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.tamacat.tickets.attachment.AttachmentService;
+import org.tamacat.tickets.common.NotFoundException;
+
+/**
+ * Attachments (T-108), Redmine's two steps:
+ * <pre>
+ * POST   /api/uploads?filename=a.txt&amp;content_type=text/plain   (body: application/octet-stream)
+ *        201 {"id", "token"}: give the token in issue[uploads] when saving the issue
+ * DELETE /api/attachments/{id}
+ * </pre>
+ * Downloads are {@code /attachments/download/{id}/{filename}} (AttachmentServlet).
+ */
+@WebServlet(urlPatterns = { "/api/uploads", "/api/attachments/*" })
+public class AttachmentsApi extends ApiServlet {
+
+	private static final long serialVersionUID = 1L;
+
+	@Override
+	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		var user = user(req);
+		if (!req.getServletPath().equals("/api/uploads") || segments(req).length > 0) {
+			throw new NotFoundException(req.getRequestURI());
+		}
+		String ct = req.getContentType();
+		if (ct == null || !ct.toLowerCase(Locale.ROOT).startsWith("application/octet-stream")) {
+			// Redmine answers 406 so that clients set this type (no form parsing of the body)
+			res.sendError(HttpServletResponse.SC_NOT_ACCEPTABLE);
+			return;
+		}
+		AttachmentService attachments = app().attachments();
+		long max = attachments.maxSizeBytes();
+		if (req.getContentLengthLong() > max) {
+			throw org.tamacat.tickets.common.ValidationException.of("base", "error.attachment.tooBig");
+		}
+		AttachmentService.Attachment a;
+		try (InputStream in = new Limited(req.getInputStream(), max + 1)) {
+			a = attachments.upload(user, req.getParameter("filename"), req.getParameter("content_type"), in);
+		}
+		ApiSupport.write(res, HttpServletResponse.SC_CREATED, Json.createObjectBuilder().add("id", a.id()).add("token", a.token())
+				.add("filename", a.filename()).add("filesize", a.filesize()).build());
+	}
+
+	@Override
+	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		var user = user(req);
+		String[] seg = segments(req);
+		if (!req.getServletPath().equals("/api/attachments") || seg.length != 1) {
+			throw new NotFoundException(req.getRequestURI());
+		}
+		app().issueEdit().deleteAttachment(id(seg[0]), user);
+		ApiSupport.ok(res, Json.createObjectBuilder().add("id", id(seg[0])).build());
+	}
+
+	/** Reads at most {@code max} bytes: one more than the allowed size is enough to refuse the file. */
+	private static final class Limited extends FilterInputStream {
+		private long left;
+
+		Limited(InputStream in, long max) {
+			super(in);
+			this.left = max;
+		}
+
+		@Override
+		public int read() throws IOException {
+			if (left <= 0) {
+				return -1;
+			}
+			int b = super.read();
+			if (b >= 0) {
+				left--;
+			}
+			return b;
+		}
+
+		@Override
+		public int read(byte[] b, int off, int len) throws IOException {
+			if (left <= 0) {
+				return -1;
+			}
+			int n = super.read(b, off, (int) Math.min(len, left));
+			if (n > 0) {
+				left -= n;
+			}
+			return n;
+		}
+	}
+}

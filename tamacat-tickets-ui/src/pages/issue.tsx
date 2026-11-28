@@ -75,6 +75,7 @@ interface IssueData {
   commentsInReverseOrder: boolean;
   canEdit: boolean;
   canSetNotesPrivate: boolean;
+  canEditAttributes: boolean;
 }
 
 const issueLabel = (i: IssueRow) => `${i.tracker.name} #${i.id}`;
@@ -264,11 +265,18 @@ function IssuePage() {
                     <Box variant="awsui-key-label">{t('issue.files')}</Box>
                     {data.attachments.map((a) => (
                       <Box key={a.id}>
-                        <Link href={url(`/attachments/${a.id}`)}>{a.filename}</Link>
+                        <Link href={url(`/attachments/download/${a.id}/${encodeURIComponent(a.filename)}`)}>{a.filename}</Link>
                         <Box variant="span" color="text-body-secondary">
                           {a.description ? ` - ${a.description}` : ''} ({size(a.filesize)}) {a.author?.name ?? ''},{' '}
                           {formatTime(a.createdOn)}
                         </Box>
+                        {data.canEditAttributes && !boot.readOnly && (
+                          <Button variant="inline-icon" iconName="remove" ariaLabel={t('attachment.delete')}
+                            onClick={() => {
+                              if (!window.confirm(t('attachment.confirmDelete', { name: a.filename }))) return;
+                              api.del(`/api/attachments/${a.id}`).then(reload).catch((e) => push('error', errorText(e)));
+                            }} />
+                        )}
                       </Box>
                     ))}
                   </SpaceBetween>

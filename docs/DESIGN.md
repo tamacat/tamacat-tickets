@@ -294,6 +294,10 @@ public interface AttachmentStorage {
 - アップロード：Redmine と同じく「先にアップロードしてトークンを受け取り、チケット保存時に関連付ける」2 段階（`attachments.container_id` が NULL の仮登録）。期限切れの仮登録は定期的に消す。
 - 上限：`Setting.attachment_max_size`（KB）、`attachment_extensions_allowed` / `denied`。
 - サムネイル（画像）：JDK の `ImageIO` で生成し、ローカルの作業ディレクトリにキャッシュ（Phase 2）。
+- **T-108 で実装した範囲**：SPI（`AttachmentStorage` / `AttachmentStorageProvider`、`META-INF/services`）と local（`TTKT_ATTACHMENT_LOCAL_PATH`、既定 `files`）。アップロードは `POST /api/uploads?filename=&content_type=`（本文は `application/octet-stream`、Redmine と同じく他の型は 406）で、容器のない行とトークン `id.digest` を返す。チケットの作成・更新の `uploads`（`[{token, filename, description, content_type}]`）で添付し、更新では履歴の先頭に「ファイル … を追加」が入る。説明は `strip` され、渡さなければ空文字になる（Redmine と同じ）。見つからないトークンは保存失敗、拡張子などで不正なファイルは添付せずに保存する。同じ内容（SHA-256 とサイズ）の古いファイルがあれば、その実体を使い新しいファイルを消す（`reuse_existing_file_if_possible`）。
+- ダウンロードは Redmine と同じ URL（`/attachments/download/{id}/{filename}`、`/attachments/{id}` もファイルを返す）。チケットが見えて `view_issues` があるとき（容器のないファイルは投稿者だけ）。PDF だけ `inline`、ETag は digest。削除は `DELETE /api/attachments/{id}`：チケットが見えて属性を編集できるときで、チケットの行は更新せずに履歴「ファイル … を削除」を作る。実体はほかの行が使っていなければ消す。
+- 履歴を作るとき・作成後の自動ウォッチで Redmine はユーザーの `pref` を読み、行がなければ既定値（`default_users_*` とマイページの既定レイアウト）で `user_preferences` を作る。tamacat-tickets も同じ行を作る。
+- Redmine 7.0.3 と DB 差分で突き合わせ済み（AttachmentCompatTest：アップロード・日本語名・拒否される拡張子・同じ内容・権限のない利用者・作成時と更新時の添付・不明なトークン・削除）。
 
 ### 5.7 認証
 | 項目 | 方針 |

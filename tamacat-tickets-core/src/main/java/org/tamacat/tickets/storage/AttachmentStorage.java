@@ -1,0 +1,41 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.storage;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+/**
+ * Where attachment contents live (DESIGN.md 5.6). Files are addressed as Redmine does:
+ * {@code attachments.disk_directory} ("YYYY/MM") and {@code disk_filename}
+ * ("yyMMddHHmmss_name"), so Redmine and tamacat-tickets can share the same files.
+ * Implementations are found with {@link java.util.ServiceLoader} through {@link AttachmentStorageProvider}.
+ */
+public interface AttachmentStorage {
+
+	/** "local", "s3", ... */
+	String id();
+
+	/**
+	 * Stores a new file under a name nobody uses yet; {@code localNow} is the server's local time
+	 * (Redmine names files with {@code DateTime.now}).
+	 */
+	StoredFile store(String filename, LocalDateTime localNow, InputStream in) throws IOException;
+
+	InputStream open(String diskDirectory, String diskFilename) throws IOException;
+
+	void delete(String diskDirectory, String diskFilename) throws IOException;
+
+	boolean exists(String diskDirectory, String diskFilename);
+
+	/** A URL the client may download from directly, when the storage offers one. */
+	default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String downloadName, Duration ttl) {
+		return Optional.empty();
+	}
+}

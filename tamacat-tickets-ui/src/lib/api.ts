@@ -65,3 +65,26 @@ export function fieldError(e: unknown, field: string): string | undefined {
   if (e instanceof ApiError && e.fields[field]) return t(e.fields[field]);
   return undefined;
 }
+
+/** Uploads a file (Redmine's first step): the token to give in issue[uploads]. */
+export async function uploadFile(file: File): Promise<{ id: number; token: string; filename: string }> {
+  const q = new URLSearchParams({ filename: file.name });
+  if (file.type) q.set('content_type', file.type);
+  let res: Response;
+  try {
+    res = await fetch(url(`/api/uploads?${q.toString()}`), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrfToken },
+      body: file,
+    });
+  } catch {
+    throw new ApiError(0, 'error.network');
+  }
+  const data = (await res.json().catch(() => ({}))) as { error?: string; fields?: Record<string, string> };
+  if (!res.ok) {
+    const fields = data.fields ?? {};
+    throw new ApiError(res.status, data.error ?? Object.values(fields)[0] ?? 'error.internal', fields);
+  }
+  return data as unknown as { id: number; token: string; filename: string };
+}

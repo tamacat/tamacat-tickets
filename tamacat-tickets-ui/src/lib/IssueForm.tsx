@@ -5,6 +5,7 @@ import Checkbox from '@cloudscape-design/components/checkbox';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import DatePicker from '@cloudscape-design/components/date-picker';
 import Form from '@cloudscape-design/components/form';
+import FileUpload from '@cloudscape-design/components/file-upload';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import Multiselect from '@cloudscape-design/components/multiselect';
@@ -13,7 +14,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import Textarea from '@cloudscape-design/components/textarea';
 
-import { api, ApiError, errorText } from './api';
+import { api, ApiError, errorText, uploadFile } from './api';
 import { t } from './boot';
 
 interface Option {
@@ -70,6 +71,7 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const seq = useRef(0);
 
   const load = (p: Params) => {
@@ -132,11 +134,25 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
     <DatePicker value={value(name)} placeholder="YYYY/MM/DD" onChange={(e) => set(name, e.detail.value)} />
   );
 
-  const submit = () => {
+  const submit = async () => {
     setSaving(true);
     setErrors({});
     setError(null);
     const issue: Params = { ...params };
+    if (files.length > 0) {
+      try {
+        const uploads = [];
+        for (const f of files) {
+          const u = await uploadFile(f);
+          uploads.push({ token: u.token, filename: f.name });
+        }
+        issue.uploads = uploads;
+      } catch (e) {
+        setError(`${t('issue.files')}: ${errorText(e)}`);
+        setSaving(false);
+        return;
+      }
+    }
     const req = props.issueId
       ? api.put<{ id: number }>(`/api/issues/${props.issueId}`, { issue: { ...issue, lock_version: String(form.lockVersion) } })
       : api.post<{ id: number }>('/api/issues', { issue: { project_id: props.project, ...issue } });
@@ -252,6 +268,25 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
           <ColumnLayout columns={2}>{form.customFields.filter((f) => !f.fullWidth).map(cfField)}</ColumnLayout>
         )}
         {form.customFields.filter((f) => f.fullWidth).map(cfField)}
+        {(!props.issueId || form.notes || safe('subject')) && (
+          <FormField label={t('issue.files')}>
+            <FileUpload
+              multiple
+              value={files}
+              onChange={(e) => setFiles(e.detail.value)}
+              showFileSize
+              tokenLimit={5}
+              i18nStrings={{
+                uploadButtonText: (m) => (m ? t('attachment.choose') : t('attachment.choose')),
+                dropzoneText: () => t('attachment.drop'),
+                removeFileAriaLabel: (i) => `${t('attachment.remove')} ${i + 1}`,
+                limitShowFewer: t('attachment.fewer'),
+                limitShowMore: t('attachment.more'),
+                errorIconAriaLabel: t('error.internal'),
+              }}
+            />
+          </FormField>
+        )}
         {form.watchers.length > 0 &&
           field('watcher_user_ids', t('issue.watchers'),
             <Multiselect

@@ -31,6 +31,7 @@ import java.util.TreeSet;
  * <li>date-time columns: {@code <time>}, or {@code <time.frac>} when the value has a non-zero
  * fraction of a second (the precision is compared, the moment is not). Date columns are kept.</li>
  * <li>random values ({@link #RANDOM}): {@code <random>}.</li>
+ * <li>{@code attachments.disk_filename}: the time stamp ("yyMMddHHmmss_") as {@code <stamp>_}.</li>
  * </ul>
  * A rewritten value shows as {@code <time> -> <time>}. tamacat-tickets' own tables
  * ({@code ttkt_*}) and {@code ar_internal_metadata} are left out.
@@ -125,6 +126,9 @@ final class DbDiff {
 		}
 		if (RANDOM.contains(table + "." + column)) {
 			return "<random>";
+		}
+		if (table.equals("attachments") && column.equals("disk_filename")) {
+			return value.replaceFirst("^\\d{12}_", "<stamp>_"); // the time the file was written
 		}
 		if (type != null && (type.startsWith("DATETIME") || type.startsWith("TIMESTAMP"))) {
 			int dot = value.indexOf('.');

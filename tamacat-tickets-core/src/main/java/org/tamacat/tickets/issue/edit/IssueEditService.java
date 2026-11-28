@@ -31,6 +31,7 @@ import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
 import org.tamacat.sql.SqlOperations;
+import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ConflictException;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
@@ -75,13 +76,20 @@ public final class IssueEditService {
 	private final Clock clock;
 	private final MasterRepository masters;
 	private final Workflow workflow;
+	private final AttachmentService attachments;
 
 	public IssueEditService(Database db, SettingsRepository settings, Clock clock) {
+		this(db, settings, clock, null);
+	}
+
+	/** With attachments: the {@code uploads} parameter attaches uploaded files (T-108). */
+	public IssueEditService(Database db, SettingsRepository settings, Clock clock, AttachmentService attachments) {
 		this.db = Objects.requireNonNull(db, "db");
 		this.settingsRepository = Objects.requireNonNull(settings, "settings");
 		this.clock = Objects.requireNonNull(clock, "clock");
 		this.masters = new MasterRepository(db);
 		this.workflow = new Workflow(db);
+		this.attachments = attachments;
 	}
 
 	// =========================================================================================
@@ -124,6 +132,9 @@ public final class IssueEditService {
 		boolean privateNotes;
 		List<Long> watcherIds = List.of();
 		Integer lockVersionParam;
+		final List<AttachmentService.Attachment> uploads = new ArrayList<>(); // save_attachments: to attach
+		int failedUploads;
+		final List<String[]> attachmentDetails = new ArrayList<>();
 		final ValidationException.Collector errors = new ValidationException.Collector();
 		Map<String, String> rules; // workflow rules (cached per tracker/status)
 		Long rulesKey;
@@ -169,6 +180,7 @@ public final class IssueEditService {
 		if ("me".equals(attrs.get("assigned_to_id"))) {
 			attrs.put("assigned_to_id", String.valueOf(user.id()));
 		}
+		takeUploads(e, attrs);
 		safeAttributes(e, attrs);
 		if (e.r.trackerId == null) {
 			List<Tracker> allowed = allowedTargetTrackers(e);
@@ -377,6 +389,7 @@ public final class IssueEditService {
 		if ("me".equals(attrs.get("assigned_to_id"))) {
 			attrs.put("assigned_to_id", String.valueOf(user.id()));
 		}
+		takeUploads(e, attrs); // attachments_addable?: may edit or add notes (checked above)
 		safeAttributes(e, attrs);
 		if (e.lockVersionParam != null && e.lockVersionParam != found.lockVersion) {
 			throw new ConflictException("error.issue.stale");
@@ -1283,6 +1296,9 @@ public final class IssueEditService {
 			c.add("assigned_to_id", "error.invalid");
 		}
 		validateParent(e);
+		if (e.failedUploads > 0) {
+			c.add("base", "error.attachment.notSaved"); // warn_about_failed_attachments
+		}
 		validateRequired(e);
 		// custom values (editable ones only)
 		if (isNew || e.cfChanged) {
@@ -1516,7 +1532,14 @@ public final class IssueEditService {
 				r.doneRatio = s.defaultDoneRatio();
 			}
 		}
-		boolean journalNotEmpty = e.journal && e.notes != null && !e.notes.isBlank();
+		// attach_saved_attachments (before_save): the journal gets "File added" first
+		if (before != null) {
+			for (AttachmentService.Attachment a : e.uploads) {
+				AttachmentService.attach(tx, a, r.id, "Issue");
+				e.attachmentDetails.add(new String[] { "attachment", String.valueOf(a.id()), null, a.filename() });
+			}
+		}
+		boolean journalNotEmpty = e.journal && e.notes != null && !e.notes.isBlank() || !e.attachmentDetails.isEmpty();
 		if (before == null || r.changed(before) || journalNotEmpty) {
 			r.updatedOn = now;
 			if (before == null) {
@@ -1545,6 +1568,9 @@ public final class IssueEditService {
 			for (Long w : e.watcherIds) {
 				tx.insertAndGetKey(PreparedSql.of("insert into watchers (watchable_type, watchable_id, user_id) values (?, ?, ?)", "Issue",
 						r.id, w));
+			}
+			for (AttachmentService.Attachment a : e.uploads) {
+				AttachmentService.attach(tx, a, r.id, "Issue");
 			}
 		} else {
 			if (parentChanged) {
@@ -1752,6 +1778,7 @@ public final class IssueEditService {
 	/** Journal#save: the changes as details; nothing when no notes and no changes. Returns the journal id. */
 	private Long saveJournal(SqlOperations tx, Edit e, Instant now) {
 		List<String[]> details = new ArrayList<>(); // property, prop_key, old, new
+		details.addAll(e.attachmentDetails);
 		List<String> disabled = disabledCoreFields(e);
 		for (String attr : IssueRecord.JOURNALIZED) {
 			if (disabled.contains(attr)) {
@@ -1847,20 +1874,20 @@ public final class IssueEditService {
 
 	/** Journal#add_watcher: the contributor and the assignee, when their preferences say so. */
 	private void journalAutoWatchers(SqlOperations tx, long issueId, long userId, Long assigneeId, long projectId) {
-		if (autoWatchOn(userId).contains("issue_contributed_to")) {
+		if (autoWatchOn(tx, userId).contains("issue_contributed_to")) {
 			watchIfValid(tx, issueId, userId, projectId);
 		}
-		if (assigneeId != null && isUser(assigneeId) && autoWatchOn(assigneeId).contains("issue_assigned_to_me")) {
+		if (assigneeId != null && isUser(assigneeId) && autoWatchOn(tx, assigneeId).contains("issue_assigned_to_me")) {
 			watchIfValid(tx, issueId, assigneeId, projectId);
 		}
 	}
 
 	/** Issue#add_auto_watcher (after the issue is created). */
 	private void addAutoWatchers(SqlOperations tx, Edit e) {
-		if (e.r.authorId != null && isUser(e.r.authorId) && autoWatchOn(e.r.authorId).contains("issue_created")) {
+		if (e.r.authorId != null && isUser(e.r.authorId) && autoWatchOn(tx, e.r.authorId).contains("issue_created")) {
 			watchIfValid(tx, e.r.id, e.r.authorId, e.r.projectId);
 		}
-		if (e.r.assignedToId != null && isUser(e.r.assignedToId) && autoWatchOn(e.r.assignedToId).contains("issue_assigned_to_me")) {
+		if (e.r.assignedToId != null && isUser(e.r.assignedToId) && autoWatchOn(tx, e.r.assignedToId).contains("issue_assigned_to_me")) {
 			watchIfValid(tx, e.r.id, e.r.assignedToId, e.r.projectId);
 		}
 	}
@@ -1889,12 +1916,35 @@ public final class IssueEditService {
 				.orElse(false);
 	}
 
+	/**
+	 * User#pref for a user without preferences: Redmine saves a new row with the defaults
+	 * ({@code default_users_*} settings; the my page layout of {@code clear_unused_block_settings}).
+	 * Returns its {@code auto_watch_on}.
+	 */
+	private List<String> createPreferences(SqlOperations tx, long userId) {
+		List<String> autoWatch = IssueSettings.of(settingsRepository).defaultAutoWatchOn();
+		Map<Object, Object> others = new LinkedHashMap<>();
+		others.put(RubySymbol.of("no_self_notified"), settingsRepository.raw("default_users_no_self_notified").orElse("1"));
+		others.put(RubySymbol.of("auto_watch_on"), new ArrayList<>(autoWatch));
+		Map<Object, Object> layout = new LinkedHashMap<>();
+		layout.put("left", new ArrayList<>(List.of("issuesassignedtome")));
+		layout.put("right", new ArrayList<>(List.of("issuesreportedbyme")));
+		others.put(RubySymbol.of("my_page_layout"), layout);
+		others.put(RubySymbol.of("my_page_settings"), new LinkedHashMap<>());
+		boolean hideMail = settingsRepository.raw("default_users_hide_mail").map(v -> v.strip().equals("1") || v.strip().equals("true"))
+				.orElse(true);
+		String timeZone = settingsRepository.raw("default_users_time_zone").orElse("");
+		tx.insertAndGetKey(PreparedSql.of("insert into user_preferences (user_id, others, hide_mail, time_zone) values (?, ?, ?, ?)",
+				userId, RubyYaml.dump(others), hideMail, timeZone));
+		return autoWatch;
+	}
+
 	/** UserPreference#auto_watch_on: the stored list, or the setting's default for a user without preferences. */
-	private List<String> autoWatchOn(long userId) {
-		Optional<String> others = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", userId),
+	private List<String> autoWatchOn(SqlOperations tx, long userId) {
+		Optional<String> others = tx.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", userId),
 				r -> r.getString(1) == null ? "" : r.getString(1));
 		if (others.isEmpty()) {
-			return IssueSettings.of(settingsRepository).defaultAutoWatchOn();
+			return createPreferences(tx, userId);
 		}
 		try {
 			if (!others.get().isBlank() && RubyYaml.load(others.get()) instanceof Map<?, ?> m) {
@@ -2149,6 +2199,76 @@ public final class IssueEditService {
 				}
 			}
 		}
+	}
+
+	// =========================================================================================
+	// attachments (T-108)
+	// =========================================================================================
+
+	/**
+	 * save_attachments: the {@code uploads} parameter ([{token, filename, description, content_type}]).
+	 * Unknown tokens make the save fail; invalid files (extension, lengths) are left out.
+	 */
+	private void takeUploads(Edit e, Map<String, Object> attrs) {
+		Object v = attrs.remove("uploads");
+		if (attachments == null || !(v instanceof Collection<?> list)) {
+			return;
+		}
+		for (Object x : list) {
+			if (!(x instanceof Map<?, ?> m) || m.isEmpty()) {
+				continue;
+			}
+			Object token = m.get("token");
+			if (!present(token)) {
+				continue;
+			}
+			Optional<AttachmentService.Attachment> a = attachments.findByToken(String.valueOf(token));
+			if (a.isEmpty()) {
+				e.failedUploads++;
+				continue;
+			}
+			AttachmentService.Attachment p = attachments.prepared(a.get(), new AttachmentService.Upload(String.valueOf(token),
+					m.get("filename") == null ? null : String.valueOf(m.get("filename")),
+					m.get("description") == null ? null : String.valueOf(m.get("description")),
+					m.get("content_type") == null ? null : String.valueOf(m.get("content_type"))));
+			if (p != null) {
+				e.uploads.add(p);
+			}
+		}
+	}
+
+	/**
+	 * Deletes an attachment ({@code AttachmentsController#destroy}): an issue's file needs the issue to
+	 * be visible and editable (attributes); the issue gets a journal "File deleted" (the issue row is
+	 * not saved). A lone upload may be deleted by its author.
+	 */
+	public void deleteAttachment(long attachmentId, UserAccount user) {
+		AttachmentService.Attachment a = attachments.find(attachmentId).orElseThrow(() -> new NotFoundException("attachment " + attachmentId));
+		if (a.containerId() == null) {
+			attachments.deleteUpload(attachmentId, user);
+			return;
+		}
+		if (!"Issue".equals(a.containerType())) {
+			throw new ForbiddenException();
+		}
+		AccessControl access = AccessControl.forUser(db, user);
+		IssueRecord issue = IssueRecord.load(db, a.containerId()).orElseThrow(() -> new NotFoundException("issue"));
+		Edit e = new Edit(user, access, IssueSettings.of(settingsRepository));
+		e.before = issue;
+		e.r = issue.copy();
+		if (!visible(db, access, issue.id) || !attributesEditable(e)) {
+			throw new ForbiddenException();
+		}
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		db.inTransaction(tx -> {
+			tx.update(PreparedSql.of("delete from attachments where id = ?", attachmentId));
+			e.journal = true;
+			e.journalUserId = user.id();
+			long journalId = insertJournal(tx, e, "", false, now);
+			insertDetails(tx, journalId, List.<String[]>of(new String[] { "attachment", String.valueOf(a.id()), a.filename(), null }));
+			return null;
+		});
+		attachments.deleteFileIfUnused(a);
 	}
 
 	// =========================================================================================

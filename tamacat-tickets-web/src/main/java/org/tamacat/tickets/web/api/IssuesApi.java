@@ -242,7 +242,7 @@ public class IssuesApi extends ApiServlet {
 		String[] seg = segments(req);
 		jakarta.json.JsonObject body = ApiSupport.readObject(req, MAX_ISSUE_BODY);
 		Map<String, Object> params = params(body.getJsonObject("issue"));
-		IssueEditService service = new IssueEditService(app().db(), app().settings(), app().clock());
+		IssueEditService service = app().issueEdit();
 		if (seg.length == 1 && seg[0].equals("form")) {
 			Long issueId = body.containsKey("issueId") && !body.isNull("issueId") ? body.getJsonNumber("issueId").longValue() : null;
 			ApiSupport.ok(res, formJson(service.form(user, issueId, params), IssueDetailService.minutesFormat(app().settings())).build());
@@ -266,7 +266,7 @@ public class IssuesApi extends ApiServlet {
 		}
 		long id = id(seg[0]);
 		jakarta.json.JsonObject body = ApiSupport.readObject(req, MAX_ISSUE_BODY);
-		IssueEditService.Saved saved = new IssueEditService(app().db(), app().settings(), app().clock())
+		IssueEditService.Saved saved = app().issueEdit()
 				.update(id, user, params(body.getJsonObject("issue")));
 		JsonObjectBuilder b = Json.createObjectBuilder().add("id", saved.issueId()).add("lockVersion", saved.lockVersion());
 		if (saved.journalId() == null) {
@@ -382,6 +382,8 @@ public class IssuesApi extends ApiServlet {
 				.add("commentsInReverseOrder", d.commentsInReverseOrder())
 				// what the user may do here (the server checks again on each change)
 				.add("canEdit", access.allowedTo("edit_issues", pid) || access.allowedTo("add_issue_notes", pid)
+						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
+				.add("canEditAttributes", access.allowedTo("edit_issues", pid)
 						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
 				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid));
 		nullable(b, "description", d.description());

@@ -31,6 +31,7 @@ public final class AppContext implements AutoCloseable {
 	private final PasswordService passwords;
 	private final Clock clock;
 	private final String version;
+	private final org.tamacat.tickets.attachment.AttachmentService attachments;
 
 	public AppContext(AppConfig config, RedmineDatabase redmine, Clock clock, String version) {
 		this.config = Objects.requireNonNull(config, "config");
@@ -44,6 +45,8 @@ public final class AppContext implements AutoCloseable {
 		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable());
 		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
+		this.attachments = new org.tamacat.tickets.attachment.AttachmentService(redmine.database(), settings,
+				org.tamacat.tickets.storage.AttachmentStorageProvider.load(config), clock);
 	}
 
 	public static AppContext of(ServletContext sc) {
@@ -86,6 +89,16 @@ public final class AppContext implements AutoCloseable {
 
 	public PasswordService passwords() {
 		return passwords;
+	}
+
+	/** Attachments in the configured storage (T-108). */
+	public org.tamacat.tickets.attachment.AttachmentService attachments() {
+		return attachments;
+	}
+
+	/** Creates and updates issues, with attachments. */
+	public org.tamacat.tickets.issue.edit.IssueEditService issueEdit() {
+		return new org.tamacat.tickets.issue.edit.IssueEditService(redmine.database(), settings, clock, attachments);
 	}
 
 	public Clock clock() {
