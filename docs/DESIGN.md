@@ -259,6 +259,8 @@ Redmine の権限判定を、Redmine のコードを参照せず挙動の観察�
   - API：`POST /api/issues`、`PUT /api/issues/{id}`（409 は競合）、`POST /api/issues/form`（Redmine の `update_form`：トラッカー・ステータスを変えるたびに項目と選択肢を取り直す）。画面は `/projects/{identifier}/issues/new` と詳細画面の「編集」。値は変えた項目だけを送る。
   - Redmine 7.0.3 と DB 差分で突き合わせ済み（IssueEditCompatTest：作成・更新・検証エラー・子チケット・非公開注記・トラッカー変更・ワークフロー・重複のクローズ・日程変更・競合・権限の 21 操作）。
 
+- **注記と注記の編集（T-107）**：注記の追加は更新（T-106）の `notes` / `private_notes`。非公開にできるのは `set_notes_private` があるときだけで、注記と変更が同時なら Redmine と同じく 2 つの履歴に分ける。注記の編集は `JournalsController#update` に従う（`JournalService`）：`Journal.visible`（チケットが見えて、非公開注記は自分のものか `view_private_notes`）でなければ 404、`edit_issue_notes`（自分の注記なら `edit_own_issue_notes`）がなければ 403。`notes` / `private_notes` と `updated_by_id` / `updated_on` を書き換え、何も変わらなければ書かない。空にした注記も行は残る（Redmine 7 は消さず、履歴に出さないだけ）。API は `PUT /api/journals/{id}`。Redmine 7.0.3 と DB 差分で突き合わせ済み（JournalEditCompatTest：5 ユーザー × 8 件 + 非公開の切り替えなど）。
+
 ### 5.3 カスタムフィールド
 - 形式（`field_format`）：`string`、`text`、`int`、`float`、`date`、`bool`、`list`、`enumeration`、`user`、`version`、`link`、`attachment`。複数値（`multiple`）は `custom_values` を複数行。
 - 対象：`IssueCustomField`、`ProjectCustomField`、`UserCustomField`、`TimeEntryCustomField`、`VersionCustomField`、`GroupCustomField`、各 Enumeration 用。

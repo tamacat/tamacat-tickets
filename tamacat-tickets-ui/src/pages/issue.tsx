@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -13,6 +14,7 @@ import ProgressBar from '@cloudscape-design/components/progress-bar';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
+import Textarea from '@cloudscape-design/components/textarea';
 
 import { api, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
@@ -50,6 +52,7 @@ interface Journal {
   createdOn: string | null;
   updatedOn: string | null;
   details: Detail[];
+  editable: boolean;
 }
 
 interface IssueData {
@@ -70,6 +73,8 @@ interface IssueData {
   watchers: (Ref & { group: boolean })[] | null;
   journals: Journal[];
   commentsInReverseOrder: boolean;
+  canEdit: boolean;
+  canSetNotesPrivate: boolean;
 }
 
 const issueLabel = (i: IssueRow) => `${i.tracker.name} #${i.id}`;
@@ -211,7 +216,7 @@ function IssuePage() {
           <Header
             variant="h1"
             actions={
-              boot.readOnly ? undefined : (
+              boot.readOnly || !data.canEdit ? undefined : (
                 <Button iconName="edit" onClick={() => setEditing(!editing)}>
                   {t('issue.edit')}
                 </Button>
@@ -338,26 +343,8 @@ function IssuePage() {
               ) : (
                 <SpaceBetween size="l">
                   {journals.map((j) => (
-                    <div key={j.id} id={`note-${j.indice}`}>
-                      <SpaceBetween size="xs">
-                        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-                          <Link href={`#note-${j.indice}`}>#{j.indice}</Link>
-                          <strong>{j.user?.name ?? t('issue.anonymous')}</strong>
-                          <Box variant="span" color="text-body-secondary">
-                            {formatTime(j.createdOn)}
-                          </Box>
-                          {j.privateNotes && <Badge color="red">{t('issue.privateNotes')}</Badge>}
-                        </SpaceBetween>
-                        {j.details.length > 0 && (
-                          <ul className="ttkt-details">
-                            {j.details.map((d) => (
-                              <DetailLine key={d.id} d={d} />
-                            ))}
-                          </ul>
-                        )}
-                        {j.notes ? <div className="ttkt-pre">{j.notes}</div> : null}
-                      </SpaceBetween>
-                    </div>
+                    <JournalEntry key={j.id} j={j} canSetPrivate={data.canSetNotesPrivate} onSaved={reload}
+                      onError={(m) => push('error', m)} />
                   ))}
                 </SpaceBetween>
               )}
@@ -386,3 +373,68 @@ function IssuePage() {
 }
 
 mount(<IssuePage />);
+
+/** One entry of the history: changes, notes, and editing the notes when allowed (Redmine's journals#edit). */
+function JournalEntry(props: { j: Journal; canSetPrivate: boolean; onSaved: () => void; onError: (m: string) => void }) {
+  const { j } = props;
+  const [editing, setEditing] = useState(false);
+  const [notes, setNotes] = useState(j.notes ?? '');
+  const [priv, setPriv] = useState(j.privateNotes);
+  const [saving, setSaving] = useState(false);
+  const save = () => {
+    setSaving(true);
+    api
+      .put(`/api/journals/${j.id}`, props.canSetPrivate ? { notes, privateNotes: priv } : { notes })
+      .then(() => {
+        setEditing(false);
+        props.onSaved();
+      })
+      .catch((e) => props.onError(errorText(e)))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <div id={`note-${j.indice}`}>
+      <SpaceBetween size="xs">
+        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+          <Link href={`#note-${j.indice}`}>#{j.indice}</Link>
+          <strong>{j.user?.name ?? t('issue.anonymous')}</strong>
+          <Box variant="span" color="text-body-secondary">
+            {formatTime(j.createdOn)}
+            {j.updatedBy ? ` ${t('journal.updatedBy', { user: j.updatedBy.name, time: formatTime(j.updatedOn) })}` : ''}
+          </Box>
+          {j.privateNotes && <Badge color="red">{t('issue.privateNotes')}</Badge>}
+          {j.editable && !boot.readOnly && !editing && j.notes && (
+            <Button variant="inline-icon" iconName="edit" ariaLabel={t('journal.edit')} onClick={() => setEditing(true)} />
+          )}
+        </SpaceBetween>
+        {j.details.length > 0 && (
+          <ul className="ttkt-details">
+            {j.details.map((d) => (
+              <DetailLine key={d.id} d={d} />
+            ))}
+          </ul>
+        )}
+        {editing ? (
+          <SpaceBetween size="xs">
+            <Textarea value={notes} rows={5} onChange={(e) => setNotes(e.detail.value)} ariaLabel={t('issue.form.notes')} />
+            {props.canSetPrivate && (
+              <Checkbox checked={priv} onChange={(e) => setPriv(e.detail.checked)}>
+                {t('issue.privateNotes')}
+              </Checkbox>
+            )}
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button variant="primary" loading={saving} onClick={save}>
+                {t('common.save')}
+              </Button>
+              <Button variant="link" onClick={() => setEditing(false)}>
+                {t('common.cancel')}
+              </Button>
+            </SpaceBetween>
+          </SpaceBetween>
+        ) : j.notes ? (
+          <div className="ttkt-pre">{j.notes}</div>
+        ) : null}
+      </SpaceBetween>
+    </div>
+  );
+}

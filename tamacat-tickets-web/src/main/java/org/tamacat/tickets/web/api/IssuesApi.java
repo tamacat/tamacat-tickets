@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
@@ -369,6 +370,7 @@ public class IssuesApi extends ApiServlet {
 	/** {@code GET /api/issues/{id}}: 404 when it does not exist, 403 when the user may not see it. */
 	private void detail(HttpServletResponse res, long id, AccessControl access, UserAccount user) throws IOException {
 		IssueDetailService.IssueDetail d = new IssueDetailService(app().db(), app().settings()).detail(id, access, user);
+		long pid = d.issue().projectId();
 		boolean minutes = IssueDetailService.minutesFormat(app().settings());
 		JsonObjectBuilder b = Json.createObjectBuilder()
 				.add("issue", row(d.issue()))
@@ -377,7 +379,11 @@ public class IssuesApi extends ApiServlet {
 				.add("showCategory", d.showCategory())
 				.add("showFixedVersion", d.showFixedVersion())
 				.add("leaf", d.leaf())
-				.add("commentsInReverseOrder", d.commentsInReverseOrder());
+				.add("commentsInReverseOrder", d.commentsInReverseOrder())
+				// what the user may do here (the server checks again on each change)
+				.add("canEdit", access.allowedTo("edit_issues", pid) || access.allowedTo("add_issue_notes", pid)
+						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
+				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid));
 		nullable(b, "description", d.description());
 		nullable(b, "estimatedHoursText", d.issue().estimatedHours() == null ? null
 				: IssueDetailService.formatHours(d.issue().estimatedHours().doubleValue(), minutes));
@@ -422,6 +428,7 @@ public class IssuesApi extends ApiServlet {
 		JsonArrayBuilder journals = Json.createArrayBuilder();
 		for (IssueDetailService.JournalView j : d.journals()) {
 			JsonObjectBuilder o = Json.createObjectBuilder().add("id", j.id()).add("indice", j.indice()).add("privateNotes", j.privateNotes());
+			o.add("editable", j.userId() != null && org.tamacat.tickets.issue.edit.JournalService.editableBy(access, user, pid, j.userId()));
 			ref(o, "user", j.userId(), j.userName());
 			ref(o, "updatedBy", j.updatedById(), j.updatedByName());
 			nullable(o, "notes", j.notes());
