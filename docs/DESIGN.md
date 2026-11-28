@@ -385,6 +385,16 @@ public interface AttachmentStorage {
 - レポート（`Redmine::Helpers::TimeReport`）：基準（プロジェクト・ステータス・バージョン・カテゴリ・ユーザー・トラッカー・作業分類・チケット、3 つまで）と期間（年・月・週・日）で合計する。カスタムフィールドの基準は後で。
 - 比較（TimelogCompatTest）：記録・編集・削除の DB の変更と結果、一覧（13 のフィルター・並べ替え・表示範囲）、レポート（4 通り）が Redmine 7.0.3 と一致。
 
+### 5.11 バージョン・ロードマップ・カテゴリ（T-204）
+`org.tamacat.tickets.version`（`VersionService` / `VersionEditService` / `CategoryService`）、`/api/versions`、`/api/issue_categories`。画面は Redmine と同じ URL（`/projects/{id}/roadmap`（`/versions`）、`/versions/{id}[/edit]`、`/projects/{id}/versions/new`、`/projects/{id}/settings[/versions|/categories]`、`/projects/{id}/issue_categories/new`、`/issue_categories/{id}/edit`）。
+- ロードマップ（`VersionsController#index`）：`shared_versions` と、サブプロジェクトを含めるとき（既定は `display_subprojects_issues`）はサブプロジェクトの見えるバージョン。`Version#<=>`（期日、なしは後ろ、名前は Ruby の文字列比較、id）で並べ、完了したもの（`completed?`：終了、または期日を過ぎて未完了のチケットがない）は「完了したバージョン」に分ける。関連するチケットは選んだトラッカー（既定は `is_in_roadmap`）・対象のプロジェクトの見えるものを、プロジェクトの木・トラッカー・id の順に出す。ほかのプロジェクトのバージョンで関連するチケットがないものは出さない。
+- 進捗（`FixedIssuesExtension`、見えるチケットについて）：完了率は完了したチケットの割合、進捗率は予定工数で重み付けした進捗率（親チケットは見える子孫の予定工数の合計、予定工数がないものは平均で数える。Ruby の `Array#sum` と同じ補正付きの和）。
+- バージョンの画面（`#show`）：予定工数・残工数（見えるチケット）、作業時間（`allowed_to_view_all_time_entries?` のとき、すべてのチケット）、「チケットの集計」（トラッカー・ステータス・優先度・作成者・担当者・カテゴリ。並びは Redmine の `<=>`、なしは最後）。
+- 作成・更新・削除（`manage_versions`）：安全な属性、`allowed_sharings`（`system` は管理者、`hierarchy` / `tree` はルートのプロジェクトで `manage_versions`）、検証（名前の必須・プロジェクト内で一意（大文字小文字を区別）・60 文字、説明と Wiki ページ 255 文字、日付は `YYYY-MM-DD`、ステータス・共有の値）、デフォルトのバージョン、カスタムフィールドの値。共有を狭めたときは、共有されなくなったほかのプロジェクトのチケットから対象バージョンを外す（`Issue.update_versions`：注記なしの履歴を残して保存、検証に通らないチケットはそのまま）。削除はチケット・バージョン形式のカスタム値・添付から参照されていないときだけ。「完了したバージョンを終了にする」（`close_completed_versions`）。Redmine と同じく、利用者の「今日」を読むとき利用者の設定行がなければ作る。
+- カテゴリ（`manage_categories`）：名前（必須・一意・60 文字）と担当者（`assignable_users`）。チケットのあるカテゴリの削除は、割り当てを外すか同じプロジェクトの別のカテゴリに移すかを選ぶ（`update_all` なので `lock_version` も増える）。
+- プロジェクトの設定画面は T-204 ではバージョンとカテゴリのタブだけ（ほかのタブは T-208）。バージョンの添付ファイル（ファイル一覧）、テキスト出力、カスタムフィールドの細かい書式の検査は後で。
+- 比較（VersionCompatTest）：ロードマップ（9 通り）、バージョンの画面（10 通り）、作成・更新・削除・終了（19 通り）、カテゴリ（10 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ

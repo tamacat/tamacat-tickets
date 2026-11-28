@@ -400,6 +400,40 @@ public final class IssueEditService {
 		return save(e);
 	}
 
+	/**
+	 * {@code Issue.update_versions_from_sharing_change} (T-204): after a version's sharing was
+	 * narrowed, the issues of other projects that no longer share it lose it, each saved with a
+	 * journal by {@code user} (Redmine's {@code User.current}). An issue that does not validate is
+	 * left as it is ({@code issue.save} returning false).
+	 */
+	public void unassignUnsharedVersion(UserAccount user, long versionId) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = user == null ? AccessControl.anonymous(db) : AccessControl.forUser(db, user);
+		List<Long> ids = db.queryList(PreparedSql.of("select i.id from issues i join projects p on p.id = i.project_id"
+				+ " join versions v on v.id = i.fixed_version_id where i.fixed_version_id = ? and i.project_id <> v.project_id"
+				+ " and v.sharing <> ? order by i.id", versionId, "system"), r -> r.getLong(1));
+		for (long id : ids) {
+			IssueRecord found = IssueRecord.load(db, id).orElse(null);
+			if (found == null || found.fixedVersionId == null || found.projectId == null
+					|| masters.sharedVersions(found.projectId).stream().anyMatch(v -> v.id() == versionId)) {
+				continue;
+			}
+			Edit e = new Edit(user, access, st);
+			e.before = found;
+			e.r = found.copy();
+			loadCustomValues(e);
+			e.journal = true;
+			e.journalUserId = user == null ? 0 : user.id();
+			e.cfBefore = snapshot(e.cf);
+			e.r.fixedVersionId = null;
+			try {
+				save(e);
+			} catch (ValidationException ex) {
+				LOG.debug("issue {} keeps version {}: {}", id, versionId, ex.fieldErrors());
+			}
+		}
+	}
+
 	// =========================================================================================
 	// permissions
 	// =========================================================================================

@@ -29,7 +29,7 @@ import org.tamacat.tickets.web.WebSession;
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
-		"/time_entries", "/time_entries/*" })
+		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -50,7 +50,9 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/issues/*", new PageDef("issue", "nav.issues")),
 			Map.entry("/projects/*/issues/new", new PageDef("issue-new", "issue.new")),
 			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")),
-			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")));
+			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")),
+			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
+			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -67,7 +69,12 @@ public class PageServlet extends HttpServlet {
 			// /projects/{id}/time_entries[/new|/report]
 			boolean timelog = seg.length >= 2 && seg[1].equals("time_entries")
 					&& (seg.length == 2 || (seg.length == 3 && (seg[2].equals("new") || seg[2].equals("report"))));
-			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog) {
+			// /projects/{id}/roadmap, /versions[/new]; /settings[/{tab}], /issue_categories/new (T-204)
+			boolean roadmap = seg.length == 2 && (seg[1].equals("roadmap") || seg[1].equals("versions"));
+			boolean newVersion = seg.length == 3 && seg[1].equals("versions") && seg[2].equals("new");
+			boolean settings = (seg.length == 2 || seg.length == 3) && seg[1].equals("settings");
+			boolean newCategory = seg.length == 3 && seg[1].equals("issue_categories") && seg[2].equals("new");
+			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -122,7 +129,68 @@ public class PageServlet extends HttpServlet {
 					return;
 				}
 			}
-			path = timelog ? "/time_entries" : wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
+			if (roadmap || newVersion || settings || newCategory) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				boolean ok = roadmap ? access.allowedTo("view_issues", pid)
+						: newVersion ? access.allowedTo("manage_versions", pid)
+								: newCategory ? access.allowedTo("manage_categories", pid)
+										: access.allowedTo("manage_versions", pid) || access.allowedTo("manage_categories", pid);
+				if (!ok) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				String key = roadmap ? "roadmap.title" : newVersion ? "version.new" : newCategory ? "category.new" : "settings.title";
+				pageTitle = m.getOrDefault(key, key) + " - " + pageTitle;
+				path = roadmap || newVersion ? "/versions" : "/project-settings";
+			} else {
+				path = timelog ? "/time_entries" : wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
+			}
+		}
+		if (req.getServletPath().equals("/versions")) {
+			// /versions/{id}[/edit]: a version the user may see; editing needs manage_versions in its project
+			if (info == null || !info.matches("/\\d{1,18}(/edit)?")) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			AppContext app = AppContext.of(getServletContext());
+			var access = app.access(WebSession.currentUser(req));
+			try {
+				var v = new org.tamacat.tickets.version.VersionService(app.db(), app.settings(), app.clock())
+						.visible(Long.parseLong(info.substring(1).split("/")[0]), access);
+				if (info.endsWith("/edit") && !access.allowedTo("manage_versions", v.projectId())) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				pageTitle = v.name();
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+		}
+		if (path.equals("/issue_categories")) {
+			// /issue_categories/{id}/edit: manage_categories in the category's project
+			if (info == null || !info.matches("/\\d{1,18}/edit")) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			AppContext app = AppContext.of(getServletContext());
+			try {
+				new org.tamacat.tickets.version.CategoryService(app.db(), app.settings())
+						.find(Long.parseLong(info.substring(1, info.indexOf('/', 1))), WebSession.currentUser(req));
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			path = "/project-settings";
 		}
 		if (path.equals("/issues") && info != null && info.matches("/\\d{1,18}/time_entries/new")) {
 			// /issues/{id}/time_entries/new: logging time on the issue (visible, log_time in its project)

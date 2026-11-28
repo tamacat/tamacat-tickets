@@ -236,6 +236,23 @@ public final class AccessControl {
 		});
 	}
 
+	/** {@code User#allowed_to_view_all_time_entries?}: view_time_entries by a role whose visibility is {@code all}. */
+	public boolean allowedToViewAllTimeEntries(long projectId) {
+		if (!allowedTo("view_time_entries", projectId)) {
+			return false;
+		}
+		if (admin()) {
+			return true;
+		}
+		Optional<ProjectInfo> found = project(projectId);
+		if (found.isEmpty()) {
+			return false;
+		}
+		ProjectInfo p = found.get();
+		return rolesForProject(p).stream().filter(r -> (p.isPublic() || r.member()) && r.allowedTo("view_time_entries"))
+				.anyMatch(r -> r.timeEntriesVisibility() == null || r.timeEntriesVisibility().equals("all"));
+	}
+
 	/**
 	 * Redmine's {@code Tracker.visible(user)} as SQL on {@code projects} joined with the tracker's
 	 * projects: the user may view issues there, and the role's view permission covers the tracker

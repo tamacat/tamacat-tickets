@@ -186,7 +186,7 @@ function IssuePage() {
     ...(disabled('priority_id') ? [] : [{ label: t('field.priority'), value: i.priority.name }]),
     ...(disabled('assigned_to_id') ? [] : [{ label: t('field.assignedTo'), value: i.assignedTo?.name ?? '-' }]),
     ...(data.showCategory ? [{ label: t('field.category'), value: i.category?.name ?? '-' }] : []),
-    ...(data.showFixedVersion ? [{ label: t('field.fixedVersion'), value: i.fixedVersion?.name ?? '-' }] : []),
+    ...(data.showFixedVersion ? [{ label: t('field.fixedVersion'), value: i.fixedVersion ? <Link href={url(`/versions/${i.fixedVersion.id}`)}>{i.fixedVersion.name}</Link> : '-' }] : []),
   ];
   const estimated = () => {
     const own = hoursText(data.estimatedHoursText);

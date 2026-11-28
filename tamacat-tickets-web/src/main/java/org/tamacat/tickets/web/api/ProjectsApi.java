@@ -97,6 +97,12 @@ public class ProjectsApi extends ApiServlet {
 						.add("visible", access.allowedTo("view_issues", p.id())))
 				// the wiki tab: a wiki row and view_wiki_pages (Redmine's project menu)
 				.add("timeEntries", access.allowedTo("view_time_entries", p.id()))
+				// the roadmap tab: view_issues and versions to show; the settings tab (T-204: versions and categories)
+				.add("roadmap", access.allowedTo("view_issues", p.id())
+						&& new org.tamacat.tickets.version.VersionService(app().db(), app().settings(), app().clock()).hasRoadmap(p.id()))
+				.add("settings", access.allowedTo("manage_versions", p.id()) || access.allowedTo("manage_categories", p.id()))
+				.add("manageVersions", access.allowedTo("manage_versions", p.id()))
+				.add("manageCategories", access.allowedTo("manage_categories", p.id()))
 				.add("wiki", access.allowedTo("view_wiki_pages", p.id())
 						&& new org.tamacat.tickets.wiki.WikiService(app().db()).wiki(p.id()).isPresent())
 				.build());

@@ -66,9 +66,20 @@ const none = (): SelectProps.Option => ({ value: '', label: t('issue.form.none')
  * The issue form (Redmine's issues/new and the edit part of issues/show): only the fields the
  * user may change, with the choices the server allows. Only changed values are sent.
  */
+/** A new issue's values given in the URL (Redmine's issue[tracker_id]=..., e.g. issue[fixed_version_id] from a version). */
+function urlParams(): Params {
+  const o: Params = {};
+  new URLSearchParams(window.location.search).forEach((v, k) => {
+    const m = k.match(/^issue\[([a-z_]+)\]$/);
+    if (m) o[m[1]] = v;
+  });
+  return o;
+}
+
 export function IssueForm(props: { issueId?: number; project?: string; onSaved: (id: number) => void; onCancel?: () => void }) {
+  const [initial] = useState<Params>(() => (props.issueId ? {} : urlParams()));
   const [form, setForm] = useState<FormData | null>(null);
-  const [params, setParams] = useState<Params>({});
+  const [params, setParams] = useState<Params>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -88,7 +99,7 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
       .catch((e) => setError(errorText(e)));
   };
 
-  useEffect(() => load({}), []);
+  useEffect(() => load(initial), []);
 
   if (!form) {
     return error ? <Box color="text-status-error">{error}</Box> : <Spinner />;
