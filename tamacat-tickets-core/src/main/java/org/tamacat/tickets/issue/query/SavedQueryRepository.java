@@ -25,8 +25,8 @@ import org.tamacat.tickets.yaml.RubyYaml;
 import org.tamacat.tickets.yaml.UnsupportedYamlException;
 
 /**
- * Saved issue queries ({@code queries} with {@code type = 'IssueQuery'}), read only (saving comes
- * with T-205): Redmine's {@code IssueQuery.visible(user).global_or_on_project(project)} and the
+ * Saved issue queries ({@code queries} with {@code type = 'IssueQuery'}), read (saving is
+ * {@link QueryEditService}): Redmine's {@code IssueQuery.visible(user).global_or_on_project(project)} and the
  * default query ({@code IssueQuery.default}).
  */
 public final class SavedQueryRepository {
@@ -42,7 +42,7 @@ public final class SavedQueryRepository {
 	 * is empty for the default columns.
 	 */
 	public record SavedQuery(long id, String name, Long projectId, int visibility, long userId, List<Filter> filters,
-			List<Sort> sort, List<String> columns, String groupBy, String description, boolean readable) {
+			List<Sort> sort, List<String> columns, String groupBy, String description, boolean readable, List<String> totals) {
 	}
 
 	private final Database db;
@@ -54,7 +54,7 @@ public final class SavedQueryRepository {
 	}
 
 	private static final String COLUMNS = "queries.id, queries.name, queries.project_id, queries.visibility, queries.user_id,"
-			+ " queries.filters, queries.sort_criteria, queries.column_names, queries.group_by, queries.description";
+			+ " queries.filters, queries.sort_criteria, queries.column_names, queries.group_by, queries.description, queries.options";
 
 	/** The queries the user may use in a project (or globally when {@code projectId} is null), by name. */
 	public List<SavedQuery> visible(AccessControl access, UserAccount user, Long projectId) {
@@ -146,6 +146,7 @@ public final class SavedQueryRepository {
 		List<Filter> filters = new ArrayList<>();
 		List<Sort> sort = new ArrayList<>();
 		List<String> columns = new ArrayList<>();
+		List<String> totals = null;
 		try {
 			String f = r.getString("filters");
 			if (f != null && !f.isBlank() && RubyYaml.load(f) instanceof Map<?, ?> m) {
@@ -179,17 +180,50 @@ public final class SavedQueryRepository {
 			if (c != null && !c.isBlank() && RubyYaml.load(c) instanceof List<?> l) {
 				l.forEach(x -> columns.add(x instanceof RubySymbol sym ? sym.name() : String.valueOf(x)));
 			}
+			String o = r.getString("options");
+			if (o != null && !o.isBlank() && RubyYaml.load(o) instanceof Map<?, ?> m) {
+				for (var e : m.entrySet()) {
+					String k = e.getKey() instanceof RubySymbol sym ? sym.name() : String.valueOf(e.getKey());
+					if (k.equals("totalable_names") && e.getValue() instanceof List<?> l) {
+						List<String> t = new ArrayList<>();
+						l.forEach(x -> t.add(x instanceof RubySymbol sym ? sym.name() : String.valueOf(x)));
+						totals = List.copyOf(t);
+					}
+				}
+			}
 		} catch (UnsupportedYamlException e) {
 			LOG.warn("query {} is not readable: {}", id, e.getMessage());
 			readable = false;
 		}
 		return new SavedQuery(id, r.getString("name"), r.getNullableLong("project_id"), r.getInt("visibility"), r.getLong("user_id"),
 				List.copyOf(filters), List.copyOf(sort), List.copyOf(columns), r.getString("group_by"), r.getString("description"),
-				readable);
+				readable, totals);
 	}
 
-	/** The query to run for a saved query (filters, sort) in a project, page and size given. */
+	/** The query to run for a saved query (filters, sort, group; its own totals) in a project, page and size given. */
 	public static IssueQuery toIssueQuery(SavedQuery q, Long projectId, int page, int perPage) {
-		return new IssueQuery(projectId, q.filters(), q.sort().isEmpty() ? IssueQuery.DEFAULT_SORT : q.sort(), page, perPage);
+		return new IssueQuery(projectId, q.filters(), q.sort().isEmpty() ? IssueQuery.DEFAULT_SORT : q.sort(), page, perPage, q.groupBy(),
+				q.totals() != null ? q.totals() : List.of());
+	}
+
+	/** As {@link #toIssueQuery}, the totals defaulting to the setting. */
+	public IssueQuery issueQuery(SavedQuery q, Long projectId, int page, int perPage) {
+		return new IssueQuery(projectId, q.filters(), q.sort().isEmpty() ? IssueQuery.DEFAULT_SORT : q.sort(), page, perPage, q.groupBy(),
+				q.totals() != null ? q.totals() : defaultTotals());
+	}
+
+	/** Setting {@code issue_list_default_totals}. */
+	public List<String> defaultTotals() {
+		return settings.getStringList("issue_list_default_totals", List.of());
+	}
+
+	/** The role ids of a query ({@code queries_roles}). */
+	public List<Long> roleIds(long queryId) {
+		return db.queryList(PreparedSql.of("select role_id from queries_roles where query_id = ? order by role_id", queryId), r -> r.getLong(1));
+	}
+
+	/** A query of any visibility (for editing; {@code editable_by?} is checked by the caller). */
+	public Optional<SavedQuery> findForEdit(long id) {
+		return findAny(id);
 	}
 }

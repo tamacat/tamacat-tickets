@@ -162,7 +162,7 @@ class IssueQueryServiceTest {
 	@Test
 	void unsupportedFilter() {
 		assertThrows(IssueQueryService.UnsupportedFilterException.class, () -> ids(f("subject", "=", "x")));
-		assertThrows(IssueQueryService.UnsupportedFilterException.class, () -> ids(f("cf_1", "=", "x")));
+		assertThrows(IssueQueryService.UnsupportedFilterException.class, () -> ids(f("any_searchable", "~", "x")));
 	}
 
 	@Test

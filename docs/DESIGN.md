@@ -395,6 +395,16 @@ public interface AttachmentStorage {
 - プロジェクトの設定画面は T-204 ではバージョンとカテゴリのタブだけ（ほかのタブは T-208）。バージョンの添付ファイル（ファイル一覧）、テキスト出力、カスタムフィールドの細かい書式の検査は後で。
 - 比較（VersionCompatTest）：ロードマップ（9 通り）、バージョンの画面（10 通り）、作成・更新・削除・終了（19 通り）、カテゴリ（10 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
 
+### 5.12 クエリの保存・全フィルター・グループ化・合計（T-205）
+`org.tamacat.tickets.issue.query`（`IssueQueryService` / `IssueFilterSql` / `QueryEditService`）、`/api/issues`（`group_by`、`t[]`）、`/api/queries`。
+- フィルター（`IssueQuery#sql_for_*_field`、`Query#sql_for_custom_field`）：T-104 の分に加えて、履歴の演算子（`ev` / `!ev` / `cf`：ステータス・トラッカー・優先度・担当者・対象バージョン・カテゴリ。見える注記の履歴の変更前の値）、作成者のグループ・ロール、担当者のグループ・ロール、対象バージョンの期日・ステータス（プロジェクトの共有バージョン、または見えるバージョン）、説明、注記（見える注記）、ファイル名・ファイルの説明、作業時間（チケットの作業時間の合計）、最終更新者、関連（9 種類、`=` / `!` / `=p` / `=!p` / `!p` / `*o` / `!o` / `*` / `!*`、`relates` は両方向）、親チケット・子チケット（`=` / `~` / `*` / `!*`）、チケット番号、更新日の `*` / `!*`（更新の有無）、予定工数の値は `to_hours`、カスタムフィールド（`is_filter` で見えるもの。値は `custom_values` の文字列で比べ、数値は `CAST(... AS decimal(30,3))`、日付は "yyyy-MM-dd HH:mm:ss" の文字列で比べる。項目の表示条件 `visibility_by_project_condition` を含む）。`any_searchable`（検索）は T-207 の検索と合わせて後で。
+- 使えるフィルター（`available_filters`）だけを残す（プロジェクトの有無・権限・全トラッカーで無効な標準項目で変わる）。値の書式が不正なフィルター（`validate_query_filters`）があるクエリは、Redmine と同じくフィルターを 1 つも適用しない（画面の API は 400 `error.query.invalid`）。
+- グループ化（`group_by`）：プロジェクト・トラッカー・ステータス・優先度・作成者・担当者・カテゴリ・対象バージョン・開始日・期日・進捗率・非公開・更新日・作成日・終了日。日時は日付にまとめる（利用者のタイムゾーンがあれば Redmine と同じく MySQL の `CONVERT_TZ`）。並びはグループの列（並べ替えにあればその向き、なければ列の既定の向き）を先にする。グループごとの件数と合計を返す。カスタムフィールドでのグループ化は後で。
+- 合計（`totalable_names`）：予定工数・残工数・作業時間（`view_time_entries`、見える作業時間）・整数 / 小数のカスタムフィールド。小数は 2 桁に丸め、整数は切り捨て。既定は設定 `issue_list_default_totals`。
+- 保存（`QueriesController`）：作成は `save_queries`、変更・削除は `editable_by?`（管理者、自分の非公開クエリ、プロジェクトの公開クエリは `manage_public_queries`）。表示（非公開・ロール・公開）とロールは `manage_public_queries` か管理者のときだけ（ほかは非公開）。全プロジェクト向け、名前（必須・255 文字）、説明、フィルター・列（既定の列と同じなら NULL）・並べ替え（`Redmine::SortCriteria`：重複と空を除いて 3 つまで）・グループ・合計を Redmine と同じ YAML で書く（`options` は `totalable_names`、`display_type`、`draw_*`）。公開でなくなったクエリはプロジェクトの既定のクエリから外し、ロール以外になればロールを消す。
+- Redmine と同じく、チケットを一覧にするとき利用者の設定行がなければ作る（`User.current.time_zone`）。
+- 列の選択（カスタムフィールドや作業時間などの列）は後で。
+
 ---
 
 ## 6. セキュリティ

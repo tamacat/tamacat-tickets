@@ -1,17 +1,22 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Checkbox from '@cloudscape-design/components/checkbox';
 import ExpandableSection from '@cloudscape-design/components/expandable-section';
+import Form from '@cloudscape-design/components/form';
+import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import Link from '@cloudscape-design/components/link';
+import Modal from '@cloudscape-design/components/modal';
 import Multiselect from '@cloudscape-design/components/multiselect';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import Pagination from '@cloudscape-design/components/pagination';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
-import { api, errorText } from '../lib/api';
+import { api, ApiError, errorText, fieldError } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { formatTime, type IssueRow, type Ref } from '../lib/issues';
@@ -29,16 +34,46 @@ interface Sort {
   desc: boolean;
 }
 
+type Row = IssueRow & { group?: string };
+
+interface Group {
+  key: string;
+  label: string | null;
+  count: number;
+  totals: Record<string, number>;
+}
+
 interface ListResponse {
   project?: { id: number; identifier: string; name: string };
   canAddIssues?: boolean;
-  query: { id?: number; name?: string; filters: Filter[]; sort: Sort[]; columns: string[] };
+  query: {
+    id?: number;
+    name?: string;
+    editable?: boolean;
+    filters: Filter[];
+    sort: Sort[];
+    columns: string[];
+    groupBy: string | null;
+    totals: string[];
+  };
   savedQueries: { id: number; name: string; global: boolean }[];
   total: number;
   page: number;
   perPage: number;
   perPageOptions: number[];
-  issues: IssueRow[];
+  issues: Row[];
+  groups: Group[];
+  totals: Record<string, number>;
+  availableTotals: string[];
+  canSaveQuery: boolean;
+}
+
+interface CustomFieldFilter {
+  id: string;
+  name: string;
+  type: string;
+  format: string;
+  values: { id: string; name: string }[];
 }
 
 interface Options {
@@ -48,16 +83,39 @@ interface Options {
   versions: Ref[];
   categories: Ref[];
   assignees: (Ref & { group: boolean })[];
+  customFields: CustomFieldFilter[];
+  groups: Ref[];
+  roles: Ref[];
+  projects: Ref[];
+  groupable: string[];
+  canPublish: boolean;
 }
 
 // ---- filters (Redmine's operators by filter type) ------------------------------------------
 
-type FieldType = 'status' | 'list' | 'list_optional' | 'text' | 'date' | 'date_past' | 'number';
+type FieldType =
+  | 'status'
+  | 'list'
+  | 'list_history'
+  | 'list_optional'
+  | 'list_optional_history'
+  | 'text'
+  | 'string'
+  | 'date'
+  | 'date_past'
+  | 'number'
+  | 'relation'
+  | 'tree';
 
 const OPERATORS: Record<FieldType, string[]> = {
-  status: ['o', '=', '!', 'c', '*'],
+  status: ['o', '=', '!', 'ev', '!ev', 'cf', 'c', '*'],
   list: ['=', '!'],
+  list_history: ['=', '!', 'ev', '!ev', 'cf'],
   list_optional: ['=', '!', '!*', '*'],
+  list_optional_history: ['=', '!', 'ev', '!ev', 'cf', '!*', '*'],
+  string: ['~', '*~', '=', '!~', '!', '^', '$', '!*', '*'],
+  relation: ['=', '!', '=p', '=!p', '!p', '*o', '!o', '!*', '*'],
+  tree: ['=', '~', '!*', '*'],
   text: ['~', '*~', '!~', '^', '$', '!*', '*'],
   date: ['=', '>=', '<=', '><', '<t+', '>t+', '><t+', 't+', 'nd', 't', 'ld', 'nw', 'w', 'lw', 'l2w', 'nm', 'm', 'lm', 'y',
     '>t-', '<t-', '><t-', 't-', '!*', '*'],
@@ -66,7 +124,7 @@ const OPERATORS: Record<FieldType, string[]> = {
 };
 
 /** operators without a value */
-const NO_VALUE = new Set(['o', 'c', '*', '!*', 't', 'ld', 'nd', 'w', 'lw', 'l2w', 'nw', 'm', 'lm', 'nm', 'y']);
+const NO_VALUE = new Set(['o', 'c', '*', '!*', 't', 'ld', 'nd', 'w', 'lw', 'l2w', 'nw', 'm', 'lm', 'nm', 'y', '*o', '!o']);
 /** operators with a number of days */
 const DAYS = new Set(['>t-', '<t-', '><t-', 't-', '<t+', '>t+', '><t+', 't+']);
 
@@ -82,15 +140,29 @@ const me = (): SelectProps.Option => ({ value: 'me', label: t('issues.me') });
 const refs = (list: Ref[]): SelectProps.Option[] => list.map((r) => ({ value: String(r.id), label: r.name }));
 const users = (o: Options, groups: boolean) => [me(), ...refs(o.assignees.filter((a) => groups || !a.group))];
 
+const RELATIONS = ['relates', 'duplicates', 'duplicated', 'blocks', 'blocked', 'precedes', 'follows', 'copied_to', 'copied_from'];
+
 const FIELDS: FieldDef[] = [
   { id: 'status_id', type: 'status', label: 'field.status', options: (o) => refs(o.statuses) },
-  { id: 'tracker_id', type: 'list', label: 'field.tracker', options: (o) => refs(o.trackers) },
-  { id: 'priority_id', type: 'list', label: 'field.priority', options: (o) => refs(o.priorities) },
+  { id: 'tracker_id', type: 'list_history', label: 'field.tracker', options: (o) => refs(o.trackers) },
+  { id: 'priority_id', type: 'list_history', label: 'field.priority', options: (o) => refs(o.priorities) },
   { id: 'author_id', type: 'list', label: 'field.author', options: (o) => users(o, false) },
-  { id: 'assigned_to_id', type: 'list_optional', label: 'field.assignedTo', options: (o) => users(o, true) },
-  { id: 'fixed_version_id', type: 'list_optional', label: 'field.fixedVersion', options: (o) => refs(o.versions), projectOnly: true },
-  { id: 'category_id', type: 'list_optional', label: 'field.category', options: (o) => refs(o.categories), projectOnly: true },
+  { id: 'author.group', type: 'list', label: 'filter.authorGroup', options: (o) => refs(o.groups) },
+  { id: 'author.role', type: 'list', label: 'filter.authorRole', options: (o) => refs(o.roles) },
+  { id: 'assigned_to_id', type: 'list_optional_history', label: 'field.assignedTo', options: (o) => users(o, true) },
+  { id: 'member_of_group', type: 'list_optional', label: 'filter.memberOfGroup', options: (o) => refs(o.groups) },
+  { id: 'assigned_to_role', type: 'list_optional', label: 'filter.assignedToRole', options: (o) => refs(o.roles) },
+  { id: 'fixed_version_id', type: 'list_optional_history', label: 'field.fixedVersion', options: (o) => refs(o.versions), projectOnly: true },
+  { id: 'fixed_version.due_date', type: 'date', label: 'filter.versionDueDate' },
+  { id: 'fixed_version.status', type: 'list', label: 'filter.versionStatus', options: () =>
+    ['open', 'locked', 'closed'].map((s) => ({ value: s, label: t(`version.status.${s}`) })) },
+  { id: 'category_id', type: 'list_optional_history', label: 'field.category', options: (o) => refs(o.categories), projectOnly: true },
   { id: 'subject', type: 'text', label: 'field.subject' },
+  { id: 'description', type: 'text', label: 'field.description' },
+  { id: 'notes', type: 'text', label: 'filter.notes' },
+  { id: 'attachment', type: 'text', label: 'filter.attachment' },
+  { id: 'attachment_description', type: 'text', label: 'filter.attachmentDescription' },
+  { id: 'last_updated_by', type: 'list', label: 'filter.lastUpdatedBy', options: (o) => users(o, false) },
   { id: 'project.status', type: 'list', label: 'field.projectStatus', options: () => [
     { value: '1', label: t('project.active') },
     { value: '5', label: t('project.closed') },
@@ -108,9 +180,27 @@ const FIELDS: FieldDef[] = [
   { id: 'closed_on', type: 'date_past', label: 'field.closedOn' },
   { id: 'done_ratio', type: 'number', label: 'field.doneRatio' },
   { id: 'estimated_hours', type: 'number', label: 'field.estimatedHours' },
+  { id: 'spent_time', type: 'number', label: 'filter.spentTime' },
+  ...RELATIONS.map((r): FieldDef => ({ id: r, type: 'relation', label: `filter.${r}` })),
+  { id: 'parent_id', type: 'tree', label: 'filter.parent' },
+  { id: 'child_id', type: 'tree', label: 'filter.child' },
+  { id: 'issue_id', type: 'number', label: 'filter.issue' },
 ];
 
-const fieldDef = (id: string) => FIELDS.find((f) => f.id === id);
+/** The custom field filters of the options, as field definitions (their names are not message keys). */
+function customFields(o: Options | null): FieldDef[] {
+  return (o?.customFields ?? []).map((cf) => ({
+    id: cf.id,
+    type: cf.type === 'integer' || cf.type === 'float' ? 'number' : cf.type === 'list_optional' ? 'list_optional' : (cf.type as FieldType),
+    label: cf.name,
+    options: cf.values.length ? () => cf.values.map((v) => ({ value: v.id, label: v.name })) : undefined,
+  }));
+}
+
+let currentOptions: Options | null = null;
+const fieldDef = (id: string) => FIELDS.find((f) => f.id === id) ?? customFields(currentOptions).find((f) => f.id === id);
+/** A field's label: a message key, or a custom field's own name. */
+const fieldLabel = (f: FieldDef) => (f.id.startsWith('cf_') ? f.label : t(f.label));
 
 // ---- columns ------------------------------------------------------------------------------
 
@@ -146,6 +236,8 @@ interface State {
   sort: Sort[];
   page: number;
   perPage?: number;
+  groupBy?: string | null;
+  totals?: string[];
 }
 
 function toSearch(s: State): string {
@@ -162,6 +254,11 @@ function toSearch(s: State): string {
     p.append('query_id', String(s.queryId));
   }
   if (s.sort.length) p.append('sort', s.sort.map((c) => (c.desc ? `${c.column}:desc` : c.column)).join(','));
+  if (s.groupBy !== undefined) p.append('group_by', s.groupBy ?? '');
+  if (s.totals !== undefined) {
+    p.append('t[]', '');
+    s.totals.forEach((x) => p.append('t[]', x));
+  }
   if (s.page > 1) p.append('page', String(s.page));
   if (s.perPage) p.append('per_page', String(s.perPage));
   return p.toString();
@@ -200,7 +297,10 @@ function IssuesPage() {
     load(window.location.search);
     api
       .get<Options>(`/api/issues/options${projectKey ? `?project=${encodeURIComponent(projectKey)}` : ''}`)
-      .then(setOptions)
+      .then((o) => {
+        currentOptions = o;
+        setOptions(o);
+      })
       .catch((e) => push('error', errorText(e)));
     const onPop = () => load(window.location.search);
     window.addEventListener('popstate', onPop);
@@ -222,16 +322,58 @@ function IssuesPage() {
       sort: data?.query.sort ?? [],
       page: 1,
       perPage: data && data.perPage !== data.perPageOptions[0] ? data.perPage : undefined,
+      groupBy: filtered ? data?.query.groupBy ?? null : undefined,
+      totals: filtered ? data?.query.totals : undefined,
       ...change,
     };
+  };
+  const [saving, setSaving] = useState<'new' | 'edit' | null>(null);
+
+  const removeQuery = () => {
+    if (!data?.query.id || !window.confirm(t('query.confirmDelete'))) return;
+    api
+      .del(`/api/queries/${data.query.id}`)
+      .then(() => go({ sort: [], page: 1, filters: [{ field: 'status_id', operator: 'o', values: [''] }] }))
+      .catch((e) => push('error', errorText(e)));
   };
 
   const columns = (data?.query.columns ?? []).filter((c) => COLUMNS[c]);
   const sorted = data?.query.sort[0];
-  const columnDefinitions: TableProps.ColumnDefinition<IssueRow>[] = [
-    { id: 'id', header: '#', cell: (i) => <Link href={url(`/issues/${i.id}`)}>{i.id}</Link>, sortingField: 'id' },
-    ...columns.map((c) => ({ id: c, header: t(COLUMNS[c].label), cell: COLUMNS[c].cell, sortingField: c })),
+  const totalText = (totals: Record<string, number>) =>
+    Object.entries(totals)
+      .map(([k, v]) => `${totalLabel(k, options)}: ${k.startsWith('cf_') && Number.isInteger(v) ? v : v.toFixed(2)}`)
+      .join('  ');
+  // group header rows (Redmine's "group" rows): the label, the count and the totals of the group
+  const groupHeader = (g: Group) => (
+    <Box variant="strong">
+      {groupLabel(g, data?.query.groupBy ?? null)} <Box variant="small" display="inline">({g.count}) {totalText(g.totals)}</Box>
+    </Box>
+  );
+  const headerColumn = columns.includes('subject') ? 'subject' : 'id';
+  const columnDefinitions: TableProps.ColumnDefinition<Row | GroupRow>[] = [
+    {
+      id: 'id',
+      header: '#',
+      cell: (i) => ('groupRow' in i ? (headerColumn === 'id' ? groupHeader(i.groupRow) : '') : <Link href={url(`/issues/${i.id}`)}>{i.id}</Link>),
+      sortingField: 'id',
+    },
+    ...columns.map((c) => ({
+      id: c,
+      header: t(COLUMNS[c].label),
+      cell: (i: Row | GroupRow) => ('groupRow' in i ? (c === headerColumn ? groupHeader(i.groupRow) : '') : COLUMNS[c].cell(i)),
+      sortingField: c,
+    })),
   ];
+  const items: (Row | GroupRow)[] = [];
+  let lastGroup: string | undefined;
+  for (const i of data?.issues ?? []) {
+    if (data?.query.groupBy && i.group !== lastGroup) {
+      const g = data.groups.find((x) => x.key === i.group);
+      if (g) items.push({ groupRow: g, id: -items.length - 1 });
+      lastGroup = i.group;
+    }
+    items.push(i);
+  }
   const pages = data ? Math.max(1, Math.ceil(data.total / data.perPage)) : 1;
   const project = data?.project;
 
@@ -255,7 +397,7 @@ function IssuesPage() {
         variant="full-page"
         loading={loading}
         loadingText={t('common.loading')}
-        items={data?.issues ?? []}
+        items={items}
         trackBy="id"
         columnDefinitions={columnDefinitions}
         sortingColumn={sorted ? { sortingField: sorted.column } : undefined}
@@ -269,7 +411,13 @@ function IssuesPage() {
           <Header
             variant="awsui-h1-sticky"
             counter={data ? `(${data.total})` : undefined}
-            description={data?.query.name}
+            description={
+              data && (data.query.name || Object.keys(data.totals).length > 0)
+                ? [data.query.name, Object.keys(data.totals).length ? `${t('query.totals')}: ${totalText(data.totals)}` : '']
+                    .filter(Boolean)
+                    .join(' — ')
+                : undefined
+            }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 {project && data?.canAddIssues && !boot.readOnly && (
@@ -286,6 +434,13 @@ function IssuesPage() {
                     go({ queryId: id ? Number(id) : undefined, filters: id ? undefined : [{ field: 'status_id', operator: 'o', values: [''] }], sort: [], page: 1 });
                   }}
                 />
+                {data?.query.id && data.query.editable && (
+                  <>
+                    <Button onClick={() => setSaving('edit')}>{t('query.edit')}</Button>
+                    <Button onClick={removeQuery}>{t('query.delete')}</Button>
+                  </>
+                )}
+                {data?.canSaveQuery && !boot.readOnly && <Button onClick={() => setSaving('new')}>{t('query.saveAs')}</Button>}
                 <Select
                   selectedOption={{ value: String(data?.perPage ?? 25), label: t('issues.perPage', { n: data?.perPage ?? 25 }) }}
                   options={(data?.perPageOptions ?? [25, 50, 100]).map((n) => ({ value: String(n), label: t('issues.perPage', { n }) }))}
@@ -304,7 +459,10 @@ function IssuesPage() {
             setDraft={setDraft}
             options={options}
             inProject={!!projectKey}
-            onApply={() => go(current({ queryId: undefined, filters: draft }))}
+            groupBy={data?.query.groupBy ?? null}
+            totals={data?.query.totals ?? []}
+            availableTotals={data?.availableTotals ?? []}
+            onApply={(groupBy, totals) => go(current({ queryId: undefined, filters: draft, groupBy, totals }))}
             onClear={() => go({ sort: [], page: 1, filters: [{ field: 'status_id', operator: 'o', values: [''] }] })}
           />
         }
@@ -318,6 +476,21 @@ function IssuesPage() {
         }
         empty={<Box textAlign="center" color="text-body-secondary">{t('issues.none')}</Box>}
       />
+      {saving && data && options && (
+        <SaveQueryModal
+          mode={saving}
+          queryId={saving === 'edit' ? data.query.id : undefined}
+          project={projectKey}
+          state={{ filters: draft, sort: data.query.sort, groupBy: data.query.groupBy, totals: data.query.totals, columns: data.query.columns }}
+          options={options}
+          onClose={() => setSaving(null)}
+          onSaved={(id) => {
+            setSaving(null);
+            push('success', t('query.saved'));
+            go({ queryId: id, sort: [], page: 1 });
+          }}
+        />
+      )}
     </Shell>
   );
 }
@@ -329,11 +502,25 @@ function FilterPanel(props: {
   setDraft: (f: Filter[]) => void;
   options: Options | null;
   inProject: boolean;
-  onApply: () => void;
+  groupBy: string | null;
+  totals: string[];
+  availableTotals: string[];
+  onApply: (groupBy: string | null, totals: string[]) => void;
   onClear: () => void;
 }) {
   const { draft, setDraft, options } = props;
-  const available = FIELDS.filter((f) => (props.inProject || !f.projectOnly) && !draft.some((d) => d.field === f.id));
+  const [groupBy, setGroupBy] = useState<string | null>(props.groupBy);
+  const [totals, setTotals] = useState<string[]>(props.totals);
+  useEffect(() => setGroupBy(props.groupBy), [props.groupBy]);
+  useEffect(() => setTotals(props.totals), [props.totals.join(',')]);
+  const available = [...FIELDS, ...customFields(options)].filter(
+    (f) => (props.inProject || !f.projectOnly) && !draft.some((d) => d.field === f.id),
+  );
+  const groupOptions: SelectProps.Option[] = [
+    { value: '', label: t('query.noGroup') },
+    ...(options?.groupable ?? []).filter((g) => COLUMNS[g]).map((g) => ({ value: g, label: t(COLUMNS[g].label) })),
+  ];
+  const totalOptions = props.availableTotals.map((x) => ({ value: x, label: totalLabel(x, options) }));
   const update = (i: number, f: Partial<Filter>) => setDraft(draft.map((d, j) => (j === i ? { ...d, ...f } : d)));
 
   return (
@@ -345,7 +532,7 @@ function FilterPanel(props: {
           return (
             <SpaceBetween key={f.field} direction="horizontal" size="xs" alignItems="center">
               <Box variant="awsui-key-label">
-                <span style={{ display: 'inline-block', minWidth: '10rem' }}>{def ? t(def.label) : f.field}</span>
+                <span style={{ display: 'inline-block', minWidth: '10rem' }}>{def ? fieldLabel(def) : f.field}</span>
               </Box>
               <Select
                 selectedOption={{ value: f.operator, label: t(`op.${f.operator}`) }}
@@ -370,7 +557,7 @@ function FilterPanel(props: {
           <Select
             selectedOption={null}
             placeholder={t('issues.addFilter')}
-            options={available.map((f) => ({ value: f.id, label: t(f.label) }))}
+            options={available.map((f) => ({ value: f.id, label: fieldLabel(f) }))}
             onChange={(e) => {
               const def = fieldDef(e.detail.selectedOption.value ?? '');
               if (!def) return;
@@ -378,7 +565,23 @@ function FilterPanel(props: {
               setDraft([...draft, { field: def.id, operator: op, values: NO_VALUE.has(op) ? [''] : [] }]);
             }}
           />
-          <Button variant="primary" onClick={props.onApply}>
+          <Select
+            selectedOption={groupOptions.find((o) => o.value === (groupBy ?? '')) ?? groupOptions[0]}
+            options={groupOptions}
+            ariaLabel={t('query.groupBy')}
+            onChange={(e) => setGroupBy(e.detail.selectedOption.value || null)}
+          />
+          <div style={{ minWidth: '14rem' }}>
+            <Multiselect
+              selectedOptions={totalOptions.filter((o) => totals.includes(o.value))}
+              options={totalOptions}
+              placeholder={t('query.totals')}
+              ariaLabel={t('query.totals')}
+              tokenLimit={2}
+              onChange={(e) => setTotals(e.detail.selectedOptions.map((o) => o.value ?? ''))}
+            />
+          </div>
+          <Button variant="primary" onClick={() => props.onApply(groupBy, totals)}>
             {t('issues.apply')}
           </Button>
           <Button onClick={props.onClear}>{t('issues.clear')}</Button>
@@ -391,7 +594,20 @@ function FilterPanel(props: {
 function Values(props: { filter: Filter; def?: FieldDef; options: Options | null; onChange: (v: string[]) => void }) {
   const { filter: f, def, options, onChange } = props;
   if (NO_VALUE.has(f.operator)) return null;
-  if (def?.options && (f.operator === '=' || f.operator === '!')) {
+  if (def?.type === 'relation' && ['=p', '=!p', '!p'].includes(f.operator)) {
+    const projects = refs(options?.projects ?? []);
+    return (
+      <div style={{ minWidth: '16rem' }}>
+        <Select
+          selectedOption={projects.find((o) => o.value === f.values[0]) ?? null}
+          options={projects}
+          placeholder={t('issues.choose')}
+          onChange={(e) => onChange([e.detail.selectedOption.value ?? ''])}
+        />
+      </div>
+    );
+  }
+  if (def?.options && (f.operator === '=' || f.operator === '!' || f.operator === 'ev' || f.operator === '!ev' || f.operator === 'cf')) {
     const all = options ? def.options(options) : [];
     return (
       <div style={{ minWidth: '16rem' }}>
@@ -429,6 +645,147 @@ function Values(props: { filter: Filter; def?: FieldDef; options: Options | null
       {between && input(1)}
       {days && <Box>{t('issues.days')}</Box>}
     </SpaceBetween>
+  );
+}
+
+// ---- groups, totals and the saved query form (T-205) ---------------------------------------
+
+type GroupRow = { groupRow: Group; id: number };
+
+function totalLabel(name: string, o: Options | null): string {
+  if (name.startsWith('cf_')) return o?.customFields.find((c) => c.id === name)?.name ?? name;
+  return t(`query.${name}`);
+}
+
+function groupLabel(g: Group, groupBy: string | null): string {
+  if (g.label === null) return t('query.none');
+  if (groupBy === 'is_private') return g.label === '1' ? t('common.yes') : t('common.no');
+  if (groupBy === 'done_ratio') return `${g.label}%`;
+  return g.label;
+}
+
+function SaveQueryModal(props: {
+  mode: 'new' | 'edit';
+  queryId?: number;
+  project: string | null;
+  state: { filters: Filter[]; sort: Sort[]; groupBy: string | null; totals: string[]; columns: string[] };
+  options: Options;
+  onClose: () => void;
+  onSaved: (id: number) => void;
+}) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [visibility, setVisibility] = useState('0');
+  const [roleIds, setRoleIds] = useState<string[]>([]);
+  const [forAll, setForAll] = useState(!props.project);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState<Filter[]>(props.state.filters);
+  const [projectId, setProjectId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (props.mode !== 'edit' || !props.queryId) return;
+    api
+      .get<{ name: string; description: string | null; visibility: number; roleIds: number[]; projectId: number | null; filters: Filter[] }>(
+        `/api/queries/${props.queryId}`,
+      )
+      .then((q) => {
+        setName(q.name);
+        setDescription(q.description ?? '');
+        setVisibility(String(q.visibility));
+        setRoleIds(q.roleIds.map(String));
+        setForAll(q.projectId === null);
+        setProjectId(q.projectId);
+        setFilters(props.state.filters.length ? props.state.filters : q.filters);
+      })
+      .catch((e) => setError(e));
+  }, []);
+
+  const save = () => {
+    setBusy(true);
+    setError(null);
+    const op: Record<string, string> = {};
+    const v: Record<string, string[]> = {};
+    filters.forEach((f) => {
+      op[f.field] = f.operator;
+      v[f.field] = f.values;
+    });
+    const body = {
+      project: props.project,
+      f: filters.map((f) => f.field),
+      op,
+      v,
+      c: props.state.columns,
+      t: props.state.totals,
+      group_by: props.state.groupBy ?? '',
+      sort: props.state.sort.map((s) => (s.desc ? `${s.column}:desc` : s.column)).join(','),
+      query_is_for_all: forAll && (props.mode === 'new' ? !!props.project : projectId !== null) ? '1' : null,
+      query: { name, description, visibility, role_ids: roleIds },
+    };
+    const req =
+      props.mode === 'edit' && props.queryId
+        ? api.put<{ id: number }>(`/api/queries/${props.queryId}`, body)
+        : api.post<{ id: number }>('/api/queries', body);
+    req
+      .then((r) => props.onSaved(r.id))
+      .catch((e) => {
+        setError(e);
+        setBusy(false);
+      });
+  };
+
+  const roles = refs(props.options.roles);
+  return (
+    <Modal
+      visible
+      onDismiss={props.onClose}
+      header={props.mode === 'edit' ? t('query.edit') : t('query.saveAs')}
+      footer={
+        <Box float="right">
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button variant="link" onClick={props.onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="primary" loading={busy} onClick={save}>
+              {t('query.save')}
+            </Button>
+          </SpaceBetween>
+        </Box>
+      }
+    >
+      <Form errorText={error instanceof ApiError && Object.keys(error.fields).length > 0 ? t('query.invalid') : error ? errorText(error) : null}>
+        <SpaceBetween size="m">
+          <FormField label={`${t('query.name')} *`} errorText={fieldError(error, 'name')}>
+            <Input value={name} onChange={(e) => setName(e.detail.value)} />
+          </FormField>
+          <FormField label={t('field.description')} errorText={fieldError(error, 'description')}>
+            <Input value={description} onChange={(e) => setDescription(e.detail.value)} />
+          </FormField>
+          {props.options.canPublish && (
+            <FormField label={t('query.visibility')} errorText={fieldError(error, 'role_ids')}>
+              <RadioGroup
+                value={visibility}
+                onChange={(e) => setVisibility(e.detail.value)}
+                items={['0', '1', '2'].map((x) => ({ value: x, label: t(`query.visibility.${x}`) }))}
+              />
+              {visibility === '1' && (
+                <Multiselect
+                  selectedOptions={roles.filter((o) => roleIds.includes(o.value ?? ''))}
+                  options={roles}
+                  placeholder={t('issues.choose')}
+                  onChange={(e) => setRoleIds(e.detail.selectedOptions.map((o) => o.value ?? ''))}
+                />
+              )}
+            </FormField>
+          )}
+          {(props.mode === 'new' ? !!props.project : projectId !== null) && (
+            <Checkbox checked={forAll} onChange={(e) => setForAll(e.detail.checked)}>
+              {t('query.forAll')}
+            </Checkbox>
+          )}
+        </SpaceBetween>
+      </Form>
+    </Modal>
   );
 }
 

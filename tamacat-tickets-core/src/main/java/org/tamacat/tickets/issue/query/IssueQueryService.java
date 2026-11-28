@@ -146,9 +146,10 @@ public final class IssueQueryService {
 
 	/** The page of issues and the total count. */
 	public Result run(IssueQuery query, AccessControl access, QueryContext ctx) {
+		touchPreferences(ctx);
 		SqlFragment where = where(query, access, ctx);
 		long total = db.queryOne(where.toSql("select count(*)" + FROM + " where"), r -> r.getLong(1)).orElse(0L);
-		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query.sort()))
+		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query, ctx))
 				.append("limit ? offset ?", query.perPage(), (long) (query.page() - 1) * query.perPage());
 		List<Row> rows = db.queryList(sql, IssueQueryService::row);
 		return new Result(rows, total, query.page(), query.perPage());
@@ -161,20 +162,102 @@ public final class IssueQueryService {
 
 	/** All matching ids in order (tests, exports). */
 	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
+		touchPreferences(ctx);
 		return db.queryList(where(query, access, ctx).toSql("select issues.id" + FROM + " where")
-				.append("order by " + orderBy(query.sort())), r -> r.getLong(1));
+				.append("order by " + orderBy(query, ctx)), r -> r.getLong(1));
+	}
+
+	/**
+	 * Redmine reads {@code User.current.time_zone} when it lists issues (the groupable timestamp
+	 * columns), and {@code User#pref} saves the preferences row of a user who has none.
+	 */
+	private void touchPreferences(QueryContext ctx) {
+		if (ctx.userId() != null) {
+			new org.tamacat.tickets.user.AccountService(db, settings, java.time.Clock.systemUTC()).ensurePreferences(ctx.userId());
+		}
+	}
+
+	/** The filter types {@code validate_query_filters} checks. */
+	private static final Map<String, String> VALUE_TYPES = Map.ofEntries(Map.entry("done_ratio", "integer"),
+			Map.entry("issue_id", "integer"), Map.entry("estimated_hours", "hour"), Map.entry("spent_time", "hour"),
+			Map.entry("start_date", "date"), Map.entry("due_date", "date"), Map.entry("created_on", "date"),
+			Map.entry("updated_on", "date"), Map.entry("closed_on", "date"), Map.entry("fixed_version.due_date", "date"));
+	private static final Set<String> NO_VALUE_OPERATORS = Set.of("o", "c", "!*", "*", "nd", "t", "ld", "nw", "w", "lw", "l2w", "nm", "m",
+			"lm", "y", "*o", "!o");
+	private static final Pattern DATE_VALUE = Pattern.compile("\\A\\d{4}-\\d{2}-\\d{2}(T\\d{2}((:)?\\d{2}){0,2}(Z|\\d{2}:?\\d{2})?)?\\z");
+
+	/** {@code Query#validate_query_filters}: the fields whose values are invalid or missing. */
+	public Map<String, String> validate(List<Filter> filters, Long projectId, AccessControl access) {
+		return validate(filters, new IssueFilterSql(db, access, null, projectId));
+	}
+
+	private Map<String, String> validate(List<Filter> filters, IssueFilterSql more) {
+		Map<String, String> errors = new java.util.LinkedHashMap<>();
+		java.util.Map<String, String> cfTypes = null;
+		for (Filter f : filters) {
+			String type = VALUE_TYPES.get(f.field());
+			if (type == null && f.field().matches("cf_\\d+")) {
+				if (cfTypes == null) {
+					cfTypes = new java.util.HashMap<>();
+					for (var cf : more.filterableCustomFields()) {
+						cfTypes.put("cf_" + cf.id(), IssueFilterSql.filterType(cf));
+					}
+				}
+				type = cfTypes.get(f.field());
+			}
+			List<String> v = f.values();
+			String op = f.operator();
+			boolean invalid = false;
+			if (type != null) {
+				switch (type) {
+					case "integer" -> invalid = v.stream().anyMatch(x -> x != null && !x.isBlank() && !x.matches("[+-]?\\d+(,[+-]?\\d+)*"));
+					case "float" -> invalid = v.stream().anyMatch(x -> x != null && !x.isBlank() && !x.matches("[+-]?\\d+(\\.\\d*)?"));
+					case "hour" -> {
+						if (op.equals("><")) {
+							invalid = !v.stream().allMatch(x -> x != null && !x.isBlank()
+									&& org.tamacat.tickets.timelog.TimeEntryService.toHours(x) != null);
+						} else if (Set.of("=", ">=", "<=").contains(op)) {
+							invalid = v.stream().anyMatch(x -> x != null && !x.isBlank()
+									&& org.tamacat.tickets.timelog.TimeEntryService.toHours(x) == null);
+						}
+					}
+					case "date" -> {
+						if (Set.of("=", ">=", "<=", "><").contains(op)) {
+							invalid = v.stream().anyMatch(x -> x != null && !x.isBlank() && (!DATE_VALUE.matcher(x).find() || parse(List.of(x), 0) == null));
+						} else if (Set.of(">t-", "<t-", "t-", ">t+", "<t+", "t+", "><t+", "><t-").contains(op)) {
+							invalid = v.stream().anyMatch(x -> x != null && !x.isBlank() && !x.matches("\\d+"));
+						}
+					}
+					default -> {
+					}
+				}
+			}
+			if (invalid) {
+				errors.put(f.field(), "error.invalid");
+			}
+			boolean present = !v.isEmpty() && v.get(0) != null && !v.get(0).isBlank();
+			if (!present && !NO_VALUE_OPERATORS.contains(op)) {
+				errors.putIfAbsent(f.field(), "error.blank");
+			}
+		}
+		return errors;
 	}
 
 	SqlFragment where(IssueQuery query, AccessControl access, QueryContext ctx) {
 		List<SqlFragment> parts = new ArrayList<>();
 		parts.add(access.issueVisibleCondition());
 		Filter subproject = null;
+		IssueFilterSql more = new IssueFilterSql(db, access, ctx, query.projectId());
+		boolean valid = validate(query.filters(), more).isEmpty();
 		for (Filter f : query.filters()) {
 			if (f.field().equals("subproject_id")) {
 				subproject = f;
 				continue;
 			}
-			SqlFragment s = filter(f, ctx, access);
+			if (!valid) {
+				continue; // Query#statement: the filters apply only to a valid query
+			}
+			SqlFragment s = filter(f, ctx, access, more);
 			if (s != null) {
 				parts.add(s);
 			}
@@ -236,9 +319,9 @@ public final class IssueQueryService {
 
 	// ---- filters ---------------------------------------------------------------------------
 
-	private SqlFragment filter(Filter f, QueryContext ctx, AccessControl access) {
+	private SqlFragment filter(Filter f, QueryContext ctx, AccessControl access, IssueFilterSql more) {
 		FieldDef def = FIELDS.get(f.field());
-		if (def == null) {
+		if (def == null && !IssueFilterSql.handles(f.field())) {
 			throw new UnsupportedFilterException("filter " + f.field());
 		}
 		List<String> v = new ArrayList<>(f.values());
@@ -246,7 +329,7 @@ public final class IssueQueryService {
 		if (v.isEmpty()) {
 			return null;
 		}
-		if (Set.of("assigned_to_id", "author_id", "watcher_id", "updated_by").contains(f.field())) {
+		if (Set.of("assigned_to_id", "author_id", "watcher_id", "updated_by", "last_updated_by").contains(f.field())) {
 			if (v.remove("me")) {
 				if (ctx.userId() != null) {
 					v.add(String.valueOf(ctx.userId()));
@@ -261,8 +344,28 @@ public final class IssueQueryService {
 		if (f.field().equals("project_id") && v.remove("mine")) {
 			access.memberProjectIds().forEach(id -> v.add(String.valueOf(id)));
 		}
-		String col = def.column();
 		String op = f.operator();
+		if (IssueFilterSql.WITH_HISTORY.contains(f.field()) && Set.of("ev", "!ev", "cf").contains(op)) {
+			return more.history(f.field(), op, v);
+		}
+		if (def == null) {
+			return more.filter(f, op, v);
+		}
+		String col = def.column();
+		if (f.field().equals("updated_on") && (op.equals("*") || op.equals("!*"))) {
+			// sql_for_updated_on_field: updated or never updated
+			return SqlFragment.of(op.equals("*") ? "issues.updated_on > issues.created_on" : "issues.updated_on = issues.created_on");
+		}
+		if (f.field().equals("estimated_hours")) {
+			// sql_for_estimated_hours_field: the values as hours ("1:30", "1h30"; nil.to_f is 0)
+			List<String> hours = new ArrayList<>();
+			for (String x : v) {
+				Double h = org.tamacat.tickets.timelog.TimeEntryService.toHours(x);
+				hours.add(h == null ? "" : String.valueOf(h));
+			}
+			v.clear();
+			v.addAll(hours);
+		}
 		return switch (def.type()) {
 			case STATUS -> switch (op) {
 				case "o" -> SqlFragment.of("issues.status_id IN (SELECT id FROM issue_statuses WHERE is_closed = ?)", false);
@@ -550,6 +653,13 @@ public final class IssueQueryService {
 
 	// ---- sort ------------------------------------------------------------------------------
 
+	/** {@code group_by_sort_order} (the group column, in the sort's or its default order), then the sort criteria. */
+	static String orderBy(IssueQuery query, QueryContext ctx) {
+		String group = groupSortOrder(query, ctx);
+		String sort = orderBy(query.sort());
+		return group == null ? sort : group + ", " + sort;
+	}
+
 	/** The sort criteria, then {@code issues.id DESC} unless the issue id is already sorted on. */
 	static String orderBy(List<Sort> sort) {
 		List<String> parts = new ArrayList<>();
@@ -576,12 +686,252 @@ public final class IssueQueryService {
 		return String.join(", ", parts);
 	}
 
+	// ---- grouping and totals (T-205) ---------------------------------------------------------
+
+	/** Groupable columns: the GROUP BY expression ({@code group_by_statement}; timestamps become dates, see {@link #groupStatement}). */
+	private static final Map<String, String> GROUPS = Map.ofEntries(
+			Map.entry("project", "issues.project_id"), Map.entry("tracker", "issues.tracker_id"), Map.entry("status", "issues.status_id"),
+			Map.entry("priority", "issues.priority_id"), Map.entry("author", "issues.author_id"),
+			Map.entry("assigned_to", "issues.assigned_to_id"), Map.entry("category", "issues.category_id"),
+			Map.entry("fixed_version", "issues.fixed_version_id"), Map.entry("start_date", "issues.start_date"),
+			Map.entry("due_date", "issues.due_date"), Map.entry("done_ratio", "issues.done_ratio"), Map.entry("is_private", "issues.is_private"),
+			Map.entry("updated_on", "issues.updated_on"), Map.entry("created_on", "issues.created_on"),
+			Map.entry("closed_on", "issues.closed_on"));
+	private static final Set<String> TIMESTAMPS = Set.of("updated_on", "created_on", "closed_on");
+	/** {@code QueryColumn#default_order} 'desc'. */
+	private static final Set<String> DESC_BY_DEFAULT = Set.of("priority", "updated_on", "created_on", "closed_on");
+	/** The totalable columns besides custom fields. */
+	public static final List<String> TOTALABLE = List.of("estimated_hours", "estimated_remaining_hours", "spent_hours");
+	private static final Pattern CF_NAME = Pattern.compile("cf_(\\d+)");
+
+	public static boolean groupable(String column) {
+		return GROUPS.containsKey(column);
+	}
+
+	/** {@code Redmine::Database.timestamp_to_date} (MySQL): the date in the user's time zone when set. */
+	static String timestampToDate(String column, QueryContext ctx) {
+		if (ctx.userZone()) {
+			return "DATE(CONVERT_TZ(" + column + ",'Etc/UTC', '" + ctx.zone().getId().replace("'", "") + "'))";
+		}
+		return "DATE(" + column + ")";
+	}
+
+	static String groupStatement(String column, QueryContext ctx) {
+		String g = column == null ? null : GROUPS.get(column);
+		if (g == null) {
+			return null;
+		}
+		return TIMESTAMPS.contains(column) ? timestampToDate(g, ctx) : g;
+	}
+
+	private static String groupSortOrder(IssueQuery query, QueryContext ctx) {
+		String column = query.groupBy();
+		if (column == null || !GROUPS.containsKey(column)) {
+			return null;
+		}
+		String order = query.sort().stream().filter(x -> x.column().equals(column)).findFirst().map(x -> x.desc() ? "DESC" : "ASC")
+				.orElse(DESC_BY_DEFAULT.contains(column) ? "DESC" : "ASC");
+		List<String> exprs = TIMESTAMPS.contains(column) ? List.of(timestampToDate(SORTS.get(column).get(0), ctx)) : SORTS.get(column);
+		List<String> parts = new ArrayList<>();
+		for (String e : exprs) {
+			parts.add(e + " " + order);
+		}
+		return String.join(", ", parts);
+	}
+
+	/** One group: its value ({@code null}: none; ids, dates "yyyy-MM-dd", booleans), the count and the totals. */
+	public record Group(Object value, long count, Map<String, Number> totals) {
+	}
+
+	private static final Object NONE = new Object();
+
+	private static Object key(Object v) {
+		return v == null ? NONE : v;
+	}
+
+	/**
+	 * {@code result_count_by_group} and {@code totals_by_group}, the groups in the order of the
+	 * sorted list. Empty when the query is not grouped.
+	 */
+	public List<Group> groups(IssueQuery query, AccessControl access, QueryContext ctx) {
+		String g = groupStatement(query.groupBy(), ctx);
+		if (g == null) {
+			return List.of();
+		}
+		SqlFragment where = where(query, access, ctx);
+		Map<Object, Long> counts = new java.util.HashMap<>();
+		db.queryList(where.toSql("select " + g + ", count(*)" + FROM + " where").append("group by " + g),
+				r -> new Object[] { key(groupValue(r.resultSet().getObject(1))), r.getLong(2) }).forEach(o -> counts.put(o[0], (Long) o[1]));
+		Map<String, Map<Object, Number>> totals = new java.util.LinkedHashMap<>();
+		for (String t : query.totals()) {
+			totals.put(t, total(t, where, g, access));
+		}
+		// the groups in the order they come in the sorted list
+		List<Object> order = new ArrayList<>();
+		java.util.Set<Object> seen = new java.util.HashSet<>();
+		db.queryList(where.toSql("select " + g + FROM + " where").append("order by " + orderBy(query, ctx)),
+				r -> new Object[] { key(groupValue(r.resultSet().getObject(1))) }).forEach(o -> {
+					if (seen.add(o[0])) {
+						order.add(o[0]);
+					}
+				});
+		List<Group> groups = new ArrayList<>();
+		for (Object k : order) {
+			Map<String, Number> t = new java.util.LinkedHashMap<>();
+			totals.forEach((name, m) -> {
+				if (m.containsKey(k)) {
+					t.put(name, m.get(k)); // Redmine's hash has no key for a group without values
+				}
+			});
+			groups.add(new Group(k == NONE ? null : k, counts.getOrDefault(k, 0L), t));
+		}
+		return groups;
+	}
+
+	/** The group value of each issue of the page (the same expression as {@link #groups}). */
+	public Map<Long, Object> groupValues(IssueQuery query, List<Long> ids, QueryContext ctx) {
+		String g = groupStatement(query.groupBy(), ctx);
+		Map<Long, Object> m = new java.util.HashMap<>();
+		if (g == null || ids.isEmpty()) {
+			return m;
+		}
+		db.queryList(SqlFragment.in("issues.id", ids).toSql("select issues.id, " + g + FROM + " where"),
+				r -> new Object[] { r.getLong(1), groupValue(r.resultSet().getObject(2)) }).forEach(o -> m.put((Long) o[0], o[1]));
+		return m;
+	}
+
+	private static Object groupValue(Object o) {
+		return switch (o) {
+			case null -> null;
+			case java.sql.Date d -> d.toLocalDate().toString();
+			case LocalDate d -> d.toString();
+			case Boolean b -> b;
+			case Number n -> n.longValue();
+			default -> String.valueOf(o);
+		};
+	}
+
+	/** {@code totals}: the sums of the whole result. */
+	public Map<String, Number> totals(IssueQuery query, AccessControl access, QueryContext ctx) {
+		SqlFragment where = where(query, access, ctx);
+		Map<String, Number> totals = new java.util.LinkedHashMap<>();
+		for (String t : query.totals()) {
+			totals.put(t, total(t, where, null, access).getOrDefault(NONE, zero(t)));
+		}
+		return totals;
+	}
+
+	private Number zero(String name) {
+		return isIntCustomField(name) ? (Number) 0L : (Number) 0.0;
+	}
+
+	private boolean isIntCustomField(String name) {
+		Matcher m = CF_NAME.matcher(name);
+		return m.matches() && db.queryOne(PreparedSql.of("select field_format from custom_fields where id = ?", Long.parseLong(m.group(1))),
+				r -> r.getString(1)).map(f -> f.equals("int")).orElse(false);
+	}
+
+	/**
+	 * The sum of a totalable column ({@code total_for_*}) by group ({@code g} the GROUP BY
+	 * expression; null: one total under {@code NONE}). Floats are rounded to 2 decimals, integer
+	 * custom fields truncated ({@code cast_total_value}).
+	 */
+	private Map<Object, Number> total(String name, SqlFragment where, String g, AccessControl access) {
+		String select = g == null ? "select " : "select " + g + ", ";
+		String group = g == null ? "" : "group by " + g;
+		PreparedSql sql;
+		boolean integer = false;
+		switch (name) {
+			case "estimated_hours" -> sql = where.toSql(select + "sum(issues.estimated_hours)" + FROM + " where").append(group);
+			case "estimated_remaining_hours" -> sql = where.toSql(select
+					+ "sum(COALESCE(issues.estimated_hours, 0) * (100 - COALESCE(issues.done_ratio, 0)) / 100)" + FROM + " where").append(group);
+			case "spent_hours" -> sql = where.and(access.timeEntryVisibleCondition()).toSql(select + "sum(time_entries.hours)" + FROM
+					+ " join time_entries on time_entries.issue_id = issues.id where").append(group);
+			default -> {
+				Matcher m = CF_NAME.matcher(name);
+				if (!m.matches()) {
+					return Map.of();
+				}
+				long id = Long.parseLong(m.group(1));
+				integer = isIntCustomField(name);
+				sql = where.and(SqlFragment.of("custom_values.custom_field_id = ? AND custom_values.value <> ''", id))
+						.toSql(select + "sum(CAST(custom_values.value AS decimal(30,3)))" + FROM
+								+ " join custom_values on custom_values.customized_type = 'Issue' and custom_values.customized_id = issues.id where")
+						.append(group);
+			}
+		}
+		boolean asInt = integer;
+		Map<Object, Number> out = new java.util.HashMap<>();
+		db.queryList(sql, r -> {
+			Object k = g == null ? NONE : key(groupValue(r.resultSet().getObject(1)));
+			Object v = r.resultSet().getObject(g == null ? 1 : 2);
+			double d = v == null ? 0 : ((Number) v).doubleValue();
+			Number n = asInt ? (Number) (long) d : (Number) (Math.round(d * 100) / 100.0);
+			return new Object[] { k, n };
+		}).forEach(o -> out.put(o[0], (Number) o[1]));
+		return out;
+	}
+
+	/** The issue custom fields a query may filter on, with their filter type (string, text, integer, float, date, list_optional). */
+	public Map<org.tamacat.tickets.master.Masters.CustomField, String> filterableCustomFields(Long projectId, AccessControl access) {
+		Map<org.tamacat.tickets.master.Masters.CustomField, String> m = new java.util.LinkedHashMap<>();
+		new IssueFilterSql(db, access, null, projectId).filterableCustomFields().forEach(cf -> m.put(cf, IssueFilterSql.filterType(cf)));
+		return m;
+	}
+
+	/**
+	 * The totals a query may show ({@code available_totalable_columns}): estimated and remaining
+	 * time, spent time with {@code view_time_entries}, and the visible integer / float custom fields.
+	 */
+	public List<String> availableTotals(Long projectId, AccessControl access) {
+		List<String> list = new ArrayList<>(List.of("estimated_hours", "estimated_remaining_hours"));
+		if (projectId != null ? access.allowedTo("view_time_entries", projectId) || access.allowedToGlobally("view_time_entries")
+				: access.allowedToGlobally("view_time_entries")) {
+			list.add("spent_hours");
+		}
+		new IssueFilterSql(db, access, null, projectId).visibleCustomFields().stream()
+				.filter(cf -> (cf.fieldFormat().equals("int") || cf.fieldFormat().equals("float")) && !cf.multiple())
+				.forEach(cf -> list.add("cf_" + cf.id()));
+		return list;
+	}
+
+	/** The names of group values (projects, trackers, statuses, priorities, users, categories, versions); others as they are. */
+	public Map<Object, String> groupLabels(String groupBy, java.util.Collection<Object> values) {
+		Map<Object, String> labels = new java.util.HashMap<>();
+		String table = switch (groupBy == null ? "" : groupBy) {
+			case "project" -> "projects";
+			case "tracker" -> "trackers";
+			case "status" -> "issue_statuses";
+			case "priority" -> "enumerations";
+			case "category" -> "issue_categories";
+			case "fixed_version" -> "versions";
+			case "author", "assigned_to" -> "users";
+			default -> null;
+		};
+		for (Object v : values) {
+			if (v == null) {
+				continue;
+			}
+			if (table == null || !(v instanceof Long id)) {
+				labels.put(v, String.valueOf(v));
+				continue;
+			}
+			String name = table.equals("users")
+					? db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", id),
+							r -> "User".equals(r.getString(1)) ? userName(r.getString(2), r.getString(3), r.getString(4)) : r.getString(3))
+							.orElse(String.valueOf(id))
+					: db.queryOne(PreparedSql.of("select name from " + table + " where id = ?", id), r -> r.getString(1)).orElse(String.valueOf(id));
+			labels.put(v, name);
+		}
+		return labels;
+	}
+
 	public static boolean sortable(String column) {
 		return SORTS.containsKey(column);
 	}
 
 	public static boolean filterable(String field) {
-		return FIELDS.containsKey(field) || field.equals("subproject_id");
+		return FIELDS.containsKey(field) || field.equals("subproject_id") || IssueFilterSql.handles(field);
 	}
 
 	// ---- rows ------------------------------------------------------------------------------

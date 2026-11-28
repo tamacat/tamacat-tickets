@@ -98,6 +98,8 @@ public class IssuesApi extends ApiServlet {
 			selected = saved.defaultQuery(access, user, projectId).orElse(null);
 		}
 		List<Sort> sort = parseSort(req.getParameter("sort"));
+		String groupBy = req.getParameter("group_by");
+		List<String> totals = req.getParameterValues("t[]") == null ? null : List.of(req.getParameterValues("t[]"));
 		if (selected != null && !hasFilterParams(req)) {
 			filters = selected.filters();
 			if (sort.isEmpty()) {
@@ -106,19 +108,51 @@ public class IssuesApi extends ApiServlet {
 			if (!selected.columns().isEmpty()) {
 				columns = selected.columns();
 			}
+			if (groupBy == null) {
+				groupBy = selected.groupBy();
+			}
+			if (totals == null) {
+				totals = selected.totals();
+			}
 		} else {
 			filters = hasFilterParams(req) ? parseFilters(req) : IssueQuery.DEFAULT_FILTERS;
+		}
+		if (totals == null) {
+			totals = saved.defaultTotals();
+		}
+		// build_from_params: only the available filters and totals
+		java.util.Set<String> available = new org.tamacat.tickets.issue.query.QueryEditService(app().db(), app().settings())
+				.availableFilters(projectId, access, user);
+		filters = filters.stream().filter(f -> available.contains(f.field())).toList();
+		IssueQueryService service = new IssueQueryService(app().db(), app().settings());
+		List<String> availableTotals = service.availableTotals(projectId, access);
+		List<String> requested = totals;
+		totals = availableTotals.stream().filter(requested::contains).toList();
+		if (groupBy != null && !IssueQueryService.groupable(groupBy)) {
+			groupBy = null;
+		}
+		Map<String, String> invalid = service.validate(filters, projectId, access);
+		if (!invalid.isEmpty()) {
+			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, Json.createObjectBuilder().add("error", "error.query.invalid")
+					.add("fields", ApiSupport.fieldErrors(invalid).getJsonObject("fields")).build());
+			return;
 		}
 		int page = parseInt(req.getParameter("page"), 1);
 		int perPage = parseInt(req.getParameter("per_page"), IssueQuery.PER_PAGE_OPTIONS.get(0));
 		if (!IssueQuery.PER_PAGE_OPTIONS.contains(perPage)) {
 			perPage = IssueQuery.PER_PAGE_OPTIONS.get(0);
 		}
-		IssueQuery query = new IssueQuery(projectId, filters, sort, page, perPage);
+		IssueQuery query = new IssueQuery(projectId, filters, sort, page, perPage, groupBy, totals);
 		QueryContext ctx = QueryContext.of(app().db(), app().settings(), user, app().clock().getZone(), app().clock());
 		IssueQueryService.Result result;
+		List<IssueQueryService.Group> groups;
+		Map<String, Number> totalValues;
+		Map<Long, Object> rowGroups;
 		try {
-			result = new IssueQueryService(app().db(), app().settings()).run(query, access, ctx);
+			result = service.run(query, access, ctx);
+			groups = service.groups(query, access, ctx);
+			totalValues = service.totals(query, access, ctx);
+			rowGroups = service.groupValues(query, result.issues().stream().map(IssueQueryService.Row::id).toList(), ctx);
 		} catch (IssueQueryService.UnsupportedFilterException e) {
 			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, Json.createObjectBuilder()
 					.add("error", "error.query.unsupported").add("detail", e.getMessage()).build());
@@ -126,16 +160,42 @@ public class IssuesApi extends ApiServlet {
 		}
 
 		JsonArrayBuilder issues = Json.createArrayBuilder();
-		result.issues().forEach(r -> issues.add(row(r)));
+		boolean grouped = query.groupBy() != null;
+		result.issues().forEach(r -> {
+			JsonObjectBuilder b = row(r);
+			if (grouped) {
+				b.add("group", groupKey(rowGroups.get(r.id())));
+			}
+			issues.add(b);
+		});
+		Map<Object, String> labels = service.groupLabels(query.groupBy(), groups.stream().map(IssueQueryService.Group::value).toList());
+		JsonArrayBuilder groupsJson = Json.createArrayBuilder();
+		for (IssueQueryService.Group g : groups) {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("key", groupKey(g.value())).add("count", g.count());
+			if (g.value() == null) {
+				o.addNull("label");
+			} else {
+				o.add("label", g.value() instanceof Boolean bo ? (bo ? "1" : "0") : labels.getOrDefault(g.value(), String.valueOf(g.value())));
+			}
+			o.add("totals", numbers(g.totals()));
+			groupsJson.add(o);
+		}
 		JsonArrayBuilder savedJson = Json.createArrayBuilder();
 		savedQueries.forEach(q -> savedJson.add(Json.createObjectBuilder().add("id", q.id()).add("name", q.name())
 				.add("global", q.projectId() == null)));
 		JsonObjectBuilder q = Json.createObjectBuilder()
 				.add("filters", filtersJson(query.filters()))
 				.add("sort", sortJson(query.sort()))
-				.add("columns", strings(columns));
+				.add("columns", strings(columns))
+				.add("totals", strings(query.totals()));
+		if (query.groupBy() == null) {
+			q.addNull("groupBy");
+		} else {
+			q.add("groupBy", query.groupBy());
+		}
 		if (selected != null) {
-			q.add("id", selected.id()).add("name", selected.name());
+			q.add("id", selected.id()).add("name", selected.name())
+					.add("editable", org.tamacat.tickets.issue.query.QueryEditService.editableBy(selected, user, access));
 		}
 		JsonObjectBuilder top = Json.createObjectBuilder();
 		if (project != null) {
@@ -151,7 +211,28 @@ public class IssuesApi extends ApiServlet {
 				.add("perPage", result.perPage())
 				.add("perPageOptions", ints(IssueQuery.PER_PAGE_OPTIONS))
 				.add("issues", issues)
+				.add("groups", groupsJson)
+				.add("totals", numbers(totalValues))
+				.add("availableTotals", strings(availableTotals))
+				.add("canSaveQuery", projectId != null ? access.allowedTo("save_queries", projectId) : access.allowedToGlobally("save_queries"))
 				.build());
+	}
+
+	/** A group value as the page keys it ("" for none, "1" / "0" for booleans). */
+	private static String groupKey(Object v) {
+		return v == null ? "" : v instanceof Boolean b ? (b ? "1" : "0") : String.valueOf(v);
+	}
+
+	private static JsonObjectBuilder numbers(Map<String, Number> m) {
+		JsonObjectBuilder o = Json.createObjectBuilder();
+		m.forEach((k, v) -> {
+			if (v instanceof Long l) {
+				o.add(k, l);
+			} else {
+				o.add(k, v.doubleValue());
+			}
+		});
+		return o;
 	}
 
 	// ---- parameters (Redmine's names) ------------------------------------------------------
@@ -621,8 +702,40 @@ public class IssuesApi extends ApiServlet {
 			return new Object[] { r.getLong("id"), name.isEmpty() ? r.getString("login") : name, group };
 		}).stream().sorted((a, b) -> ((String) a[1]).compareToIgnoreCase((String) b[1]))
 				.forEach(a -> assignees.add(Json.createObjectBuilder().add("id", (Long) a[0]).add("name", (String) a[1]).add("group", (Boolean) a[2])));
+		// T-205: custom field filters, groups, roles, projects (relations "in project"), grouping and totals
+		JsonArrayBuilder cfs = Json.createArrayBuilder();
+		new IssueQueryService(app().db(), app().settings()).filterableCustomFields(project == null ? null : project.id(), access)
+				.forEach((cf, type) -> {
+					JsonObjectBuilder o = Json.createObjectBuilder().add("id", "cf_" + cf.id()).add("name", cf.name()).add("type", type)
+							.add("format", cf.fieldFormat());
+					JsonArrayBuilder values = Json.createArrayBuilder();
+					switch (cf.fieldFormat()) {
+						case "list" -> cf.possibleValues().forEach(v -> values.add(Json.createObjectBuilder().add("id", v).add("name", v)));
+						case "bool" -> {
+							values.add(Json.createObjectBuilder().add("id", "1").add("name", "yes"));
+							values.add(Json.createObjectBuilder().add("id", "0").add("name", "no"));
+						}
+						default -> {
+						}
+					}
+					cfs.add(o.add("values", values));
+				});
+		JsonArrayBuilder groups = Json.createArrayBuilder();
+		app().db().queryList(PreparedSql.of("select id, lastname from users where type = 'Group' order by lastname, id"),
+				r -> idName(r.getLong(1), nz(r.getString(2)))).forEach(groups::add);
+		JsonArrayBuilder roles = Json.createArrayBuilder();
+		app().db().queryList(PreparedSql.of("select id, name from roles where builtin = 0 order by position, id"),
+				r -> idName(r.getLong(1), nz(r.getString(2)))).forEach(roles::add);
+		JsonArrayBuilder projects = Json.createArrayBuilder();
+		new org.tamacat.tickets.project.ProjectRepository(app().db()).visible(access, true)
+				.forEach(p -> projects.add(idName(p.id(), p.name())));
+		boolean publish = access.admin() || project != null && access.allowedTo("manage_public_queries", project.id());
 		ApiSupport.ok(res, Json.createObjectBuilder().add("statuses", statuses).add("trackers", trackers).add("priorities", priorities)
-				.add("versions", versions).add("categories", categories).add("assignees", assignees).build());
+				.add("versions", versions).add("categories", categories).add("assignees", assignees).add("customFields", cfs)
+				.add("groups", groups).add("roles", roles).add("projects", projects)
+				.add("groupable", strings(List.of("project", "tracker", "status", "priority", "author", "assigned_to", "category",
+						"fixed_version", "start_date", "due_date", "done_ratio", "is_private", "updated_on", "created_on", "closed_on")))
+				.add("canPublish", publish).build());
 	}
 
 	// ---- JSON --------------------------------------------------------------------------------

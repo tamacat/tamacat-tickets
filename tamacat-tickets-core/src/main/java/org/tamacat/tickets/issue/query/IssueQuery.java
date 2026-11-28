@@ -10,9 +10,11 @@ import java.util.Objects;
 /**
  * An issue list request with Redmine's query model (T-104): filters ({@code field operator
  * values}, as stored in {@code queries.filters}), sort criteria ({@code [column, asc|desc]}),
- * page. {@code projectId} null is the cross-project list.
+ * page; the column to group by ({@code group_by}, null for none) and the totals
+ * ({@code totalable_names}, T-205). {@code projectId} null is the cross-project list.
  */
-public record IssueQuery(Long projectId, List<Filter> filters, List<Sort> sort, int page, int perPage) {
+public record IssueQuery(Long projectId, List<Filter> filters, List<Sort> sort, int page, int perPage, String groupBy,
+		List<String> totals) {
 
 	/** One filter: {@code status_id o}, {@code tracker_id = [1, 2]}, {@code due_date >t- [3]}. */
 	public record Filter(String field, String operator, List<String> values) {
@@ -38,6 +40,12 @@ public record IssueQuery(Long projectId, List<Filter> filters, List<Sort> sort, 
 		sort = sort == null || sort.isEmpty() ? DEFAULT_SORT : List.copyOf(sort);
 		page = Math.max(page, 1);
 		perPage = perPage <= 0 ? PER_PAGE_OPTIONS.get(0) : Math.min(perPage, 1000);
+		groupBy = groupBy == null || groupBy.isBlank() ? null : groupBy;
+		totals = totals == null ? List.of() : List.copyOf(totals);
+	}
+
+	public IssueQuery(Long projectId, List<Filter> filters, List<Sort> sort, int page, int perPage) {
+		this(projectId, filters, sort, page, perPage, null, List.of());
 	}
 
 	public static IssueQuery defaults(Long projectId) {
