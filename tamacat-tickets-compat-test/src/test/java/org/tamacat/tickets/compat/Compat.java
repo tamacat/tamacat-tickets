@@ -92,6 +92,17 @@ final class Compat {
 		return p;
 	}
 
+	/** One copy of the base database that Redmine and tamacat-tickets share (interoperability). */
+	String shared(String test) {
+		String db = MysqlServer.checkName("compat_" + test);
+		try {
+			server.cloneDatabase(BASE, db);
+		} catch (SQLException e) {
+			throw new IllegalStateException(e);
+		}
+		return db;
+	}
+
 	/** Runs SQL on both copies (to prepare a state before the comparison). */
 	void sqlOnBoth(Pair p, String... statements) {
 		for (String db : List.of(p.redmineDb(), p.ticketsDb())) {

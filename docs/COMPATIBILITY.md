@@ -262,7 +262,10 @@ journal_details
 ### 6.4 ウォッチャー（確認済み）
 作成者は自動でウォッチャーになる（`user_preferences.others` の `auto_watch_on: issue_created`）。
 
-### 6.5 要確認
+### 6.5 相互運用（確認済み、2026-11-28）
+同じ DB を Redmine 7.0.3 と共有して、tamacat-tickets で作成・更新・注記（非公開・編集）・添付・子チケット・関連・ウォッチャーを行ったチケットは Redmine の REST API・チケット画面・ダウンロードで同じ内容に見え、Redmine がそのまま更新を続けられる（逆も同じ）。ネストセットは Redmine が作り直した値と一致し、古い `lock_version` の更新はどちらでも拒否される（`InteropCompatTest`）。
+
+### 6.6 要確認
 - `closed_on` の設定と再オープン時の扱い。
 - 親チケットの再計算（日付・優先度・進捗率・予定工数）の各設定での値。
 - チケットのコピー（`copied_to` 関連、添付・子チケットのコピー）。
