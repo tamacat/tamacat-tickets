@@ -73,6 +73,11 @@ public final class PasswordService {
 	 * @throws ValidationException with field keys {@code password}, {@code newPassword},
 	 *                             {@code newPasswordConfirmation}
 	 */
+	/** The user's password is this one (sudo mode). */
+	public boolean verify(long userId, String password) {
+		return users.password(userId).map(s -> RedminePassword.matches(s.salt(), s.hashedPassword(), password)).orElse(false);
+	}
+
 	public void change(long userId, String current, String newPassword, String confirmation) {
 		redmine.requireWritable();
 		UserAccount user = users.findById(userId).orElseThrow(() -> new NotFoundException("user " + userId));

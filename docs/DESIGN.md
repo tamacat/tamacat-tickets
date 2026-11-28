@@ -323,6 +323,10 @@ public interface AttachmentStorage {
 | 未対応の利用者（T-009 時点） | `auth_source_id` のあるユーザー（LDAP、T-404）と 2 段階認証を設定済みのユーザー（T-112）は、パスワードが正しくてもサインインさせない（迂回しない） |
 | LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
 
+- **マイアカウント（T-111）**：Redmine の `MyController#account` / `#show_api_key` / `#reset_api_key`（`AccountService`、画面 `/my/account`、API `/api/my/account`・`/api/my/api_key`）。名前（名は 30 文字まで）・メールアドレス（前後の空白を除きドメインは Punycode、形式・254 文字・重複（大文字小文字を区別しない）・許可 / 拒否ドメイン）・言語・メール通知、個人設定（`hide_mail`・`time_zone`・`comments_sorting`・`no_self_notified`・`auto_watch_on`）。`user_preferences.others` は読み込んで書き戻し、知らないキーは残す。保存時は Redmine の `clear_unused_block_settings` と同じくマイページの既定レイアウトを補う。メールアドレスを変えるとログイン用トークン（recovery・autologin・session）を消す。API キーは表示時になければ作り、リセットで作り直す（1 ユーザー 1 つ）。
+  - Redmine の sudo モード：変更と API キーは、直近 15 分以内にパスワードを入力していること（サインインも含む）。切れていれば 403 `error.sudoRequired` を返し、画面はパスワードを聞いて同じ操作をやり直す。
+  - Redmine 7.0.3 と DB 差分で突き合わせ済み（AccountCompatTest：`others` のバイト単位の一致を含む）。メールの誤りのキーは Redmine では `email_address.address`、API では `mail`。
+
 ### 5.8 画面（UI）
 - tamacat-monitor と同じく **JSP がシェル、Cloudscape React のアイランドが各画面**。データは画面用 JSON API（`/api/ui/...`）から取得する。
 - 主要画面と URL（Redmine と同じ形）：

@@ -27,6 +27,19 @@ public final class WebSession {
 	static final String USER_ID = "ttkt.userId";
 	static final String CSRF = "ttkt.csrf";
 	static final String LOCALE = "ttkt.locale";
+	static final String SUDO = "ttkt.sudo";
+
+	/** Redmine's sudo mode: a password entered in the last 15 minutes (sudo_mode_timeout). */
+	public static final java.time.Duration SUDO_TIMEOUT = java.time.Duration.ofMinutes(15);
+
+	public static boolean sudoActive(HttpServletRequest req, java.time.Instant now) {
+		HttpSession s = req.getSession(false);
+		return s != null && s.getAttribute(SUDO) instanceof java.time.Instant t && t.plus(SUDO_TIMEOUT).isAfter(now);
+	}
+
+	public static void sudo(HttpServletRequest req, java.time.Instant now) {
+		req.getSession(true).setAttribute(SUDO, now);
+	}
 	/** Request attribute: the {@link UserAccount} set by AuthFilter. */
 	public static final String CURRENT_USER = "ttkt.currentUser";
 	/** Request attribute: the UI language set by LocaleFilter. */
@@ -55,6 +68,7 @@ public final class WebSession {
 		req.changeSessionId();
 		s.setAttribute(USER_ID, userId);
 		s.setAttribute(CSRF, newToken());
+		s.setAttribute(SUDO, java.time.Instant.now()); // signing in activates sudo mode (Redmine)
 	}
 
 	public static void logout(HttpServletRequest req) {

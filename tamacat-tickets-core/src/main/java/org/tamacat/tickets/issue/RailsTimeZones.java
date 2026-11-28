@@ -40,6 +40,15 @@ public final class RailsTimeZones {
 		}
 	}
 
+	/** The Rails names, as ActiveSupport::TimeZone.all lists them: by standard UTC offset, then name. */
+	public static java.util.List<String> names() {
+		java.time.Instant now = java.time.Instant.now();
+		return ZONES.entrySet().stream()
+				.sorted(java.util.Comparator.<Map.Entry<String, ZoneId>>comparingInt(e -> e.getValue().getRules().getStandardOffset(now).getTotalSeconds())
+						.thenComparing(Map.Entry::getKey))
+				.map(Map.Entry::getKey).toList();
+	}
+
 	/** The zone of a Rails name; empty for a blank or unknown name. */
 	public static Optional<ZoneId> zone(String railsName) {
 		return railsName == null || railsName.isBlank() ? Optional.empty() : Optional.ofNullable(ZONES.get(railsName));
