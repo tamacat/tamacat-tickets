@@ -66,7 +66,7 @@ public final class IssueQueryService {
 		}
 	}
 
-	private enum Type { LIST, LIST_OPTIONAL, STATUS, TEXT, DATE, INTEGER, HOUR, WATCHER, UPDATED_BY }
+	enum Type { LIST, LIST_OPTIONAL, STATUS, TEXT, DATE, INTEGER, HOUR, WATCHER, UPDATED_BY }
 
 	/** Field -> (column, type). */
 	private record FieldDef(String column, Type type) {
@@ -189,7 +189,8 @@ public final class IssueQueryService {
 	// ---- project ---------------------------------------------------------------------------
 
 	/** Redmine's {@code Query#project_statement}. */
-	private SqlFragment projectStatement(Long projectId, Filter subproject) {
+	/** Query#project_statement (also for time entries). */
+	public SqlFragment projectStatement(Long projectId, Filter subproject) {
 		if (projectId == null) {
 			return null;
 		}
@@ -282,7 +283,7 @@ public final class IssueQueryService {
 		};
 	}
 
-	private static SqlFragment listFilter(String col, String op, List<String> v, Filter f) {
+	static SqlFragment listFilter(String col, String op, List<String> v, Filter f) {
 		List<Object> values = new ArrayList<>();
 		for (String s : v) {
 			values.add(s.matches("-?\\d{1,18}") ? (Object) Long.parseLong(s) : s);
@@ -382,7 +383,7 @@ public final class IssueQueryService {
 		return s.replace("!", "!!").replace("%", "!%").replace("_", "!_").toLowerCase(java.util.Locale.ROOT);
 	}
 
-	private static SqlFragment textFilter(String col, String op, String value) {
+	static SqlFragment textFilter(String col, String op, String value) {
 		String lower = "lower(" + col + ")";
 		return switch (op) {
 			case "*" -> SqlFragment.of(col + " IS NOT NULL AND " + col + " <> ''");
@@ -404,7 +405,7 @@ public final class IssueQueryService {
 		};
 	}
 
-	private static SqlFragment numberFilter(String col, String op, List<String> v, Type type, Filter f) {
+	static SqlFragment numberFilter(String col, String op, List<String> v, Type type, Filter f) {
 		return switch (op) {
 			case "*" -> SqlFragment.of(col + " IS NOT NULL");
 			case "!*" -> SqlFragment.of(col + " IS NULL");
@@ -429,7 +430,7 @@ public final class IssueQueryService {
 	}
 
 	/** Ruby's {@code map(&:to_i)}. */
-	private static List<Long> longs(List<String> values) {
+	static List<Long> longs(List<String> values) {
 		List<Long> out = new ArrayList<>();
 		for (String s : values) {
 			Matcher m = Pattern.compile("^\\s*[+-]?\\d+").matcher(s);
@@ -439,14 +440,14 @@ public final class IssueQueryService {
 	}
 
 	/** Ruby's {@code to_f}: the leading number, else 0. */
-	private static double toF(String s) {
+	static double toF(String s) {
 		Matcher m = Pattern.compile("^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?").matcher(s == null ? "" : s);
 		return m.find() ? Double.parseDouble(m.group().strip()) : 0;
 	}
 
 	// ---- dates -----------------------------------------------------------------------------
 
-	private SqlFragment dateFilter(String col, String op, List<String> v, QueryContext ctx, Filter f) {
+	static SqlFragment dateFilter(String col, String op, List<String> v, QueryContext ctx, Filter f) {
 		LocalDate today = ctx.today();
 		return switch (op) {
 			case "*" -> SqlFragment.of(col + " IS NOT NULL");
@@ -496,7 +497,7 @@ public final class IssueQueryService {
 		return m.find() ? Integer.parseInt(m.group().strip()) : 0;
 	}
 
-	private SqlFragment relative(String col, Integer from, Integer to, QueryContext ctx) {
+	private static SqlFragment relative(String col, Integer from, Integer to, QueryContext ctx) {
 		return dateClause(col, from == null ? null : ctx.today().plusDays(from), to == null ? null : ctx.today().plusDays(to), ctx);
 	}
 

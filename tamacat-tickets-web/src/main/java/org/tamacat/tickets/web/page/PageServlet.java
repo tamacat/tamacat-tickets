@@ -28,7 +28,8 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*" })
+@WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
+		"/time_entries", "/time_entries/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -48,7 +49,8 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/projects/*/issues", new PageDef("issues", "nav.issues")),
 			Map.entry("/issues/*", new PageDef("issue", "nav.issues")),
 			Map.entry("/projects/*/issues/new", new PageDef("issue-new", "issue.new")),
-			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")));
+			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")),
+			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -62,7 +64,10 @@ public class PageServlet extends HttpServlet {
 			boolean newIssue = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("new");
 			// /projects/{id}/wiki[/{title}[/edit|history|diff|rename]] and /wiki/index, /wiki/date_index
 			boolean wiki = seg.length >= 2 && seg.length <= 4 && seg[1].equals("wiki");
-			if (seg.length != 1 && !issues && !newIssue && !wiki) {
+			// /projects/{id}/time_entries[/new|/report]
+			boolean timelog = seg.length >= 2 && seg[1].equals("time_entries")
+					&& (seg.length == 2 || (seg.length == 3 && (seg[2].equals("new") || seg[2].equals("report"))));
+			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -107,7 +112,38 @@ public class PageServlet extends HttpServlet {
 					pageTitle = org.tamacat.tickets.wiki.WikiService.prettyTitle(w.get().startPage()) + " - " + pageTitle;
 				}
 			}
-			path = wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
+			if (timelog) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				boolean newEntry = seg.length == 3 && seg[2].equals("new");
+				if (!access.allowedTo(newEntry ? "log_time" : "view_time_entries", pid)) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+			}
+			path = timelog ? "/time_entries" : wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
+		}
+		if (path.equals("/issues") && info != null && info.matches("/\\d{1,18}/time_entries/new")) {
+			// /issues/{id}/time_entries/new: logging time on the issue (visible, log_time in its project)
+			AppContext app = AppContext.of(getServletContext());
+			var access = app.access(WebSession.currentUser(req));
+			try {
+				var issue = new org.tamacat.tickets.issue.IssueDetailService(app.db(), app.settings())
+						.visibleIssue(Long.parseLong(info.substring(1, info.indexOf('/', 1))), access);
+				if (!access.allowedTo("log_time", issue.projectId())) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			path = "/time_entries";
+			info = null;
 		}
 		if (path.equals("/issues") && info != null && !info.equals("/")) {
 			// /issues/{id}: an issue the user may see (Redmine's title "Tracker #id: subject")
@@ -128,6 +164,11 @@ public class PageServlet extends HttpServlet {
 				return;
 			}
 			path = "/issues/*";
+		}
+		if (req.getServletPath().equals("/time_entries") && info != null && !info.equals("/")
+				&& !info.matches("/(new|report|\\d{1,18}/edit)")) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			return;
 		}
 		PageDef page = PAGES.get(path);
 		if (page == null) {

@@ -72,6 +72,19 @@ public final class Row {
 		return rs.getBoolean(column);
 	}
 
+	public boolean getBoolean(int index) throws SQLException {
+		return rs.getBoolean(index);
+	}
+
+	/** A number column as double (0 for NULL, as JDBC). */
+	public double getDouble(String column) throws SQLException {
+		return rs.getDouble(column);
+	}
+
+	public double getDouble(int index) throws SQLException {
+		return rs.getDouble(index);
+	}
+
 	public BigDecimal getBigDecimal(String column) throws SQLException {
 		return rs.getBigDecimal(column);
 	}

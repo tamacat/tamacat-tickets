@@ -169,6 +169,19 @@ public final class AccountService {
 		});
 	}
 
+	/**
+	 * User#pref: Redmine saves a row with the defaults the first time a user's preferences are read
+	 * (e.g. {@code User#today} for the time zone).
+	 */
+	public void ensurePreferences(long userId) {
+		db.inTransaction(tx -> {
+			if (prefs(tx, userId).id == null) {
+				createPreferences(tx, userId);
+			}
+			return null;
+		});
+	}
+
 	/** UserPreference safe attributes, then save (with the my page layout set when missing). */
 	private void savePrefs(SqlOperations tx, long userId, Map<String, Object> pref) {
 		Prefs p = prefs(tx, userId);

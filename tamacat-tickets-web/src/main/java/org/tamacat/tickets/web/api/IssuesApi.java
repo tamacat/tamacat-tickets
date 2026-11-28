@@ -470,7 +470,9 @@ public class IssuesApi extends ApiServlet {
 				.add("canManageRelations", access.allowedTo("manage_issue_relations", pid))
 				.add("canEditAttributes", access.allowedTo("edit_issues", pid)
 						|| (access.allowedTo("edit_own_issues", pid) && Objects.equals(d.issue().authorId(), user.id())))
-				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid));
+				.add("canSetNotesPrivate", access.allowedTo("set_notes_private", pid))
+				.add("canLogTime", access.allowedTo("log_time", pid))
+				.add("canViewTime", access.allowedTo("view_time_entries", pid));
 		nullable(b, "description", d.description());
 		// T-109: the texts as Redmine shows them (sanitized HTML), for this user
 		TextFormatter formatter = new TextFormatter(app().db(), app().settings());

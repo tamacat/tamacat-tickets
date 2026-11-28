@@ -32,6 +32,7 @@ interface Overview {
   members: { roleId: number; role: string; principals: { id: number; name: string; group: boolean }[] }[];
   issues: { withSubprojects: boolean; visible: boolean; trackers: TrackerCount[]; open: number; closed: number; total: number };
   wiki: boolean;
+  timeEntries: boolean;
 }
 
 /** A project's overview (Redmine: /projects/{identifier}). */
@@ -70,6 +71,7 @@ function ProjectPage() {
                 <SpaceBetween direction="horizontal" size="s">
                   {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
+                  {data.timeEntries && <Link href={url(`${projectPath(p.identifier)}/time_entries`)}>{t('timelog.title')}</Link>}
                 </SpaceBetween>
               }
             >

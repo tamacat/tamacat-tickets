@@ -205,6 +205,38 @@ public final class AccessControl {
 	}
 
 	/**
+	 * Redmine's {@code TimeEntry.visible_condition(user)} on {@code time_entries} joined with
+	 * {@code projects}: view_time_entries, and the role's {@code time_entries_visibility}
+	 * ({@code all}, or {@code own}: the user's own entries).
+	 */
+	public SqlFragment timeEntryVisibleCondition() {
+		return condition("view_time_entries", (Role role) -> switch (role.timeEntriesVisibility() == null ? "all" : role.timeEntriesVisibility()) {
+			case "all" -> null;
+			case "own" -> loggedIn ? SqlFragment.of("time_entries.user_id = ?", userId) : SqlFragment.of("1=0");
+			default -> SqlFragment.of("1=0");
+		}, false);
+	}
+
+	/** {@code TimeEntry#visible?}: an entry of {@code entryUserId} in a project. */
+	public boolean timeEntryVisible(long projectId, Long entryUserId) {
+		if (!allowedTo("view_time_entries", projectId)) {
+			return false;
+		}
+		if (admin()) {
+			return true;
+		}
+		Optional<ProjectInfo> found = project(projectId);
+		if (found.isEmpty()) {
+			return false;
+		}
+		ProjectInfo p = found.get();
+		return rolesForProject(p).stream().filter(r -> (p.isPublic() || r.member()) && r.allowedTo("view_time_entries")).anyMatch(r -> {
+			String v = r.timeEntriesVisibility() == null ? "all" : r.timeEntriesVisibility();
+			return v.equals("all") || (v.equals("own") && loggedIn && entryUserId != null && entryUserId.equals(userId));
+		});
+	}
+
+	/**
 	 * Redmine's {@code Tracker.visible(user)} as SQL on {@code projects} joined with the tracker's
 	 * projects: the user may view issues there, and the role's view permission covers the tracker
 	 * ({@code trackerColumn}).

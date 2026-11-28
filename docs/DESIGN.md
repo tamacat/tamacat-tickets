@@ -377,6 +377,14 @@ public interface AttachmentStorage {
 - レスポンスの JSON は Redmine 7.0.3 と同じ構造・キー順・日時形式（`2026-11-27T13:49:53Z`）にし、正解比較テストで確認する（COMPATIBILITY.md 9）。XML は対象外（要望があれば検討）。
 - `Setting.rest_api_enabled` が有効なときだけ受け付ける。
 
+### 5.10 作業時間（T-203）
+`org.tamacat.tickets.timelog`（`TimeEntryService` / `TimeReport`）、`/api/time_entries`、画面は Redmine と同じ URL（`/time_entries`、`/projects/{id}/time_entries[/new|/report]`、`/issues/{id}/time_entries/new`、`/time_entries/{id}/edit`）。
+- 表示：`TimeEntry.visible_condition`（`view_time_entries` と、ロールの `time_entries_visibility`：`all` / `own`）。チケットは見えるときだけ結合する（`left_join_issue`）。
+- 一覧（`TimeEntryQuery`）：フィルターは日付（`spent_on`、`from` / `to`）・プロジェクト・サブプロジェクト・チケット（`=` / `~` 子チケットを含む / `*` / `!*`）・チケットのトラッカー / ステータス / バージョン / カテゴリ / 件名・ユーザー・作成者・作業分類（プロジェクトの上書きを含む）・プロジェクトのステータス・コメント・時間。値のないフィルターは Redmine と同じく無視する。並べ替えは Redmine の各列の式（`author` は Redmine と同じく作業者の名前で並ぶ）に `time_entries.id ASC` を加える。時間の合計（小数 2 桁）。グループ化・保存クエリ・CSV は T-205 / T-210。
+- 記録・編集・削除（`TimelogController`）：時間は `String#to_hours`（`1.5`、`1,5`、`1:30`、`1h30`、`90m` など）。既定の作業分類（`default_activity_id`：ロールの既定、プロジェクトの上書き、全体の既定）、プロジェクトの作業分類（無効にした上書きは除く）、チケットは見えて `log_time` のあるプロジェクトのもの（プロジェクト未指定ならチケットのプロジェクトにする）、他人の記録は `log_time_for_other_users` と記録できるメンバー、設定 `timelog_required_fields` / `timelog_accept_0_hours` / `timelog_max_hours_per_day` / `timelog_accept_future_dates` / `timelog_accept_closed_issues`、コメント 1024 文字。`tyear` / `tmonth` / `tweek`（ISO 週）を書く。編集・削除は `editable_by?`（自分の記録は `edit_own_time_entries`、他人のは `edit_time_entries`）。日付の既定は利用者のタイムゾーンの今日で、Redmine と同じくこのとき利用者の設定行がなければ作る。作業時間のカスタムフィールドは値の保存と必須・リストの検査まで（書式の細かい検査は後で）。
+- レポート（`Redmine::Helpers::TimeReport`）：基準（プロジェクト・ステータス・バージョン・カテゴリ・ユーザー・トラッカー・作業分類・チケット、3 つまで）と期間（年・月・週・日）で合計する。カスタムフィールドの基準は後で。
+- 比較（TimelogCompatTest）：記録・編集・削除の DB の変更と結果、一覧（13 のフィルター・並べ替え・表示範囲）、レポート（4 通り）が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ

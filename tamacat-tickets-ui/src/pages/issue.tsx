@@ -85,6 +85,8 @@ interface IssueData {
   canAddWatchers: boolean;
   canDeleteWatchers: boolean;
   canManageRelations: boolean;
+  canLogTime: boolean;
+  canViewTime: boolean;
   watcherCandidates?: (Ref & { group: boolean })[];
 }
 
@@ -237,6 +239,16 @@ function IssuePage() {
                   {data.canEdit && (
                     <Button iconName="edit" onClick={() => setEditing(!editing)}>
                       {t('issue.edit')}
+                    </Button>
+                  )}
+                  {data.canViewTime && (
+                    <Button href={url(`/projects/${encodeURIComponent(data.issue.project.identifier)}/time_entries?issue_id=~${id}`)}>
+                      {t('timelog.spentTime')}
+                    </Button>
+                  )}
+                  {data.canLogTime && (
+                    <Button iconName="add-plus" href={url(`/issues/${id}/time_entries/new`)}>
+                      {t('timelog.log')}
                     </Button>
                   )}
                 </SpaceBetween>
