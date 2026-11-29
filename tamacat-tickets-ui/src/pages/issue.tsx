@@ -25,6 +25,7 @@ import { IssueForm } from '../lib/IssueForm';
 import { TextEditor, WikiText } from '../lib/TextEditor';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
+import { DeleteIssuesModal, useContextMenu } from '../lib/bulk';
 import { Shell, useFlash } from '../shell/Shell';
 
 /** A value as the server resolved it; dates, booleans and hours are worded here. */
@@ -149,6 +150,9 @@ function IssuePage() {
   const [flash, push] = useFlash();
   const [editing, setEditing] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  // deleting (T-206): Redmine's issue page has the context menu's permissions and confirmation
+  const [menu] = useContextMenu([id]);
+  const [deleting, setDeleting] = useState(false);
 
   const reload = () =>
     api
@@ -249,6 +253,11 @@ function IssuePage() {
                   {data.canLogTime && (
                     <Button iconName="add-plus" href={url(`/issues/${id}/time_entries/new`)}>
                       {t('timelog.log')}
+                    </Button>
+                  )}
+                  {menu?.can.delete && (
+                    <Button iconName="remove" onClick={() => setDeleting(true)}>
+                      {t('common.delete')}
                     </Button>
                   )}
                 </SpaceBetween>
@@ -436,6 +445,15 @@ function IssuePage() {
           )}
         </Grid>
       </ContentLayout>
+      {deleting && menu && (
+        <DeleteIssuesModal
+          menu={menu}
+          onClose={() => setDeleting(false)}
+          onDeleted={() => {
+            window.location.href = url(`${projectPath(data.issue.project.identifier)}/issues`);
+          }}
+        />
+      )}
     </Shell>
   );
 }

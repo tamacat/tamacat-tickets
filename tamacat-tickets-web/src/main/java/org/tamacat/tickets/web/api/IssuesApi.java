@@ -62,6 +62,10 @@ public class IssuesApi extends ApiServlet {
 		UserAccount user = user(req);
 		AccessControl access = app().access(user);
 		String[] path = segments(req);
+		if (path.length == 1 && path[0].equals("context_menu")) {
+			contextMenu(req, res, user);
+			return;
+		}
 		if (path.length == 1 && path[0].matches("\\d+")) {
 			detail(req, res, Long.parseLong(path[0]), access, user);
 			return;
@@ -331,6 +335,35 @@ public class IssuesApi extends ApiServlet {
 			ApiSupport.ok(res, formJson(service.form(user, issueId, params), IssueDetailService.minutesFormat(app().settings())).build());
 			return;
 		}
+		if (seg.length == 1 && seg[0].equals("bulk_update")) {
+			// {"ids": [1, 2], "issue": {"status_id": "3", "assigned_to_id": "none", ...}, "notes": "..."}
+			IssueEditService.BulkResult r = service.bulkUpdate(ids(body), user, params, str(body, "notes"));
+			JsonArrayBuilder unsaved = Json.createArrayBuilder();
+			r.unsaved().forEach((id, errors) -> unsaved.add(Json.createObjectBuilder().add("id", id)
+					.add("fields", ApiSupport.fieldErrors(errors).getJsonObject("fields"))));
+			ApiSupport.ok(res, Json.createObjectBuilder().add("saved", Json.createArrayBuilder(r.saved())).add("unsaved", unsaved).build());
+			return;
+		}
+		if (seg.length == 1 && seg[0].equals("destroy")) {
+			// {"ids": [1, 2], "todo": "destroy" | "nullify" | "reassign", "reassign_to_id": "12"}: 409 error.issue.timeEntries
+			service.destroy(ids(body), user, str(body, "todo"), str(body, "reassign_to_id"));
+			ApiSupport.ok(res, Json.createObjectBuilder().add("deleted", true).build());
+			return;
+		}
+		if (seg.length == 1 && seg[0].equals("watch")) {
+			// {"ids": [1, 2], "watch": true}: the user watches (or stops watching) the issues
+			var watchers = new org.tamacat.tickets.issue.edit.WatcherService(app().db());
+			boolean watch = ApiSupport.bool(body, "watch", true);
+			for (long id : ids(body)) {
+				if (watch) {
+					watchers.watch(id, user);
+				} else {
+					watchers.unwatch(id, user);
+				}
+			}
+			ApiSupport.ok(res, Json.createObjectBuilder().add("watching", watch).build());
+			return;
+		}
 		if (seg.length == 2 && seg[0].matches("\\d+")) {
 			long issueId = id(seg[0]);
 			switch (seg[1]) {
@@ -406,6 +439,74 @@ public class IssuesApi extends ApiServlet {
 			}
 		}
 		throw new NotFoundException(req.getPathInfo());
+	}
+
+	/** The "ids" of a body: numbers or strings. */
+	private static List<Long> ids(jakarta.json.JsonObject body) {
+		List<Long> ids = new ArrayList<>();
+		if (body.containsKey("ids") && !body.isNull("ids")) {
+			body.getJsonArray("ids").forEach(v -> {
+				String s = v.toString().replace("\"", "").strip();
+				if (!s.matches("\\d+")) {
+					throw new BadRequestException("ids");
+				}
+				ids.add(Long.parseLong(s));
+			});
+		}
+		if (ids.isEmpty()) {
+			throw new NotFoundException("issues");
+		}
+		return ids;
+	}
+
+	/** {@code GET /api/issues/context_menu?ids[]=1&ids[]=2}: what the selected issues allow (Redmine's context menu). */
+	private void contextMenu(HttpServletRequest req, HttpServletResponse res, UserAccount user) throws IOException {
+		String[] values = req.getParameterValues("ids[]");
+		List<Long> ids = new ArrayList<>();
+		if (values != null) {
+			for (String v : values) {
+				for (String part : v.split(",")) {
+					if (part.strip().matches("\\d+")) {
+						ids.add(Long.parseLong(part.strip()));
+					}
+				}
+			}
+		}
+		if (ids.isEmpty()) {
+			throw new NotFoundException("issues");
+		}
+		IssueEditService.ContextMenu m = app().issueEdit().contextMenu(ids, user);
+		JsonObjectBuilder can = Json.createObjectBuilder().add("edit", m.canEdit()).add("delete", m.canDelete()).add("logTime", m.canLogTime());
+		JsonArrayBuilder versions = Json.createArrayBuilder();
+		m.versions().forEach(v -> {
+			JsonObjectBuilder o = Json.createObjectBuilder().add("id", String.valueOf(v.id())).add("name", v.name());
+			ApiSupport.addNullable(o, "project", v.projectName());
+			versions.add(o);
+		});
+		JsonArrayBuilder fields = Json.createArrayBuilder();
+		m.customFields().forEach(f -> fields.add(Json.createObjectBuilder().add("id", f.id()).add("name", f.name())
+				.add("required", f.required()).add("options", options(f.options()))));
+		JsonObjectBuilder selected = Json.createObjectBuilder();
+		m.selected().forEach((k, v) -> ApiSupport.addNullable(selected, k, v));
+		JsonObjectBuilder b = Json.createObjectBuilder().add("ids", Json.createArrayBuilder(m.ids())).add("can", can)
+				.add("watched", m.watched()).add("statuses", options(m.statuses())).add("trackers", options(m.trackers()))
+				.add("priorities", options(m.priorities())).add("priorityDerived", m.priorityDerived()).add("versions", versions)
+				.add("assignables", options(m.assignables())).add("assignableMe", m.assignableMe())
+				.add("categories", options(m.categories())).add("doneRatios", Json.createArrayBuilder(m.doneRatios()))
+				.add("doneRatioDerived", m.doneRatioDerived()).add("customFields", fields).add("descendants", m.descendants())
+				.add("hours", m.hours());
+		if (!m.selected().isEmpty()) {
+			b.add("selected", selected);
+		}
+		if (m.projectId() == null) {
+			b.addNull("projectId");
+		} else {
+			b.add("projectId", m.projectId());
+		}
+		if (user != null) {
+			b.add("me", user.id());
+		}
+		ApiSupport.ok(res, b.build());
 	}
 
 	private static String str(jakarta.json.JsonObject o, String key) {

@@ -1617,8 +1617,8 @@ public final class IssueEditService {
 		}
 		// after_save: custom values, following issues, nested set, parent, journal
 		boolean cvChanged = saveCustomValues(tx, e);
-		if (before != null && cvChanged && !r.changed(before)) {
-			// touch: updated_on and the lock version
+		if (before != null && cvChanged && !r.changed(before) && (!e.journal || cfJournalChanged(e))) {
+			// force_updated_on_change: the journal has custom field details, so updated_on and the lock version change
 			r.updatedOn = now;
 			r.lockVersion = r.lockVersion + 1;
 			tx.update(PreparedSql.of("update issues set updated_on = ?, lock_version = ? where id = ?", now, r.lockVersion, r.id));
@@ -1808,6 +1808,34 @@ public final class IssueEditService {
 	}
 
 	// ---- journal ---------------------------------------------------------------------------
+
+	/** The journal gets a custom field detail (a value changed, blank to blank aside). */
+	private static boolean cfJournalChanged(Edit e) {
+		if (e.cfBefore == null) {
+			return true;
+		}
+		Map<Long, Object> after = new LinkedHashMap<>();
+		e.cfBefore.keySet().forEach(k -> after.put(k, null));
+		e.cf.forEach((k, cf) -> after.put(k, cf.value));
+		for (Map.Entry<Long, Object> x : after.entrySet()) {
+			Object b = e.cfBefore.get(x.getKey());
+			Object a = x.getValue();
+			if (Objects.equals(b, a) || (blankCf(b) && blankCf(a))) {
+				continue;
+			}
+			if (b instanceof List<?> || a instanceof List<?>) {
+				List<String> bl = asList(b);
+				List<String> al = asList(a);
+				if (bl.stream().anyMatch(v -> !al.contains(v) && v != null && !v.isBlank())
+						|| al.stream().anyMatch(v -> !bl.contains(v) && v != null && !v.isBlank())) {
+					return true;
+				}
+			} else {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	/** Journal#save: the changes as details; nothing when no notes and no changes. Returns the journal id. */
 	private Long saveJournal(SqlOperations tx, Edit e, Instant now) {
@@ -2555,6 +2583,467 @@ public final class IssueEditService {
 			return null;
 		});
 		attachments.deleteFileIfUnused(a);
+	}
+
+	// =========================================================================================
+	// bulk operations (T-206): the context menu, bulk_update and destroy
+	// =========================================================================================
+
+	/** A custom field of the context menu (single-valued, with choices). */
+	public record MenuField(long id, String name, boolean required, List<Option> options) {
+	}
+
+	/** A version of the context menu: its project is named when it is another one. */
+	public record MenuVersion(long id, String name, long projectId, String projectName) {
+	}
+
+	/**
+	 * {@code ContextMenus::IssuesController#issues}: what the selected issues allow. A list is
+	 * empty when Redmine does not show the submenu; {@code selected} has the values of a single issue.
+	 */
+	public record ContextMenu(List<Long> ids, Long projectId, boolean canEdit, boolean canDelete, boolean canLogTime, boolean watched,
+			List<Option> statuses, List<Option> trackers, List<Option> priorities, boolean priorityDerived, List<MenuVersion> versions,
+			List<Option> assignables, boolean assignableMe, List<Option> categories, List<Integer> doneRatios, boolean doneRatioDerived,
+			List<MenuField> customFields, Map<String, String> selected, int descendants, double hours) {
+	}
+
+	/** {@code find_issues}: the issues of the ids (unknown ids are left out), all visible. Sorted by id. */
+	private List<IssueRecord> findIssues(Collection<Long> ids, AccessControl access) {
+		List<IssueRecord> issues = new ArrayList<>();
+		for (long id : new java.util.TreeSet<>(ids)) {
+			IssueRecord.load(db, id).ifPresent(issues::add);
+		}
+		if (issues.isEmpty()) {
+			throw new NotFoundException("issues");
+		}
+		for (IssueRecord r : issues) {
+			if (!visible(db, access, r.id)) {
+				throw new ForbiddenException();
+			}
+		}
+		return issues;
+	}
+
+	private Edit editOf(UserAccount user, AccessControl access, IssueSettings st, IssueRecord r) {
+		Edit e = new Edit(user, access, st);
+		e.before = r;
+		e.r = r.copy();
+		return e;
+	}
+
+	/** {@code Issue#<=>}: by root, then lft. */
+	private static final java.util.Comparator<IssueRecord> NESTED_ORDER = java.util.Comparator
+			.comparing((IssueRecord r) -> r.rootId == null ? 0L : r.rootId).thenComparing(r -> r.lft == null ? 0 : r.lft);
+
+	private static <T> List<T> intersect(List<List<T>> lists) {
+		if (lists.isEmpty()) {
+			return List.of();
+		}
+		List<T> out = new ArrayList<>(new LinkedHashSet<>(lists.get(0)));
+		for (List<T> l : lists.subList(1, lists.size())) {
+			out.retainAll(l);
+		}
+		return out;
+	}
+
+	/** The context menu of the issues ({@code GET /issues/context_menu?ids[]=}). */
+	public ContextMenu contextMenu(Collection<Long> ids, UserAccount user) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = user == null ? AccessControl.anonymous(db) : AccessControl.forUser(db, user);
+		List<IssueRecord> issues = findIssues(ids, access);
+		UserAccount u = user == null ? anonymousUser() : user;
+		List<Edit> edits = issues.stream().map(r -> {
+			Edit e = editOf(u, access, st, r);
+			loadCustomValues(e);
+			return e;
+		}).toList();
+		List<Long> projectIds = issues.stream().map(r -> r.projectId).distinct().toList();
+		Long projectId = projectIds.size() == 1 ? projectIds.get(0) : null;
+		boolean canEdit = edits.stream().allMatch(this::attributesEditable);
+		boolean canDelete = edits.stream().allMatch(e -> trackerPermission(e, "delete_issues"));
+		Edit single = edits.size() == 1 ? edits.get(0) : null;
+		boolean canLogTime = single != null && allowed(single, "log_time")
+				&& (settingsRepository.raw("timelog_accept_closed_issues").map(v -> v.strip().equals("1")).orElse(true) || !isClosed(single.r.statusId));
+		List<Option> statuses = intersect(edits.stream().map(e -> newStatusesAllowed(e).stream()
+				.map(s -> new Option(String.valueOf(s.id()), s.name())).toList()).toList());
+		List<Option> trackers = intersect(projectIds.stream().map(pid -> {
+			Edit pe = new Edit(u, access, st);
+			pe.r = new IssueRecord();
+			pe.r.projectId = pid;
+			return allowedTargetTrackers(pe).stream().map(t -> new Option(String.valueOf(t.id()), t.name())).toList();
+		}).toList());
+		Set<String> safe = new LinkedHashSet<>(safeNames(edits.get(0)));
+		edits.forEach(e -> safe.retainAll(safeNames(e)));
+		List<Option> priorities = new ArrayList<>();
+		if (safe.contains("priority_id")) {
+			List<org.tamacat.tickets.master.Masters.Enumeration> ps = new ArrayList<>(masters.priorities());
+			java.util.Collections.reverse(ps);
+			ps.forEach(p -> priorities.add(new Option(String.valueOf(p.id()), p.name())));
+		}
+		boolean priorityDerived = st.priorityDerived() && issues.stream().anyMatch(r -> !r.leaf());
+		List<MenuVersion> versions = new ArrayList<>();
+		if (safe.contains("fixed_version_id")) {
+			List<Version> vs = intersect(projectIds.stream().map(pid -> masters.sharedVersions(pid).stream()
+					.filter(v -> "open".equals(v.status())).toList()).toList());
+			vs = new ArrayList<>(vs);
+			vs.sort(org.tamacat.tickets.version.VersionService.ORDER);
+			for (Version v : vs) {
+				String pname = Objects.equals(projectId, v.projectId()) ? null
+						: db.queryOne(PreparedSql.of("select name from projects where id = ?", v.projectId()), x -> x.getString(1)).orElse("");
+				versions.add(new MenuVersion(v.id(), v.name(), v.projectId(), pname));
+			}
+		}
+		List<Option> assignables = new ArrayList<>();
+		boolean me = false;
+		if (safe.contains("assigned_to_id")) {
+			List<Long> common = intersect(edits.stream().map(e -> (List<Long>) new ArrayList<>(assignableUsers(e))).toList());
+			assignables.addAll(principals(new LinkedHashSet<>(common)));
+			me = user != null && common.contains(user.id());
+		}
+		List<Option> categories = new ArrayList<>();
+		if (safe.contains("category_id") && projectId != null) {
+			masters.categories(projectId).forEach(c -> categories.add(new Option(String.valueOf(c.id()), c.name())));
+		}
+		List<Integer> doneRatios = new ArrayList<>();
+		if (safe.contains("done_ratio") && !st.doneRatioFromStatus()) {
+			int step = settingsRepository.raw("issue_done_ratio_interval").map(String::strip).filter(x -> x.matches("\\d+"))
+					.map(Integer::valueOf).orElse(10);
+			for (int p = 0; step > 0 && p <= 100; p += step) {
+				doneRatios.add(p);
+			}
+		}
+		boolean doneRatioDerived = st.doneRatioDerived() && issues.stream().anyMatch(r -> !r.leaf());
+		List<MenuField> fields = new ArrayList<>();
+		if (canEdit) {
+			List<List<Long>> editable = edits.stream().map(e -> editableCustomFields(e, u.id()).stream().map(CustomField::id).toList())
+					.toList();
+			List<Long> common = intersect(editable);
+			for (Long fid : common) {
+				Cf cf = edits.get(0).cf.get(fid);
+				if (cf == null || cf.field.multiple() || "attachment".equals(cf.field.fieldFormat())) {
+					continue;
+				}
+				List<Option> options = menuOptions(edits, cf);
+				if (!options.isEmpty()) {
+					fields.add(new MenuField(fid, cf.field.name(), cf.field.isRequired(), options));
+				}
+			}
+		}
+		Map<String, String> selected = new LinkedHashMap<>();
+		if (single != null) {
+			IssueRecord r = single.r;
+			selected.put("status_id", str(r.statusId));
+			selected.put("tracker_id", str(r.trackerId));
+			selected.put("priority_id", str(r.priorityId));
+			selected.put("fixed_version_id", str(r.fixedVersionId));
+			selected.put("assigned_to_id", str(r.assignedToId));
+			selected.put("category_id", str(r.categoryId));
+			selected.put("done_ratio", r.doneRatio == null ? null : String.valueOf(r.doneRatio));
+			for (MenuField f : fields) {
+				Cf cf = single.cf.get(f.id());
+				selected.put("cf_" + f.id(), cf == null || cf.value == null ? null : String.valueOf(cf.value));
+			}
+		}
+		boolean watched = user != null && db.queryOne(SqlFragment.join("AND", List.of(SqlFragment.of("watchable_type = ? AND user_id = ?",
+				"Issue", user.id()), SqlFragment.in("watchable_id", issues.stream().map(r -> r.id).toList())))
+				.toSql("select count(*) from watchers where"), x -> x.getLong(1)).orElse(0L) > 0;
+		List<Long> sortedIds = issues.stream().map(r -> r.id).sorted().toList();
+		List<Long> all = selfAndDescendants(db, issues);
+		int descendants = (int) all.stream().filter(id -> !sortedIds.contains(id)).count();
+		return new ContextMenu(sortedIds, projectId, canEdit, canDelete, canLogTime, watched, statuses, trackers, priorities,
+				priorityDerived, versions, assignables, me, categories, doneRatios, doneRatioDerived, fields, selected, descendants,
+				spentHours(db, all));
+	}
+
+	private UserAccount anonymousUser() {
+		return new UserRepository(db).findById(db.queryOne(PreparedSql.of("select id from users where type = ? order by id",
+				"AnonymousUser"), r -> r.getLong(1)).orElse(0L)).orElseThrow(ForbiddenException::new);
+	}
+
+	private static String str(Long v) {
+		return v == null ? null : String.valueOf(v);
+	}
+
+	/** {@code possible_values_options(projects)}: the common choices of the issues' projects. */
+	private List<Option> menuOptions(List<Edit> edits, Cf cf) {
+		String format = cf.field.fieldFormat() == null ? "string" : cf.field.fieldFormat();
+		if (format.equals("user") || format.equals("version")) {
+			Map<Long, Edit> byProject = new LinkedHashMap<>();
+			edits.forEach(e -> byProject.putIfAbsent(e.r.projectId, e));
+			List<List<Option>> lists = new ArrayList<>();
+			for (Edit e : byProject.values()) {
+				currentProjectId = e.r.projectId;
+				lists.add(cfOptions(new Cf(cf.field, null)));
+			}
+			return intersect(lists);
+		}
+		return switch (format) {
+		case "list", "bool", "enumeration" -> cfOptions(cf);
+		default -> List.of();
+		};
+	}
+
+	/** {@code Issue.self_and_descendants(issues)}: the ids of the issues and their descendants. */
+	private static List<Long> selfAndDescendants(SqlOperations q, List<IssueRecord> issues) {
+		Set<Long> ids = new java.util.TreeSet<>();
+		for (IssueRecord r : issues) {
+			if (r.rootId == null || r.lft == null || r.rgt == null) {
+				ids.add(r.id);
+				continue;
+			}
+			ids.addAll(q.queryList(PreparedSql.of("select id from issues where root_id = ? and lft >= ? and rgt <= ?", r.rootId, r.lft, r.rgt),
+					x -> x.getLong(1)));
+		}
+		return new ArrayList<>(ids);
+	}
+
+	private static double spentHours(SqlOperations q, List<Long> issueIds) {
+		if (issueIds.isEmpty()) {
+			return 0;
+		}
+		return q.queryOne(SqlFragment.in("issue_id", issueIds).toSql("select sum(hours) from time_entries where"),
+				x -> {
+					Object o = x.resultSet().getObject(1);
+					return o == null ? 0.0 : ((Number) o).doubleValue();
+				}).orElse(0.0);
+	}
+
+	/** The result of a bulk update: the saved issues and those that did not validate (with their errors). */
+	public record BulkResult(List<Long> saved, Map<Long, Map<String, String>> unsaved) {
+	}
+
+	/**
+	 * {@code IssuesController#bulk_update}: each issue (sorted as Redmine sorts them) gets a journal by
+	 * the user with {@code notes} and the attributes ({@code parse_params_for_bulk_update}: blank values
+	 * are left out, {@code none} clears). The issues are saved one by one: one that does not validate
+	 * is left as it is.
+	 */
+	public BulkResult bulkUpdate(Collection<Long> ids, UserAccount user, Map<String, Object> params, String notes) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		List<IssueRecord> issues = new ArrayList<>(findIssues(ids, access));
+		issues.sort(NESTED_ORDER);
+		for (IssueRecord r : issues) {
+			if (!attributesEditable(editOf(user, access, st, r))) {
+				throw new ForbiddenException();
+			}
+		}
+		Map<String, Object> attributes = bulkAttributes(params);
+		List<Long> saved = new ArrayList<>();
+		Map<Long, Map<String, String>> unsaved = new LinkedHashMap<>();
+		for (IssueRecord orig : issues) {
+			IssueRecord found = IssueRecord.load(db, orig.id).orElse(null);
+			if (found == null) {
+				unsaved.put(orig.id, Map.of("base", "error.notFound"));
+				continue;
+			}
+			Edit e = editOf(user, access, st, found);
+			loadCustomValues(e);
+			e.journal = true;
+			e.journalUserId = user.id();
+			e.cfBefore = snapshot(e.cf);
+			e.notes = notes;
+			Map<String, Object> attrs = deepCopy(attributes);
+			attrs.remove("notes");
+			attrs.remove("private_notes");
+			try {
+				safeAttributes(e, attrs);
+				if (!Objects.equals(e.r.projectId, found.projectId)) {
+					throw ValidationException.of("project_id", "error.issue.move");
+				}
+				save(e);
+				saved.add(orig.id);
+			} catch (ValidationException ex) {
+				unsaved.put(orig.id, ex.fieldErrors());
+			}
+		}
+		return new BulkResult(saved, unsaved);
+	}
+
+	/** {@code parse_params_for_bulk_update}. */
+	@SuppressWarnings("unchecked")
+	static Map<String, Object> bulkAttributes(Map<String, Object> params) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		if (params == null) {
+			return out;
+		}
+		params.forEach((k, v) -> {
+			if (!blank(v)) {
+				out.put(k, "none".equals(v) ? "" : v);
+			}
+		});
+		if (out.get("custom_field_values") instanceof Map<?, ?> custom) {
+			Map<String, Object> c = new LinkedHashMap<>();
+			((Map<String, Object>) custom).forEach((k, v) -> {
+				if (blank(v)) {
+					return;
+				}
+				if (v instanceof List<?> l) {
+					List<Object> list = new ArrayList<>(l);
+					if (list.remove("__none__")) {
+						list.add("");
+					}
+					c.put(k, list);
+				} else {
+					c.put(k, "__none__".equals(v) ? "" : v);
+				}
+			});
+			out.put("custom_field_values", c);
+		}
+		return out;
+	}
+
+	/** Rails' {@code blank?}: nil, a blank string, an empty list or map. */
+	private static boolean blank(Object v) {
+		return v == null || v instanceof String s && s.isBlank() || v instanceof Collection<?> c && c.isEmpty()
+				|| v instanceof Map<?, ?> m && m.isEmpty();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> deepCopy(Map<String, Object> m) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		m.forEach((k, v) -> out.put(k, v instanceof Map<?, ?> x ? deepCopy((Map<String, Object>) x) : v instanceof List<?> l
+				? new ArrayList<>(l) : v));
+		return out;
+	}
+
+	/**
+	 * {@code IssuesController#destroy}: deletes the issues and their descendants. With spent time on
+	 * them, {@code todo} says what happens to it: {@code destroy}, {@code nullify} (not when the
+	 * issue is required for time entries) or {@code reassign} (to {@code reassignToId}, an issue of the
+	 * single project that is not deleted). Without {@code todo} a 409 {@code error.issue.timeEntries}.
+	 */
+	public void destroy(Collection<Long> ids, UserAccount user, String todo, String reassignToId) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		List<IssueRecord> issues = findIssues(ids, access);
+		List<Long> projectIds = issues.stream().map(r -> r.projectId).distinct().toList();
+		for (IssueRecord r : issues) {
+			if (!trackerPermission(editOf(user, access, st, r), "delete_issues")) {
+				throw new ForbiddenException();
+			}
+		}
+		List<Long> all = selfAndDescendants(db, issues);
+		double hours = spentHours(db, all);
+		if (hours > 0) {
+			switch (todo == null ? "" : todo) {
+			case "destroy" -> {
+			}
+			case "nullify" -> {
+				if (settingsRepository.getStringList("timelog_required_fields", List.of()).contains("issue_id")) {
+					throw ValidationException.of("issue_id", "error.blank");
+				}
+				db.update(PreparedSql.of("update time_entries set issue_id = null where issue_id in (" + idList(all) + ")"));
+			}
+			case "reassign" -> {
+				Long target = projectIds.size() != 1 || reassignToId == null || !reassignToId.strip().matches("\\d+") ? null
+						: db.queryOne(PreparedSql.of("select id from issues where project_id = ? and id = ?", projectIds.get(0),
+								Long.parseLong(reassignToId.strip())), x -> x.getLong(1)).orElse(null);
+				if (target == null) {
+					throw ValidationException.of("reassign_to_id", "error.issue.notFoundInProject");
+				}
+				if (all.contains(target)) {
+					throw ValidationException.of("reassign_to_id", "error.issue.reassignToDeleted");
+				}
+				long targetProject = projectIds.get(0);
+				long t = target;
+				db.update(PreparedSql.of("update time_entries set issue_id = ?, project_id = ? where issue_id in (" + idList(all) + ")", t,
+						targetProject));
+			}
+			default -> throw new ConflictException("error.issue.timeEntries");
+			}
+		}
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		List<AttachmentService.Attachment> files = new ArrayList<>();
+		for (IssueRecord orig : issues) {
+			IssueRecord found = IssueRecord.load(db, orig.id).orElse(null);
+			if (found == null) {
+				continue; // deleted with its parent
+			}
+			Edit e = editOf(user, access, st, found);
+			db.inTransaction(tx -> {
+				destroyIssue(tx, e, found, false, now, files);
+				return null;
+			});
+			// after_commit create_parent_issue_journal: "Subtask deleted" on the parent
+			if (found.parentId != null) {
+				db.inTransaction(tx -> {
+					parentJournal(tx, e, found.parentId, found.id, true, now);
+					return null;
+				});
+			}
+		}
+		if (attachments != null) {
+			files.forEach(attachments::deleteFileIfUnused);
+		}
+	}
+
+	/**
+	 * {@code Issue#destroy}: the children first ({@code destroy_children}, without updating the nested
+	 * set), then the journals, time entries, changesets, relations, attachments, custom values,
+	 * watchers and reactions, the row, and the parent's derived values.
+	 */
+	private void destroyIssue(SqlOperations tx, Edit e, IssueRecord issue, boolean withoutNestedSetUpdate, Instant now,
+			List<AttachmentService.Attachment> files) {
+		List<IssueRecord> children = tx.queryList(PreparedSql.of("select " + IssueRecord.COLUMNS + " from issues where parent_id = ?"
+				+ " order by lft", issue.id), IssueRecord::map);
+		for (IssueRecord c : children) {
+			destroyIssue(tx, e, c, true, now, files);
+		}
+		IssueRecord r = IssueRecord.load(tx, issue.id).orElse(issue);
+		if (!withoutNestedSetUpdate && r.rootId != null && r.lft != null && r.rgt != null) {
+			int shift = r.rgt - r.lft + 1;
+			tx.update(PreparedSql.of("update issues set lft = case when lft > ? then lft - ? else lft end,"
+					+ " rgt = case when rgt > ? then rgt - ? else rgt end where root_id = ? and (lft > ? or rgt > ?)", r.lft, shift, r.lft,
+					shift, r.rootId, r.lft, r.lft));
+		}
+		List<Long> attachmentCvs = tx.queryList(PreparedSql.of("select cv.id from custom_values cv join custom_fields f"
+				+ " on f.id = cv.custom_field_id where cv.customized_type = ? and cv.customized_id = ? and f.field_format = ?", "Issue",
+				r.id, "attachment"), x -> x.getLong(1));
+		List<Long> journals = tx.queryList(PreparedSql.of("select id from journals where journalized_type = ? and journalized_id = ?"
+				+ " order by id", "Issue", r.id), x -> x.getLong(1));
+		for (long j : journals) {
+			tx.update(PreparedSql.of("delete from journal_details where journal_id = ?", j));
+			tx.update(PreparedSql.of("delete from reactions where reactable_type = ? and reactable_id = ?", "Journal", j));
+			tx.update(PreparedSql.of("delete from journals where id = ?", j));
+		}
+		List<Long> entries = tx.queryList(PreparedSql.of("select id from time_entries where issue_id = ? order by id", r.id),
+				x -> x.getLong(1));
+		for (long t : entries) {
+			tx.update(PreparedSql.of("delete from custom_values where customized_type = ? and customized_id = ?", "TimeEntry", t));
+			tx.update(PreparedSql.of("delete from time_entries where id = ?", t));
+		}
+		tx.update(PreparedSql.of("delete from changesets_issues where issue_id = ?", r.id));
+		tx.update(PreparedSql.of("delete from issue_relations where issue_from_id = ?", r.id));
+		tx.update(PreparedSql.of("delete from issue_relations where issue_to_id = ?", r.id));
+		files.addAll(deleteAttachments(tx, "Issue", List.of(r.id)));
+		tx.update(PreparedSql.of("delete from custom_values where customized_type = ? and customized_id = ?", "Issue", r.id));
+		tx.update(PreparedSql.of("delete from watchers where watchable_type = ? and watchable_id = ?", "Issue", r.id));
+		tx.update(PreparedSql.of("delete from reactions where reactable_type = ? and reactable_id = ?", "Issue", r.id));
+		tx.update(PreparedSql.of("delete from issues where id = ?", r.id));
+		// after_destroy: destroy_custom_value_attachments, update_parent_attributes
+		files.addAll(deleteAttachments(tx, "CustomValue", attachmentCvs));
+		if (r.parentId != null) {
+			recalculate(tx, e, r.parentId, now);
+		}
+	}
+
+	private static String idList(List<Long> ids) {
+		return String.join(",", ids.stream().map(String::valueOf).toList());
+	}
+
+	private static List<AttachmentService.Attachment> deleteAttachments(SqlOperations tx, String containerType, List<Long> containerIds) {
+		if (containerIds.isEmpty()) {
+			return List.of();
+		}
+		List<AttachmentService.Attachment> list = tx.queryList(SqlFragment.join("AND", List.of(SqlFragment.of("container_type = ?",
+				containerType), SqlFragment.in("container_id", containerIds))).toSql("select id, disk_directory,"
+						+ " disk_filename from attachments where").append("order by id"), x -> new AttachmentService.Attachment(
+								x.getLong(1), null, containerType, null, x.getString(3), 0, null, null, 0, null, null, x.getString(2)));
+		for (AttachmentService.Attachment a : list) {
+			tx.update(PreparedSql.of("delete from attachments where id = ?", a.id()));
+		}
+		return list;
 	}
 
 	// =========================================================================================

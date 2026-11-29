@@ -21,6 +21,7 @@ import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { formatTime, type IssueRow, type Ref } from '../lib/issues';
 import { projectPath } from '../lib/projects';
+import { BulkActions, ContextMenuPopup, DeleteIssuesModal, runAction, useContextMenu } from '../lib/bulk';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Filter {
@@ -271,6 +272,11 @@ function projectOfLocation(): string | null {
 }
 
 /** The issue list (Redmine: /issues, /projects/{identifier}/issues). */
+/** The issue list of the project (or all projects). */
+function project0(key: string | null): string {
+  return key ? `${projectPath(key)}/issues` : '/issues';
+}
+
 function IssuesPage() {
   const projectKey = projectOfLocation();
   const [data, setData] = useState<ListResponse | null>(null);
@@ -328,6 +334,27 @@ function IssuesPage() {
     };
   };
   const [saving, setSaving] = useState<'new' | 'edit' | null>(null);
+  // bulk operations (T-206): the selected issues, their context menu, a right-click menu, deleting
+  const [selected, setSelected] = useState<Row[]>([]);
+  const [menu, menuLoading, reloadMenu] = useContextMenu(selected.map((i) => i.id));
+  const [popup, setPopup] = useState<{ x: number; y: number } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => setSelected([]), [data]);
+  const reloadList = () => load(window.location.search);
+  const onAction = (id: string) => {
+    if (!menu) return;
+    runAction(
+      id,
+      menu,
+      (message, ok) => {
+        push(ok ? 'success' : 'error', message);
+        if (ok) reloadList();
+        else reloadMenu();
+      },
+      () => setDeleting(true),
+    );
+  };
+  const listPath = project0(projectKey);
 
   const removeQuery = () => {
     if (!data?.query.id || !window.confirm(t('query.confirmDelete'))) return;
@@ -395,6 +422,22 @@ function IssuesPage() {
     <Shell active={project ? '/projects' : '/issues'} flash={flash} breadcrumbs={breadcrumbs} contentType="table">
       <Table
         variant="full-page"
+        selectionType="multi"
+        selectedItems={selected}
+        onSelectionChange={(e) => setSelected(e.detail.selectedItems.filter((i): i is Row => !('groupRow' in i)))}
+        isItemDisabled={(i) => 'groupRow' in i}
+        onRowContextMenu={(e) => {
+          const item = e.detail.item;
+          if ('groupRow' in item) return;
+          e.preventDefault();
+          if (!selected.some((s) => s.id === item.id)) setSelected([item]);
+          setPopup({ x: e.detail.clientX, y: e.detail.clientY });
+        }}
+        ariaLabels={{
+          selectionGroupLabel: t('bulk.selection'),
+          allItemsSelectionLabel: () => t('bulk.selectAll'),
+          itemSelectionLabel: (_s, i) => ('groupRow' in i ? '' : `#${i.id}`),
+        }}
         loading={loading}
         loadingText={t('common.loading')}
         items={items}
@@ -420,6 +463,7 @@ function IssuesPage() {
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
+                <BulkActions menu={menu} loading={menuLoading} listPath={listPath} onItem={onAction} />
                 {project && data?.canAddIssues && !boot.readOnly && (
                   <Button variant="primary" href={url(`${projectPath(project.identifier)}/issues/new`)}>
                     {t('issue.new')}
@@ -476,6 +520,20 @@ function IssuesPage() {
         }
         empty={<Box textAlign="center" color="text-body-secondary">{t('issues.none')}</Box>}
       />
+      {popup && (
+        <ContextMenuPopup x={popup.x} y={popup.y} menu={menu} listPath={listPath} onItem={onAction} onClose={() => setPopup(null)} />
+      )}
+      {deleting && menu && (
+        <DeleteIssuesModal
+          menu={menu}
+          onClose={() => setDeleting(false)}
+          onDeleted={() => {
+            setDeleting(false);
+            push('success', t('bulk.deleted'));
+            reloadList();
+          }}
+        />
+      )}
       {saving && data && options && (
         <SaveQueryModal
           mode={saving}

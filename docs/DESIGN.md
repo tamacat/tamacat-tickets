@@ -405,6 +405,15 @@ public interface AttachmentStorage {
 - Redmine と同じく、チケットを一覧にするとき利用者の設定行がなければ作る（`User.current.time_zone`）。
 - 列の選択（カスタムフィールドや作業時間などの列）は後で。
 
+### 5.13 一括操作・チケットの削除（T-206）
+`IssueEditService`（`contextMenu` / `bulkUpdate` / `destroy`）、`/api/issues/context_menu`、`/api/issues/bulk_update`、`/api/issues/destroy`、`/api/issues/watch`。
+- コンテキストメニュー（`ContextMenus::IssuesController`）：選んだチケットに共通する選択肢（ステータスは `new_statuses_allowed_to` の共通部分、トラッカーはプロジェクトごとの `allowed_target_trackers`、対象バージョンは共有された未完了のもの、担当者は `assignable_users`、カテゴリは 1 プロジェクトのときだけ、進捗率は `issue_done_ratio_interval` ごと、カスタムフィールドは複数値でない一覧・真偽値・キー/値・ユーザー・バージョン）。項目は共通の `safe_attribute_names` にあるときだけ出し、編集できなければ無効にする。親チケットで導出される優先度・進捗率も無効。1 件のときは今の値に印を付ける。
+- 一括更新（`bulk_update`）：`parse_params_for_bulk_update` と同じく空の値は捨て、`none` / `__none__` は空にする。チケットを `Issue#<=>`（ルート・lft）の順に 1 件ずつ、注記付きの履歴で保存する。検証で落ちたチケットはそのまま残し、保存できなかったチケットとして返す。
+- 削除（`IssuesController#destroy` と `Issue#destroy`）：子孫から先に消し（`destroy_children`、ネストセットは最上位の削除でだけ詰める）、注記と変更明細・リアクション、作業時間とそのカスタム値、リビジョンとの関連、チケットの関連、添付ファイル（ディスクのファイルは他に使われていなければ消す）、カスタム値（添付ファイル形式の値の添付も）、ウォッチャー、リアクションを消す。消すたびに親の導出値を再計算し、最上位のチケットの親には「子チケットの削除」の履歴を付ける。
+- 作業時間があるときは扱いを選ぶ：削除・プロジェクトに残す（`timelog_required_fields` にチケットがあれば不可）・同じプロジェクトの他のチケットへ付け替え。選ばないと 409 `error.issue.timeEntries`。
+- 画面：一覧で複数選択し、「操作」ボタンか右クリックで Redmine と同じメニューを出す。チケットの画面に削除ボタン。一括編集の画面（`bulk_edit`）とコピーは後で（コピーは T-209）。
+- Redmine と同じく、履歴にカスタムフィールドの変更がないときは、カスタム値の行を作ってもチケットの行（`updated_on`・`lock_version`）は変えない（`force_updated_on_change`）。
+
 ---
 
 ## 6. セキュリティ
