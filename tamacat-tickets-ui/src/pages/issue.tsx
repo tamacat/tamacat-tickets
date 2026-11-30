@@ -480,6 +480,7 @@ function JournalEntry(props: { j: Journal; issueId: number; canSetPrivate: boole
   };
   return (
     <div id={`note-${j.indice}`}>
+      <span id={`change-${j.id}`} />
       <SpaceBetween size="xs">
         <SpaceBetween direction="horizontal" size="xs" alignItems="center">
           <Link href={`#note-${j.indice}`}>#{j.indice}</Link>

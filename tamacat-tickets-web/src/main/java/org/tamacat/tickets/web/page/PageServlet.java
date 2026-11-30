@@ -29,7 +29,7 @@ import org.tamacat.tickets.web.WebSession;
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
-		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*" })
+		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -52,7 +52,9 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")),
 			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
-			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")));
+			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
+			Map.entry("/activity", new PageDef("activity", "activity.title")),
+			Map.entry("/search", new PageDef("search", "search.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -74,7 +76,11 @@ public class PageServlet extends HttpServlet {
 			boolean newVersion = seg.length == 3 && seg[1].equals("versions") && seg[2].equals("new");
 			boolean settings = (seg.length == 2 || seg.length == 3) && seg[1].equals("settings");
 			boolean newCategory = seg.length == 3 && seg[1].equals("issue_categories") && seg[2].equals("new");
-			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory) {
+			// /projects/{id}/activity, /projects/{id}/search (T-207)
+			boolean activity = seg.length == 2 && seg[1].equals("activity");
+			boolean search = seg.length == 2 && seg[1].equals("search");
+			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
+					&& !search) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -145,6 +151,11 @@ public class PageServlet extends HttpServlet {
 				String key = roadmap ? "roadmap.title" : newVersion ? "version.new" : newCategory ? "category.new" : "settings.title";
 				pageTitle = m.getOrDefault(key, key) + " - " + pageTitle;
 				path = roadmap || newVersion ? "/versions" : "/project-settings";
+			} else if (activity || search) {
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				String key = activity ? "activity.title" : "search.title";
+				pageTitle = m.getOrDefault(key, key) + " - " + pageTitle;
+				path = activity ? "/activity" : "/search";
 			} else {
 				path = timelog ? "/time_entries" : wiki ? "/projects/*/wiki" : newIssue ? "/projects/*/issues/new" : issues ? "/projects/*/issues" : "/projects/*";
 			}

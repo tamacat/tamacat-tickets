@@ -31,6 +31,8 @@ function navigationItems(): SideNavigationProps.Item[] {
     { type: 'link', text: t('nav.home'), href: url('/') },
     { type: 'link', text: t('nav.projects'), href: url('/projects') },
     { type: 'link', text: t('nav.issues'), href: url('/issues') },
+    { type: 'link', text: t('nav.activity'), href: url('/activity') },
+    { type: 'link', text: t('nav.search'), href: url('/search') },
   ];
   if (boot.user?.admin) {
     items.push({ type: 'divider' }, { type: 'link', text: t('nav.administration'), href: url('/admin') });

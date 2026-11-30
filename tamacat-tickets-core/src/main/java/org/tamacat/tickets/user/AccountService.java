@@ -182,6 +182,32 @@ public final class AccountService {
 		});
 	}
 
+	/** {@code user_preferences.others} of a user (empty when the user has no preferences row). */
+	public Map<Object, Object> preferenceOthers(long userId) {
+		return prefs(db, userId).others;
+	}
+
+	/**
+	 * {@code pref[key] = value; pref.save} for one {@code others} value (e.g. {@code activity_scope}):
+	 * the row is created when missing; nothing is written when the YAML does not change.
+	 */
+	public void savePreference(long userId, String key, Object value) {
+		db.inTransaction(tx -> {
+			Prefs p = prefs(tx, userId);
+			if (p.id == null) {
+				p = createPreferences(tx, userId);
+			}
+			Map<Object, Object> others = new LinkedHashMap<>(p.others);
+			others.put(RubySymbol.of(key), value);
+			clearUnusedBlockSettings(others);
+			String yaml = RubyYaml.dump(others);
+			if (!Objects.equals(yaml, p.raw)) {
+				tx.update(PreparedSql.of("update user_preferences set others = ? where id = ?", yaml, p.id));
+			}
+			return null;
+		});
+	}
+
 	/** UserPreference safe attributes, then save (with the my page layout set when missing). */
 	private void savePrefs(SqlOperations tx, long userId, Map<String, Object> pref) {
 		Prefs p = prefs(tx, userId);

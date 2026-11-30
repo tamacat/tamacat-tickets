@@ -257,7 +257,7 @@ public final class IssueQueryService {
 			if (!valid) {
 				continue; // Query#statement: the filters apply only to a valid query
 			}
-			SqlFragment s = filter(f, ctx, access, more);
+			SqlFragment s = f.field().equals("any_searchable") ? anySearchable(query, f, access, ctx) : filter(f, ctx, access, more);
 			if (s != null) {
 				parts.add(s);
 			}
@@ -319,6 +319,50 @@ public final class IssueQueryService {
 
 	// ---- filters ---------------------------------------------------------------------------
 
+	/**
+	 * {@code sql_for_any_searchable_field}: the issues the search finds (T-207), in the query's
+	 * projects (or those of its project filter) where the user may view issues; {@code ~} all words,
+	 * {@code *~} any word, {@code !~} the issues it does not find.
+	 */
+	private SqlFragment anySearchable(IssueQuery query, Filter f, AccessControl access, QueryContext ctx) {
+		if (f.values().isEmpty() || f.values().get(0) == null) {
+			return null;
+		}
+		String question = f.values().get(0);
+		SqlFragment allowed = access.projectCondition("view_issues");
+		List<Long> projects = null;
+		Filter projectFilter = query.filters().stream().filter(x -> x.field().equals("project_id")).findFirst().orElse(null);
+		if (query.projectId() != null) {
+			Filter subproject = query.filters().stream().filter(x -> x.field().equals("subproject_id")).findFirst().orElse(null);
+			projects = db.queryList(allowed.and(projectStatement(query.projectId(), subproject)).toSql("select projects.id from projects where"),
+					r -> r.getLong(1));
+		} else if (projectFilter != null) {
+			List<String> values = projectFilter.values();
+			String first = values.isEmpty() ? "" : values.get(0);
+			List<String> ids = switch (first) {
+				case "mine" -> access.memberProjectIds().stream().map(String::valueOf).toList();
+				case "bookmarks" -> new org.tamacat.tickets.search.SearchService(db, settings, null).bookmarks(ctx.userId()).stream()
+						.map(String::valueOf).toList();
+				default -> values;
+			};
+			SqlFragment byFilter = switch (projectFilter.operator()) {
+				case "*" -> SqlFragment.of("projects.id IS NOT NULL");
+				case "!*" -> SqlFragment.of("projects.id IS NULL");
+				default -> listFilter("projects.id", projectFilter.operator(), new ArrayList<>(ids), projectFilter);
+			};
+			projects = db.queryList(allowed.and(byFilter).toSql("select projects.id from projects where"), r -> r.getLong(1));
+		}
+		boolean allWords = f.operator().equals("~");
+		boolean openIssues = query.filters().stream().anyMatch(x -> x.field().equals("status_id") && x.operator().equals("o"));
+		List<Long> ids = new org.tamacat.tickets.search.SearchService(db, settings, null).issueIds(question, projects, allWords, openIssues,
+				ctx.userId(), access);
+		if (ids.isEmpty()) {
+			return SqlFragment.of(f.operator().equals("!~") ? "1=1" : "1=0");
+		}
+		SqlFragment in = SqlFragment.in("issues.id", ids);
+		return f.operator().equals("!~") ? new SqlFragment("issues.id NOT IN" + in.sql().substring("issues.id IN".length()), in.args()) : in;
+	}
+
 	private SqlFragment filter(Filter f, QueryContext ctx, AccessControl access, IssueFilterSql more) {
 		FieldDef def = FIELDS.get(f.field());
 		if (def == null && !IssueFilterSql.handles(f.field())) {
@@ -343,6 +387,9 @@ public final class IssueQueryService {
 		}
 		if (f.field().equals("project_id") && v.remove("mine")) {
 			access.memberProjectIds().forEach(id -> v.add(String.valueOf(id)));
+		}
+		if (f.field().equals("project_id") && v.remove("bookmarks")) {
+			new org.tamacat.tickets.search.SearchService(db, settings, null).bookmarks(ctx.userId()).forEach(id -> v.add(String.valueOf(id)));
 		}
 		String op = f.operator();
 		if (IssueFilterSql.WITH_HISTORY.contains(f.field()) && Set.of("ev", "!ev", "cf").contains(op)) {
@@ -931,7 +978,7 @@ public final class IssueQueryService {
 	}
 
 	public static boolean filterable(String field) {
-		return FIELDS.containsKey(field) || field.equals("subproject_id") || IssueFilterSql.handles(field);
+		return FIELDS.containsKey(field) || field.equals("subproject_id") || field.equals("any_searchable") || IssueFilterSql.handles(field);
 	}
 
 	// ---- rows ------------------------------------------------------------------------------

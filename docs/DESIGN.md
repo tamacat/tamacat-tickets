@@ -414,6 +414,16 @@ public interface AttachmentStorage {
 - 画面：一覧で複数選択し、「操作」ボタンか右クリックで Redmine と同じメニューを出す。チケットの画面に削除ボタン。一括編集の画面（`bulk_edit`）とコピーは後で（コピーは T-209）。
 - Redmine と同じく、履歴にカスタムフィールドの変更がないときは、カスタム値の行を作ってもチケットの行（`updated_on`・`lock_version`）は変えない（`force_updated_on_change`）。
 
+### 5.14 活動・検索（T-207）
+`org.tamacat.tickets.activity.ActivityService`、`org.tamacat.tickets.search.SearchService`、`/api/activity`、`/api/search`、画面は `/activity`・`/search` と `/projects/{id}/activity`・`/projects/{id}/search`。
+- 活動（`ActivitiesController#index`、`Redmine::Activity::Fetcher`）：扱う種類はチケット（新規チケットと、注記かステータス変更のある履歴）・ファイル（バージョンとプロジェクトの添付）・Wiki 編集・作業時間。ニュース・文書・フォーラム・リビジョンは P5。種類ごとの権限（`view_issues`、`view_files`、`view_wiki_edits`、`view_time_entries`）と可視性（チケットの `visible_condition`、非公開注記、`time_entries_visibility`）は Redmine と同じ。
+- 期間は `from`（既定は今日）までの `activity_days_default` 日（既定 10）。Redmine と同じく、境界の日付は保存された UTC の日時と 0 時で比べ、表示は利用者のタイムゾーンの日ごとにまとめる。同じチケットの履歴・作業時間、同じ Wiki ページの版は、その日の最初の出来事の下にまとめる（`sort_activity_events`）。
+- 表示する種類：`show_*` があればそれ、なければ利用者の設定 `activity_scope`（`submit` 付きで保存）、なければ既定（チケット・ファイル）。作成者で絞ったときはすべての種類。作成者は見えて有効な利用者だけ（`User.visible.active`、ほかは 404）。サブプロジェクトを含むかは `with_subprojects`、既定は `display_subprojects_issues`。Redmine と同じく、利用者の設定行がなければ作る（`User#pref`）。
+- 検索（`SearchController#index`、`Redmine::Search::Fetcher`、`acts_as_searchable`）：対象はチケット・Wiki ページ・プロジェクト。語の分け方（空白区切り、"..." でまとめる、2 文字以上か漢字、最大 5 語）、すべての語 / いずれかの語、タイトルのみ、チケットの注記（非公開注記は `view_private_notes`）、検索対象のカスタムフィールド（`visibility_by_project_condition`）、添付ファイル（しない / する / 添付のみ）、未完了のチケットのみ、プロジェクトの範囲（すべて・マイプロジェクト・ブックマーク・サブプロジェクト・このプロジェクト）は Redmine と同じ。結果は日付（作成日時）と id の新しい順、`search_results_per_page` 件ずつ。"#123" か "123" で見えるチケットがあればそのチケットを開く。
+- 照合は Redmine の MySQL と同じく `LIKE`（大文字小文字の区別は DB の照合順序に従う）。全文索引は後で。
+- チケットの `any_searchable` フィルター（`sql_for_any_searchable_field`）：同じ検索でチケットの id を求める（クエリのプロジェクト、またはプロジェクトのフィルター、`view_issues` の範囲で。`~` はすべての語、`*~` はいずれかの語、`!~` は見つからないチケット）。プロジェクトのフィルターの `bookmarks` も Redmine と同じく扱う。検索画面の「チケットのフィルターを適用」はこのフィルターでチケット一覧を開く。
+- 比較（ActivitySearchCompatTest）：活動（17 通り）、検索（25 通り）、`any_searchable`（8 通り）の結果と DB の変更（利用者の設定の作成・保存）が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ

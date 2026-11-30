@@ -106,7 +106,8 @@ type FieldType =
   | 'date_past'
   | 'number'
   | 'relation'
-  | 'tree';
+  | 'tree'
+  | 'search';
 
 const OPERATORS: Record<FieldType, string[]> = {
   status: ['o', '=', '!', 'ev', '!ev', 'cf', 'c', '*'],
@@ -122,6 +123,7 @@ const OPERATORS: Record<FieldType, string[]> = {
     '>t-', '<t-', '><t-', 't-', '!*', '*'],
   date_past: ['=', '>=', '<=', '><', '>t-', '<t-', '><t-', 't-', 't', 'ld', 'w', 'lw', 'l2w', 'm', 'lm', 'y', '!*', '*'],
   number: ['=', '>=', '<=', '><', '!*', '*'],
+  search: ['~', '*~', '!~'],
 };
 
 /** operators without a value */
@@ -163,6 +165,7 @@ const FIELDS: FieldDef[] = [
   { id: 'notes', type: 'text', label: 'filter.notes' },
   { id: 'attachment', type: 'text', label: 'filter.attachment' },
   { id: 'attachment_description', type: 'text', label: 'filter.attachmentDescription' },
+  { id: 'any_searchable', type: 'search', label: 'filter.anySearchable' },
   { id: 'last_updated_by', type: 'list', label: 'filter.lastUpdatedBy', options: (o) => users(o, false) },
   { id: 'project.status', type: 'list', label: 'field.projectStatus', options: () => [
     { value: '1', label: t('project.active') },

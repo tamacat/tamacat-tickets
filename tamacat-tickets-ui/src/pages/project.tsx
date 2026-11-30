@@ -71,11 +71,13 @@ function ProjectPage() {
               description={p.identifier}
               actions={
                 <SpaceBetween direction="horizontal" size="s">
+                  <Link href={url(`${projectPath(p.identifier)}/activity`)}>{t('nav.activity')}</Link>
                   {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
                   {data.roadmap && <Link href={url(`${projectPath(p.identifier)}/roadmap`)}>{t('roadmap.title')}</Link>}
                   {data.timeEntries && <Link href={url(`${projectPath(p.identifier)}/time_entries`)}>{t('timelog.title')}</Link>}
                   {data.settings && <Link href={url(`${projectPath(p.identifier)}/settings`)}>{t('settings.title')}</Link>}
+                  <Link href={url(`${projectPath(p.identifier)}/search`)}>{t('nav.search')}</Link>
                 </SpaceBetween>
               }
             >
