@@ -255,6 +255,14 @@ function IssuePage() {
                       {t('timelog.log')}
                     </Button>
                   )}
+                  {menu?.can.copy && !boot.readOnly && (
+                    <Button
+                      iconName="copy"
+                      href={url(`${projectPath(data.issue.project.identifier)}/issues/new?copy_from=${id}`)}
+                    >
+                      {t('issue.copy.action')}
+                    </Button>
+                  )}
                   {menu?.can.delete && (
                     <Button iconName="remove" onClick={() => setDeleting(true)}>
                       {t('common.delete')}

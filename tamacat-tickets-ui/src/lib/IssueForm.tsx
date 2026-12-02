@@ -53,12 +53,13 @@ interface FormData {
   notes: boolean;
   privateNotes: boolean;
   watchers: Option[];
+  projects: Option[];
 }
 
 type Params = Record<string, unknown>;
 
 /** Changing these changes the workflow (fields, statuses): the form is asked again (Redmine's update_form). */
-const REFRESH = new Set(['tracker_id', 'status_id']);
+const REFRESH = new Set(['project_id', 'tracker_id', 'status_id']);
 
 const none = (): SelectProps.Option => ({ value: '', label: t('issue.form.none') });
 
@@ -76,7 +77,15 @@ function urlParams(): Params {
   return o;
 }
 
-export function IssueForm(props: { issueId?: number; project?: string; onSaved: (id: number) => void; onCancel?: () => void }) {
+export function IssueForm(props: {
+  issueId?: number;
+  project?: string;
+  /** the issue copied (T-209: Redmine's copy_from) */
+  copyFrom?: string;
+  onSaved: (id: number) => void;
+  onCancel?: () => void;
+}) {
+  const [copyOptions, setCopyOptions] = useState({ link_copy: true, copy_attachments: true, copy_subtasks: true });
   const [initial] = useState<Params>(() => (props.issueId ? {} : urlParams()));
   const [form, setForm] = useState<FormData | null>(null);
   const [params, setParams] = useState<Params>(initial);
@@ -92,6 +101,7 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
       .post<FormData>('/api/issues/form', {
         issueId: props.issueId ?? null,
         issue: props.issueId ? p : { project_id: props.project, ...p },
+        ...(props.copyFrom ? { copy_from: props.copyFrom } : {}),
       })
       .then((f) => {
         if (n === seq.current) setForm(f);
@@ -167,7 +177,17 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
     }
     const req = props.issueId
       ? api.put<{ id: number }>(`/api/issues/${props.issueId}`, { issue: { ...issue, lock_version: String(form.lockVersion) } })
-      : api.post<{ id: number }>('/api/issues', { issue: { project_id: props.project, ...issue } });
+      : api.post<{ id: number }>('/api/issues', {
+          issue: { project_id: props.project, ...issue },
+          ...(props.copyFrom
+            ? {
+                copy_from: props.copyFrom,
+                link_copy: copyOptions.link_copy ? '1' : '0',
+                copy_attachments: copyOptions.copy_attachments ? '1' : '0',
+                copy_subtasks: copyOptions.copy_subtasks ? '1' : '',
+              }
+            : {}),
+        });
     req
       .then((r) => props.onSaved(r.id))
       .catch((e) => {
@@ -260,6 +280,8 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
       }
     >
       <SpaceBetween size="l">
+        {safe('project_id') && (props.issueId || props.copyFrom) && form.projects.length > 0 &&
+          field('project_id', t('field.project'), select('project_id', form.projects, false))}
         {safe('tracker_id') && field('tracker_id', t('field.tracker'), select('tracker_id', form.trackers, false))}
         {safe('subject') &&
           field('subject', t('field.subject'), <Input value={value('subject')} onChange={(e) => set('subject', e.detail.value)} />)}
@@ -281,6 +303,15 @@ export function IssueForm(props: { issueId?: number; project?: string; onSaved: 
           <ColumnLayout columns={2}>{form.customFields.filter((f) => !f.fullWidth).map(cfField)}</ColumnLayout>
         )}
         {form.customFields.filter((f) => f.fullWidth).map(cfField)}
+        {props.copyFrom && (
+          <SpaceBetween direction="horizontal" size="l">
+            {(['link_copy', 'copy_attachments', 'copy_subtasks'] as const).map((k) => (
+              <Checkbox key={k} checked={copyOptions[k]} onChange={(e) => setCopyOptions({ ...copyOptions, [k]: e.detail.checked })}>
+                {t(`issue.copy.${k}`)}
+              </Checkbox>
+            ))}
+          </SpaceBetween>
+        )}
         {(!props.issueId || form.notes || safe('subject')) && (
           <FormField label={t('issue.files')}>
             <FileUpload

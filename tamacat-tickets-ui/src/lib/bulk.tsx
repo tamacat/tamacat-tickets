@@ -14,7 +14,7 @@ import { boot, t, url } from './boot';
 export interface ContextMenuData {
   ids: number[];
   projectId: number | null;
-  can: { edit: boolean; delete: boolean; logTime: boolean };
+  can: { edit: boolean; delete: boolean; logTime: boolean; copy: boolean };
   watched: boolean;
   statuses: Opt[];
   trackers: Opt[];
@@ -129,6 +129,9 @@ export function menuItems(m: ContextMenuData, listPath: string): MenuItem[] {
   if (!single) {
     const p = new URLSearchParams({ set_filter: '1', status_id: '*', issue_id: m.ids.join(',') });
     items.push({ id: 'filter', text: t('bulk.filter'), href: url(`${listPath}?${p.toString()}`) });
+  }
+  if (single && m.can.copy && m.projectId !== null && !boot.readOnly) {
+    items.push({ id: 'copy', text: t('issue.copy.action'), href: url(`/projects/${m.projectId}/issues/new?copy_from=${m.ids[0]}`) });
   }
   if (single && m.can.logTime && !boot.readOnly) {
     items.push({ id: 'log', text: t('timelog.log'), href: url(`/issues/${m.ids[0]}/time_entries/new`) });

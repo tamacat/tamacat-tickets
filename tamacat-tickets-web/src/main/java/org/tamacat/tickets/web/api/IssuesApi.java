@@ -322,6 +322,7 @@ public class IssuesApi extends ApiServlet {
 	/**
 	 * {@code POST /api/issues} {"issue": {"project_id": "demo", ...}}: 201 {"id"}.
 	 * {@code POST /api/issues/form} {"issueId": 12 (or none), "issue": {...}}: the form for these values.
+ * With {@code "copy_from": "12"} (and {@code link_copy}, {@code copy_attachments}, {@code copy_subtasks}): a copy (T-209).
 	 */
 	@Override
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
@@ -332,6 +333,9 @@ public class IssuesApi extends ApiServlet {
 		IssueEditService service = app().issueEdit();
 		if (seg.length == 1 && seg[0].equals("form")) {
 			Long issueId = body.containsKey("issueId") && !body.isNull("issueId") ? body.getJsonNumber("issueId").longValue() : null;
+			if (str(body, "copy_from") != null) {
+				params.put("copy_from", str(body, "copy_from"));
+			}
 			ApiSupport.ok(res, formJson(service.form(user, issueId, params), IssueDetailService.minutesFormat(app().settings())).build());
 			return;
 		}
@@ -406,7 +410,20 @@ public class IssuesApi extends ApiServlet {
 		if (seg.length > 0) {
 			throw new NotFoundException(req.getPathInfo());
 		}
-		IssueEditService.Saved saved = service.create(user, params);
+		// copy_from (T-209): the copy of an issue, with link_copy / copy_attachments / copy_subtasks
+		String copyFrom = str(body, "copy_from");
+		IssueEditService.Saved saved;
+		if (copyFrom != null && !copyFrom.isBlank()) {
+			Map<String, String> options = new java.util.HashMap<>();
+			for (String k : List.of("link_copy", "copy_attachments", "copy_subtasks")) {
+				if (str(body, k) != null) {
+					options.put(k, str(body, k));
+				}
+			}
+			saved = service.copy(user, id(copyFrom), params, options);
+		} else {
+			saved = service.create(user, params);
+		}
 		ApiSupport.write(res, HttpServletResponse.SC_CREATED, Json.createObjectBuilder().add("id", saved.issueId())
 				.add("lockVersion", saved.lockVersion()).build());
 	}
@@ -476,7 +493,7 @@ public class IssuesApi extends ApiServlet {
 			throw new NotFoundException("issues");
 		}
 		IssueEditService.ContextMenu m = app().issueEdit().contextMenu(ids, user);
-		JsonObjectBuilder can = Json.createObjectBuilder().add("edit", m.canEdit()).add("delete", m.canDelete()).add("logTime", m.canLogTime());
+		JsonObjectBuilder can = Json.createObjectBuilder().add("edit", m.canEdit()).add("delete", m.canDelete()).add("logTime", m.canLogTime()).add("copy", m.canCopy());
 		JsonArrayBuilder versions = Json.createArrayBuilder();
 		m.versions().forEach(v -> {
 			JsonObjectBuilder o = Json.createObjectBuilder().add("id", String.valueOf(v.id())).add("name", v.name());
@@ -611,7 +628,7 @@ public class IssuesApi extends ApiServlet {
 				.add("customFields", fields)
 				.add("notes", f.notes())
 				.add("privateNotes", f.privateNotes())
-				.add("watchers", options(f.watchers()));
+				.add("watchers", options(f.watchers())).add("projects", options(f.projects()));
 		if (f.issueId() == null) {
 			b.addNull("issueId");
 		} else {

@@ -434,6 +434,14 @@ public interface AttachmentStorage {
 - メンバーの継承を切り替えたとき、親を変えたときは、親から継承したロールを外して付け直す（`remove_inherited_member_roles` / `add_inherited_member_roles`）。
 - 比較（ProjectSettingsCompatTest）：プロジェクトの更新（16 通り）とメンバーの追加・変更・削除（16 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
 
+### 5.16 チケットのコピー・移動（T-209）
+`IssueEditService`（`copy`、`update` / `bulkUpdate` のプロジェクト変更）、`POST /api/issues`（`copy_from`、`link_copy`、`copy_attachments`、`copy_subtasks`）、`POST /api/issues/form`（`copy_from`）。
+- 移動（`Issue#project=` と `after_project_change`）：トラッカーが新しいプロジェクトになければ最初のもの、カテゴリは同じ名前のもの、対象バージョンは共有されていなければ外す、親チケットは `cross_project_subtasks` で無効なら外す。保存後、作業時間のプロジェクトを付け替え、`cross_project_issue_relations` が無効なら関連を消し、同じプロジェクトにいた子チケットも（トラッカーはそのままで、注記なしに）移す。移動先は `allowed_target_projects`（`add_issues` のあるプロジェクト）。
+- コピー（`copy_from`、`after_create_from_copy`）：状態と作成・更新日時以外の属性、カスタム値（空の値は ""）、作成者は自分、`add_issue_watchers` があればウォッチャー、元の `lock_version`。添付ファイル（同じファイルを指す行）、元のチケットへの関連（"コピー先" / "コピー元"、両方に注記なしの履歴）、子チケット（見えるものだけ、元の親がコピーされたものだけ、対象バージョンは未完了のものだけ、担当者は有効な利用者だけ）。関連と添付をどうするかは `link_copied_issue` / `copy_attachments_on_issue_copy`（yes / no / ask）。子チケットのコピーで親に付く「子チケット」の履歴は、Redmine と同じく最後にまとめて付く。
+- 画面：チケットの画面とコンテキストメニューに「コピー」（`copy_issues` と、チケットを追加できるプロジェクトがあるとき）。編集フォームとコピーのフォームでプロジェクトを選べる。一括コピー（`bulk_edit` の copy）は後で。
+- 先行・後続（`precedes`）による日付の自動調整は T-106 / T-110 で実装済み（IssueEditCompatTest、RelationWatcherCompatTest）。
+- 比較（CopyMoveCompatTest）：コピー（6 通り）と移動（4 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ

@@ -15,6 +15,7 @@ function IssueNewPage() {
     window.location.pathname.substring(boot.contextPath.length).split('/')[2] ?? '',
   );
   const [flash] = useFlash();
+  const copyFrom = new URLSearchParams(window.location.search).get('copy_from') ?? undefined;
   const breadcrumbs = [
     { text: t('nav.projects'), href: '/projects' },
     { text: identifier, href: projectPath(identifier) },
@@ -23,10 +24,11 @@ function IssueNewPage() {
   ];
   return (
     <Shell active="/projects" flash={flash} breadcrumbs={breadcrumbs} contentType="form">
-      <ContentLayout header={<Header variant="h1">{t('issue.new')}</Header>}>
+      <ContentLayout header={<Header variant="h1">{copyFrom ? t('issue.copy.title', { id: copyFrom }) : t('issue.new')}</Header>}>
         <Container>
           <IssueForm
             project={identifier}
+            copyFrom={copyFrom}
             onSaved={(id) => (window.location.href = url(issuePath(id)))}
             onCancel={() => (window.location.href = url(`${projectPath(identifier)}/issues`))}
           />

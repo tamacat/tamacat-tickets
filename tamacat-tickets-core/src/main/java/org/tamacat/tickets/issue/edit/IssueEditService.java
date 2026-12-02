@@ -61,7 +61,8 @@ import org.tamacat.tickets.yaml.UnsupportedYamlException;
  * <p>
  * Parameters are Redmine's {@code issue[...]} form values: strings, a map for
  * {@code custom_field_values} (id to a string or a list) and lists for {@code watcher_user_ids}.
- * Moving an existing issue to another project is not supported yet ({@code error.issue.move}).
+ * Moving an issue to another project (T-209) moves its time entries and the subtasks of the same
+ * project, and deletes its relations unless {@code cross_project_issue_relations}.
  */
 public final class IssueEditService {
 
@@ -135,6 +136,18 @@ public final class IssueEditService {
 		final List<AttachmentService.Attachment> uploads = new ArrayList<>(); // save_attachments: to attach
 		int failedUploads;
 		final List<String[]> attachmentDetails = new ArrayList<>();
+		/** copy_from: the attachments of the copied issue to copy ({@code Attachment#copy}) */
+		final List<Long> copiedAttachmentIds = new ArrayList<>();
+		/** copy_from: the lock version of the copied issue (kept by the insert) */
+		Integer copiedLockVersion;
+		/** the journal saved with the copy, if any (relation_added reuses it) */
+		Long copyJournalId;
+		/** the parent's "subtask" journals wait for the outer copy (its after_commit) */
+		List<long[]> deferredParentJournals;
+		/** after_project_change: the moved parent (not read from the database yet) */
+		IssueRecord knownParent;
+		/** after_project_change: the subtask's custom values were not loaded (project= does not reassign them) */
+		boolean keepCustomValues;
 		final ValidationException.Collector errors = new ValidationException.Collector();
 		Map<String, String> rules; // workflow rules (cached per tracker/status)
 		Long rulesKey;
@@ -199,6 +212,208 @@ public final class IssueEditService {
 	}
 
 	// =========================================================================================
+	// copy (T-209)
+	// =========================================================================================
+
+	/** A setting "yes" / "no" / "ask" ({@code link_copied_issue}, {@code copy_attachments_on_issue_copy}). */
+	private boolean askSetting(String name, String param) {
+		return switch (settingsRepository.raw(name).orElse("ask").strip()) {
+			case "yes" -> true;
+			case "no" -> false;
+			default -> "1".equals(param);
+		};
+	}
+
+	/**
+	 * {@code POST /projects/x/issues?copy_from=id} ({@code IssuesController#build_new_issue_from_params}
+	 * and {@code create}): the copy of a visible issue ({@code copy_issues} in its project) into the
+	 * project {@code project_id}, with the parameters applied over it. {@code options}:
+	 * {@code link_copy}, {@code copy_attachments} ("1" when the settings ask), {@code copy_subtasks}.
+	 * The copy is linked ("copied to") when asked and the projects allow the relation, and the
+	 * subtasks are copied under it.
+	 */
+	public Saved copy(UserAccount user, long fromId, Map<String, Object> params, Map<String, String> options) {
+		Map<String, Object> attrs = new LinkedHashMap<>(params);
+		CopyPlan plan = buildCopy(user, fromId, attrs, options);
+		Edit e = plan.e();
+		if ("me".equals(attrs.get("assigned_to_id"))) {
+			attrs.put("assigned_to_id", String.valueOf(user.id()));
+		}
+		takeUploads(e, attrs);
+		safeAttributes(e, attrs);
+		if (e.r.statusId == null) {
+			throw ValidationException.of("status_id", "error.issue.noDefaultStatus");
+		}
+		Saved saved = save(e);
+		e.copyJournalId = saved.journalId();
+		List<long[]> deferred = new ArrayList<>();
+		e.deferredParentJournals = deferred;
+		afterCreateFromCopy(e, plan.src(), plan.link(), plan.subtasks(), plan.attachments(), plan.watchers());
+		// after_commit of the copied subtasks: their parents' "subtask" journals
+		Instant at = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		for (long[] childJournal : deferred) {
+			db.inTransaction(tx -> {
+				addChildJournal(tx, e, childJournal[0], childJournal[1] == 0 ? null : childJournal[1],
+						childJournal[2] == 0 ? null : childJournal[2], at);
+				return null;
+			});
+		}
+		return new Saved(saved.issueId(), IssueRecord.load(db, saved.issueId()).map(x -> x.lockVersion).orElse(saved.lockVersion()),
+				saved.journalId());
+	}
+
+	private record CopyPlan(Edit e, IssueRecord src, boolean link, boolean subtasks, boolean attachments, boolean watchers) {
+	}
+
+	/**
+	 * {@code build_new_issue_from_params} with {@code copy_from}: the new issue copied from a visible
+	 * issue into the project {@code project_id} (removed from {@code attrs}), before the parameters.
+	 */
+	private CopyPlan buildCopy(UserAccount user, long fromId, Map<String, Object> attrs, Map<String, String> options) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		Long projectId = resolveProject(attrs.get("project_id"));
+		if (projectId == null || access.rolesInProject(projectId).isEmpty() && !access.admin()) {
+			throw new NotFoundException("project");
+		}
+		if (!access.allowedTo("add_issues", projectId)) {
+			throw new ForbiddenException();
+		}
+		IssueRecord src = IssueRecord.load(db, fromId).orElseThrow(() -> new NotFoundException("issue " + fromId));
+		if (!visible(db, access, fromId)) {
+			throw new NotFoundException("issue " + fromId);
+		}
+		if (!access.allowedTo("copy_issues", src.projectId)) {
+			throw new ForbiddenException();
+		}
+		Map<String, String> o = options == null ? Map.of() : options;
+		boolean link = askSetting("link_copied_issue", o.get("link_copy"));
+		boolean attachments = askSetting("copy_attachments_on_issue_copy", o.get("copy_attachments"));
+		boolean subtasks = present(o.get("copy_subtasks"));
+		boolean watchers = access.allowedTo("add_issue_watchers", projectId);
+		Edit e = new Edit(user, access, st);
+		e.r = new IssueRecord();
+		e.journal = true; // init_journal(User.current)
+		e.journalUserId = user.id();
+		copyFrom(e, src, attachments, watchers);
+		e.parentAssigned = true;
+		e.parentIssueId = src.parentId;
+		setProject(e, projectId);
+		LocalDate today = QueryContext.of(db, settingsRepository, user, clock.getZone(), clock).today();
+		if (st.startDateToday() && e.r.startDate == null) {
+			e.r.startDate = today;
+		}
+		if (st.dueDateOffset() != null && e.r.dueDate == null) {
+			e.r.dueDate = today.plusDays(st.dueDateOffset());
+		}
+		return new CopyPlan(e, src, link, subtasks, attachments, watchers);
+	}
+
+	/** {@code Issue#copy_from}: the attributes but the status and dates of creation, the custom values, the author. */
+	private void copyFrom(Edit e, IssueRecord src, boolean attachments, boolean watchers) {
+		setTracker(e, src.trackerId);
+		setProject(e, src.projectId);
+		IssueRecord r = e.r;
+		r.subject = src.subject;
+		r.description = src.description;
+		r.dueDate = src.dueDate;
+		r.categoryId = src.categoryId;
+		r.assignedToId = src.assignedToId;
+		r.priorityId = src.priorityId;
+		r.fixedVersionId = src.fixedVersionId;
+		r.startDate = src.startDate;
+		r.doneRatio = src.doneRatio;
+		r.estimatedHours = src.estimatedHours;
+		r.isPrivate = src.isPrivate;
+		r.authorId = e.user.id();
+		e.copiedLockVersion = src.lockVersion;
+		// custom_field_values = the copied issue's values
+		Edit se = editOf(e.user, e.access, e.st, src);
+		loadCustomValues(se);
+		reassignCustomFieldValues(e);
+		se.cf.forEach((id, cf) -> {
+			Cf target = e.cf.get(id);
+			if (target != null) {
+				// custom_field_values= : a nil value is saved as ""
+				target.value = cf.value instanceof List<?> l ? new ArrayList<>(l.stream().map(x -> x == null ? "" : x).toList())
+						: cf.value == null ? "" : cf.value;
+			}
+		});
+		e.cfChanged = true;
+		if (attachments) {
+			e.copiedAttachmentIds.addAll(db.queryList(PreparedSql.of("select id from attachments where container_type = 'Issue'"
+					+ " and container_id = ? order by id", src.id), x -> x.getLong(1)));
+		}
+		if (watchers) {
+			// visible_watcher_users (all with view_issue_watchers, else the user), active
+			List<Long> ids = db.queryList(PreparedSql.of("select w.user_id from watchers w join users u on u.id = w.user_id"
+					+ " where w.watchable_type = 'Issue' and w.watchable_id = ? and u.status = 1 order by w.id", src.id), x -> x.getLong(1));
+			if (!e.access.allowedTo("view_issue_watchers", src.projectId)) {
+				ids = ids.stream().filter(id -> id == e.user.id()).toList();
+			}
+			e.watcherIds = List.copyOf(new LinkedHashSet<>(ids));
+		}
+	}
+
+	/**
+	 * {@code Issue#after_create_from_copy}: the "copied to" relation (same project, or
+	 * {@code cross_project_issue_relations}), with a journal on both issues; then the visible
+	 * subtasks, copied under the copy (not their subtasks of issues that were not copied).
+	 */
+	private void afterCreateFromCopy(Edit e, IssueRecord src, boolean link, boolean subtasks, boolean attachments, boolean watchers) {
+		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		IssueRecord copy = IssueRecord.load(db, e.r.id).orElseThrow();
+		if (link && (Objects.equals(src.projectId, copy.projectId) || e.st.crossProjectRelations())) {
+			db.inTransaction(tx -> {
+				tx.insertAndGetKey(PreparedSql.of("insert into issue_relations (issue_from_id, issue_to_id, relation_type, delay) values (?, ?, ?, ?)",
+						src.id, copy.id, "copied_to", org.tamacat.dao.BindValue.ofNull(java.sql.Types.INTEGER)));
+				relationJournal(tx, e.user, e.access, e.st, IssueRecord.load(tx, src.id).orElseThrow(), "copied_to", null, copy.id, null, now);
+				relationJournal(tx, e.user, e.access, e.st, IssueRecord.load(tx, copy.id).orElseThrow(), "copied_from", null, src.id,
+						e.copyJournalId, now);
+				return null;
+			});
+		}
+		IssueRecord from = IssueRecord.load(db, src.id).orElseThrow();
+		if (!subtasks || from.rgt == null || from.lft == null || from.rgt - from.lft <= 1) {
+			return;
+		}
+		Map<Long, Long> copied = new LinkedHashMap<>();
+		copied.put(from.id, copy.id);
+		for (IssueRecord child : db.queryList(PreparedSql.of("select id from issues where root_id = ? and lft > ? and rgt < ? order by lft",
+				from.rootId, from.lft, from.rgt), x -> x.getLong(1)).stream().map(id -> IssueRecord.load(db, id).orElseThrow()).toList()) {
+			if (child.id.equals(copy.id) || !copied.containsKey(child.parentId) || !visible(db, e.access, child.id)) {
+				continue;
+			}
+			Edit ce = new Edit(e.user, e.access, e.st);
+			ce.r = new IssueRecord();
+			ce.journal = true;
+			ce.journalUserId = e.user.id();
+			ce.deferredParentJournals = e.deferredParentJournals;
+			copyFrom(ce, child, attachments, watchers);
+			ce.r.authorId = copy.authorId;
+			setProject(ce, copy.projectId);
+			ce.parentAssigned = true;
+			ce.parentIssueId = copied.get(child.parentId);
+			if (child.fixedVersionId == null || !"open".equals(db.queryOne(PreparedSql.of("select status from versions where id = ?",
+					child.fixedVersionId), x -> x.getString(1)).orElse(""))) {
+				ce.r.fixedVersionId = null;
+			}
+			if (child.assignedToId == null || db.queryOne(PreparedSql.of("select status from users where id = ?", child.assignedToId),
+					x -> x.getInt(1)).orElse(0) != 1) {
+				ce.r.assignedToId = null;
+			}
+			try {
+				ce.copyJournalId = save(ce).journalId();
+			} catch (ValidationException ex) {
+				LOG.debug("subtask {} not copied: {}", child.id, ex.fieldErrors());
+				continue;
+			}
+			copied.put(child.id, ce.r.id);
+			afterCreateFromCopy(ce, child, link, false, attachments, watchers);
+		}
+	}
+
+	// =========================================================================================
 	// the form (Redmine's issues/new, issues/edit and update_form)
 	// =========================================================================================
 
@@ -217,7 +432,8 @@ public final class IssueEditService {
 	 */
 	public record Form(Long issueId, int lockVersion, long projectId, Map<String, Object> values, Set<String> safe, Set<String> required,
 			List<Option> trackers, List<Option> statuses, List<Option> priorities, List<Option> assignees, List<Option> categories,
-			List<Option> versions, List<FieldDef> customFields, boolean notes, boolean privateNotes, List<Option> watchers) {
+			List<Option> versions, List<FieldDef> customFields, boolean notes, boolean privateNotes, List<Option> watchers,
+			List<Option> projects) {
 	}
 
 	/**
@@ -229,7 +445,11 @@ public final class IssueEditService {
 		AccessControl access = AccessControl.forUser(db, user);
 		Edit e = new Edit(user, access, st);
 		Map<String, Object> attrs = new LinkedHashMap<>(params);
-		if (issueId == null) {
+		Object copyFrom = attrs.remove("copy_from");
+		if (issueId == null && copyFrom != null && String.valueOf(copyFrom).matches("\\d{1,18}")) {
+			e = buildCopy(user, Long.parseLong(String.valueOf(copyFrom)), attrs, Map.of()).e();
+			attrs.remove("project_id");
+		} else if (issueId == null) {
 			e.r = new IssueRecord();
 			e.r.priorityId = masters.defaultPriority().map(p -> p.id()).orElse(null);
 			Long projectId = resolveProject(attrs.remove("project_id"));
@@ -273,6 +493,7 @@ public final class IssueEditService {
 		}
 		IssueRecord r = e.r;
 		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("project_id", r.projectId);
 		values.put("tracker_id", r.trackerId);
 		values.put("status_id", r.statusId);
 		values.put("priority_id", r.priorityId);
@@ -324,8 +545,13 @@ public final class IssueEditService {
 					+ " on m.user_id = u.id where m.project_id = ? and u.status = ? and u.type in (?, ?)", r.projectId, 1, "User", "Group"),
 					x -> x.getLong(1))));
 		}
+		// allowed_target_projects (T-209: moving an issue, the project of a copy), in tree order
+		Set<Long> targets = allowedTargetProjects(e);
+		List<Option> projects = db.queryList(PreparedSql.of("select id, name from projects order by lft"),
+				x -> new Option(String.valueOf(x.getLong(1)), x.getString(2))).stream().filter(o -> targets.contains(Long.parseLong(o.id())))
+				.toList();
 		return new Form(r.id, r.lockVersion, r.projectId, values, safe, required, trackers, statuses, priorities, assignees, categories,
-				versions, fields, safe.contains("notes"), safe.contains("private_notes"), watchers);
+				versions, fields, safe.contains("notes"), safe.contains("private_notes"), watchers, projects);
 	}
 
 	/** Names of users and groups, sorted by name. */
@@ -393,9 +619,6 @@ public final class IssueEditService {
 		safeAttributes(e, attrs);
 		if (e.lockVersionParam != null && e.lockVersionParam != found.lockVersion) {
 			throw new ConflictException("error.issue.stale");
-		}
-		if (!Objects.equals(e.r.projectId, found.projectId)) {
-			throw ValidationException.of("project_id", "error.issue.move");
 		}
 		return save(e);
 	}
@@ -749,10 +972,15 @@ public final class IssueEditService {
 
 	/** Issue#project= : the default version of a new issue (if open and shared). */
 	private void setProject(Edit e, long projectId) {
+		setProject(e, projectId, false);
+	}
+
+	/** {@code Issue#project=(project, keep_tracker)}. */
+	private void setProject(Edit e, long projectId, boolean keepTracker) {
 		Long was = e.r.projectId;
 		e.r.projectId = projectId;
 		if (was != null && was != projectId) {
-			if (e.r.trackerId != null && masters.trackers(projectId).stream().noneMatch(t -> t.id() == e.r.trackerId)) {
+			if (!keepTracker && e.r.trackerId != null && masters.trackers(projectId).stream().noneMatch(t -> t.id() == e.r.trackerId)) {
 				List<Tracker> ts = masters.trackers(projectId);
 				setTracker(e, ts.isEmpty() ? null : ts.get(0).id());
 			}
@@ -762,10 +990,27 @@ public final class IssueEditService {
 				e.r.categoryId = masters.categories(projectId).stream().filter(c -> c.name().equals(name)).map(c -> c.id()).findFirst()
 						.orElse(null);
 			}
+			// a new issue (a copy) loses an assignee who may not be assigned in the new project
+			if (e.isNew() && e.r.assignedToId != null && !assignableUsers(e).contains(e.r.assignedToId)) {
+				e.r.assignedToId = null;
+			}
 			if (e.r.fixedVersionId != null && masters.sharedVersions(projectId).stream().noneMatch(v -> v.id() == e.r.fixedVersionId)) {
 				e.r.fixedVersionId = null;
 			}
-			reassignCustomFieldValues(e);
+			// the parent task is cleared when it is no longer valid (cross_project_subtasks)
+			Long parentId = e.parentAssigned ? e.parentIssueId : e.r.parentId;
+			if (parentId != null) {
+				IssueRecord parent = e.knownParent != null && parentId.equals(e.knownParent.id) ? e.knownParent
+						: IssueRecord.load(db, parentId).orElse(null);
+				if (parent != null && !validParentProject(e, parent)) {
+					e.parentAssigned = true;
+					e.parentIssueId = null;
+					e.invalidParent = null;
+				}
+			}
+			if (!e.keepCustomValues) {
+				reassignCustomFieldValues(e);
+			}
 		}
 		if (e.isNew() && e.r.fixedVersionId == null) {
 			Long dv = db.queryOne(PreparedSql.of("select default_version_id from projects where id = ?", projectId),
@@ -1541,6 +1786,10 @@ public final class IssueEditService {
 			return a;
 		});
 		// after_commit callbacks: the parents' "subtask" journals, then the automatic watchers
+		if (e.deferredParentJournals != null) {
+			e.deferredParentJournals.addAll(after.parentJournals);
+			after.parentJournals.clear();
+		}
 		for (long[] childJournal : after.parentJournals) {
 			db.inTransaction(tx -> {
 				addChildJournal(tx, e, childJournal[0], childJournal[1] == 0 ? null : childJournal[1],
@@ -1600,7 +1849,7 @@ public final class IssueEditService {
 			if (r.parentId != null) {
 				addToNestedSet(tx, r);
 			}
-			r.lockVersion = 0;
+			r.lockVersion = e.copiedLockVersion == null ? 0 : e.copiedLockVersion;
 			r.id = insertIssue(tx, r);
 			if (r.parentId == null) {
 				r.rootId = r.id;
@@ -1610,6 +1859,14 @@ public final class IssueEditService {
 				r.lockVersion = 1;
 				tx.update(PreparedSql.of("update issues set root_id = ?, lft = ?, rgt = ?, lock_version = lock_version + 1 where id = ?",
 						r.rootId, r.lft, r.rgt, r.id));
+				r.lockVersion = (e.copiedLockVersion == null ? 0 : e.copiedLockVersion) + 1;
+			}
+			for (Long a : e.copiedAttachmentIds) {
+				// Attachment#copy: the same file, every attribute but the id and the downloads
+				tx.insertAndGetKey(PreparedSql.of("insert into attachments (container_id, container_type, filename, disk_filename, filesize,"
+						+ " content_type, digest, downloads, author_id, created_on, description, disk_directory) select ?, container_type,"
+						+ " filename, disk_filename, filesize, content_type, digest, 0, author_id, created_on, description, disk_directory"
+						+ " from attachments where id = ?", r.id, a));
 			}
 			for (Long w : e.watcherIds) {
 				tx.insertAndGetKey(PreparedSql.of("insert into watchers (watchable_type, watchable_id, user_id) values (?, ?, ?)", "Issue",
@@ -1627,8 +1884,11 @@ public final class IssueEditService {
 				updateIssue(tx, r, before);
 			}
 		}
-		// after_save: custom values, following issues, nested set, parent, journal
+		// after_save: custom values, the project change, following issues, nested set, parent, journal
 		boolean cvChanged = saveCustomValues(tx, e);
+		if (before != null && !Objects.equals(r.projectId, before.projectId)) {
+			afterProjectChange(tx, e, before.projectId, now, after);
+		}
 		if (before != null && cvChanged && !r.changed(before) && (!e.journal || cfJournalChanged(e))) {
 			// force_updated_on_change: the journal has custom field details, so updated_on and the lock version change
 			r.updatedOn = now;
@@ -1644,12 +1904,44 @@ public final class IssueEditService {
 		if (r.parentId != null) {
 			recalculate(tx, e, r.parentId, now);
 		}
-		if (e.journal) {
+		if (e.journal && before != null) {
 			after.journalId = saveJournal(tx, e, now);
 		}
 		if (parentChanged) {
 			after.parentJournals.add(new long[] { r.id, before == null || before.parentId == null ? 0 : before.parentId,
 					r.parentId == null ? 0 : r.parentId });
+		}
+	}
+
+	/**
+	 * {@code Issue#after_project_change}: the time entries follow the issue, its relations are
+	 * deleted unless {@code cross_project_issue_relations}, and the subtasks that were in the old
+	 * project move too (keeping their tracker; saved without a journal).
+	 */
+	private void afterProjectChange(SqlOperations tx, Edit e, Long oldProjectId, Instant now, AfterCommit after) {
+		IssueRecord r = e.r;
+		tx.update(PreparedSql.of("update time_entries set project_id = ? where issue_id = ?", r.projectId, r.id));
+		if (!e.st.crossProjectRelations()) {
+			tx.update(PreparedSql.of("delete from issue_relations where issue_from_id = ?", r.id));
+			tx.update(PreparedSql.of("delete from issue_relations where issue_to_id = ?", r.id));
+		}
+		for (long childId : tx.queryList(PreparedSql.of("select id from issues where parent_id = ? order by lft", r.id), x -> x.getLong(1))) {
+			IssueRecord child = IssueRecord.load(tx, childId).orElse(null);
+			if (child == null || !Objects.equals(child.projectId, oldProjectId)) {
+				continue;
+			}
+			Edit ce = editOf(e.user, e.access, e.st, child);
+			loadCustomValues(ce);
+			ce.knownParent = r;
+			ce.keepCustomValues = true;
+			setProject(ce, r.projectId, true);
+			beforeValidation(ce);
+			try {
+				validate(ce);
+			} catch (ValidationException ex) {
+				throw ValidationException.of("base", "error.issue.moveOfChild");
+			}
+			saveInTx(tx, ce, now, after);
 		}
 	}
 
@@ -2616,7 +2908,7 @@ public final class IssueEditService {
 	public record ContextMenu(List<Long> ids, Long projectId, boolean canEdit, boolean canDelete, boolean canLogTime, boolean watched,
 			List<Option> statuses, List<Option> trackers, List<Option> priorities, boolean priorityDerived, List<MenuVersion> versions,
 			List<Option> assignables, boolean assignableMe, List<Option> categories, List<Integer> doneRatios, boolean doneRatioDerived,
-			List<MenuField> customFields, Map<String, String> selected, int descendants, double hours) {
+			List<MenuField> customFields, Map<String, String> selected, int descendants, double hours, boolean canCopy) {
 	}
 
 	/** {@code find_issues}: the issues of the ids (unknown ids are left out), all visible. Sorted by id. */
@@ -2674,6 +2966,10 @@ public final class IssueEditService {
 		boolean canEdit = edits.stream().allMatch(this::attributesEditable);
 		boolean canDelete = edits.stream().allMatch(e -> trackerPermission(e, "delete_issues"));
 		Edit single = edits.size() == 1 ? edits.get(0) : null;
+		// @can[:copy]: copy_issues in the projects, and a project to add issues to
+		boolean canCopy = edits.stream().allMatch(e -> allowed(e, "copy_issues")) && !db.queryList(edits.get(0).access.projectCondition(
+				"add_issues").toSql("select projects.id from projects where").append(
+						"and exists (select 1 from projects_trackers pt where pt.project_id = projects.id)"), r -> r.getLong(1)).isEmpty();
 		boolean canLogTime = single != null && allowed(single, "log_time")
 				&& (settingsRepository.raw("timelog_accept_closed_issues").map(v -> v.strip().equals("1")).orElse(true) || !isClosed(single.r.statusId));
 		List<Option> statuses = intersect(edits.stream().map(e -> newStatusesAllowed(e).stream()
@@ -2764,7 +3060,7 @@ public final class IssueEditService {
 		int descendants = (int) all.stream().filter(id -> !sortedIds.contains(id)).count();
 		return new ContextMenu(sortedIds, projectId, canEdit, canDelete, canLogTime, watched, statuses, trackers, priorities,
 				priorityDerived, versions, assignables, me, categories, doneRatios, doneRatioDerived, fields, selected, descendants,
-				spentHours(db, all));
+				spentHours(db, all), canCopy);
 	}
 
 	private UserAccount anonymousUser() {
@@ -2860,9 +3156,6 @@ public final class IssueEditService {
 			attrs.remove("private_notes");
 			try {
 				safeAttributes(e, attrs);
-				if (!Objects.equals(e.r.projectId, found.projectId)) {
-					throw ValidationException.of("project_id", "error.issue.move");
-				}
 				save(e);
 				saved.add(orig.id);
 			} catch (ValidationException ex) {
