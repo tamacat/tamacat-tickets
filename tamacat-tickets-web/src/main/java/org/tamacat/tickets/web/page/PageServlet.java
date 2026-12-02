@@ -142,7 +142,8 @@ public class PageServlet extends HttpServlet {
 				boolean ok = roadmap ? access.allowedTo("view_issues", pid)
 						: newVersion ? access.allowedTo("manage_versions", pid)
 								: newCategory ? access.allowedTo("manage_categories", pid)
-										: access.allowedTo("manage_versions", pid) || access.allowedTo("manage_categories", pid);
+										: !new org.tamacat.tickets.project.ProjectSettingsService(app.db(), app.settings(), app.clock())
+												.tabs(new org.tamacat.tickets.project.ProjectRepository(app.db()).findById(pid).orElseThrow(), access).isEmpty();
 				if (!ok) {
 					res.sendError(HttpServletResponse.SC_FORBIDDEN);
 					return;

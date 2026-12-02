@@ -339,7 +339,7 @@ journal_details
 | C-05 | ワークフローの author / assignee 遷移、複数ロール時の項目権限 | P1 ✅（T-106。IssueEditCompatTest、DESIGN.md 5.2） |
 | C-06 | 親チケットの再計算、`closed_on`、削除の連鎖 | 再計算・`closed_on` は P1 ✅（T-106）、削除の連鎖は P2 ✅（T-206。BulkCompatTest） |
 | C-07 | CommonMark の HTML 出力（Redmine のサニタイズ後）と Redmine 記法・マクロ | P1 ✅（T-109。マクロ・構文ハイライトは P2、TextFormatCompatTest） |
-| C-08 | プロジェクトのネストセットと継承メンバー（`inherit_members`） | P2 |
+| C-08 | プロジェクトのネストセットと継承メンバー（`inherit_members`） | P2 ✅（T-208。ProjectSettingsCompatTest、DESIGN.md 5.15） |
 | C-09 | クエリのフィルター演算子の SQL（日付演算子、カスタムフィールド、関連） | P2 ✅（T-205。QueryCompatTest、DESIGN.md 5.12。`any_searchable` は T-207 ✅、ActivitySearchCompatTest） |
 | C-10 | 通知メールの宛先決定規則（`mail_notification`、ウォッチャー、`no_self_notified`） | P3 |
 | C-11 | Textile の HTML 出力 | P3 |

@@ -407,15 +407,27 @@ public final class IssueEditService {
 	 * left as it is ({@code issue.save} returning false).
 	 */
 	public void unassignUnsharedVersion(UserAccount user, long versionId) {
+		updateVersions(user, SqlFragment.of("i.fixed_version_id = ?", versionId));
+	}
+
+	/**
+	 * {@code Issue.update_versions(conditions)} (T-208, also after a project moved in the tree):
+	 * the issues of the condition ({@code i} issues, {@code v} their versions) whose target version
+	 * of another project is no longer shared with theirs lose it, saved with a journal.
+	 */
+	public void updateVersions(UserAccount user, SqlFragment condition) {
 		IssueSettings st = IssueSettings.of(settingsRepository);
 		AccessControl access = user == null ? AccessControl.anonymous(db) : AccessControl.forUser(db, user);
-		List<Long> ids = db.queryList(PreparedSql.of("select i.id from issues i join projects p on p.id = i.project_id"
-				+ " join versions v on v.id = i.fixed_version_id where i.fixed_version_id = ? and i.project_id <> v.project_id"
-				+ " and v.sharing <> ? order by i.id", versionId, "system"), r -> r.getLong(1));
+		List<Long> ids = db.queryList(condition.toSql("select i.id from issues i join projects p on p.id = i.project_id"
+				+ " join versions v on v.id = i.fixed_version_id where i.project_id <> v.project_id and v.sharing <> 'system' and")
+				.append("order by i.id"), r -> r.getLong(1));
 		for (long id : ids) {
 			IssueRecord found = IssueRecord.load(db, id).orElse(null);
-			if (found == null || found.fixedVersionId == null || found.projectId == null
-					|| masters.sharedVersions(found.projectId).stream().anyMatch(v -> v.id() == versionId)) {
+			if (found == null || found.fixedVersionId == null || found.projectId == null) {
+				continue;
+			}
+			long versionId = found.fixedVersionId;
+			if (masters.sharedVersions(found.projectId).stream().anyMatch(v -> v.id() == versionId)) {
 				continue;
 			}
 			Edit e = new Edit(user, access, st);

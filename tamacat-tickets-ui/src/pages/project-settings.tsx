@@ -20,6 +20,7 @@ import { api, errorText, fieldError } from '../lib/api';
 import { t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
+import { InfoTab, IssuesTab, MembersTab, type SettingsData } from '../lib/project-settings-tabs';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface ProjectRef {
@@ -343,33 +344,40 @@ function CategoriesTab({ project, push }: { project: string; push: (type: 'succe
 
 // ---- the settings page -------------------------------------------------------------------------------
 
-interface ProjectData {
-  project: ProjectRef & { status: number };
-  manageVersions: boolean;
-  manageCategories: boolean;
-}
-
 function SettingsPage() {
   const [flash, push] = useFlash();
-  const [project, setProject] = useState<ProjectRef | null>(null);
-  const [tabs, setTabs] = useState<string[] | null>(null);
+  const [data, setData] = useState<SettingsData | null>(null);
   const key = r.project ?? '';
 
-  useEffect(() => {
+  const load = () =>
     api
-      .get<ProjectData>(`/api/projects/${encodeURIComponent(key)}`)
-      .then((d) => {
-        setProject(d.project);
-        // project_settings_tabs: the versions tab needs manage_versions, the categories tab manage_categories
-        setTabs([...(d.manageVersions ? ['versions'] : []), ...(d.manageCategories ? ['categories'] : [])]);
-      })
+      .get<SettingsData>(`/api/projects/${encodeURIComponent(key)}/settings`)
+      .then(setData)
       .catch((e) => push('error', errorText(e)));
+  useEffect(() => {
+    void load();
   }, []);
 
+  const tabs = data?.tabs ?? null;
   const [selected, setSelected] = useState<string | null>(r.tab);
   const active = tabs && selected && tabs.includes(selected) ? selected : tabs?.[0];
+  const content = (id: string) => {
+    if (!data) return null;
+    switch (id) {
+      case 'info':
+        return <InfoTab key={`info-${data.project.name}`} data={data} push={push} onSaved={load} />;
+      case 'members':
+        return <MembersTab data={data} push={push} onSaved={load} />;
+      case 'issues':
+        return <IssuesTab data={data} push={push} onSaved={load} />;
+      case 'versions':
+        return <VersionsTab project={key} push={push} />;
+      default:
+        return <CategoriesTab project={key} push={push} />;
+    }
+  };
   return (
-    <Shell active="/projects" flash={flash} breadcrumbs={crumbs(project)}>
+    <Shell active="/projects" flash={flash} breadcrumbs={crumbs(data?.project ?? null)}>
       {!tabs ? (
         <Loading />
       ) : (
@@ -382,11 +390,7 @@ function SettingsPage() {
                 setSelected(e.detail.activeTabId);
                 window.history.replaceState(null, '', url(`${projectPath(key)}/settings/${e.detail.activeTabId}`));
               }}
-              tabs={tabs.map((id) => ({
-                id,
-                label: t(id === 'versions' ? 'settings.versions' : 'settings.categories'),
-                content: id === 'versions' ? <VersionsTab project={key} push={push} /> : <CategoriesTab project={key} push={push} />,
-              }))}
+              tabs={tabs.map((id) => ({ id, label: t(`settings.tab.${id}`), content: content(id) }))}
             />
           </Container>
         </SpaceBetween>

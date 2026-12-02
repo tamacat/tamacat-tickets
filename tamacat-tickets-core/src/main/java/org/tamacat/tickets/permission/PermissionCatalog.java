@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -85,6 +86,11 @@ public final class PermissionCatalog {
 	public boolean isRead(String name) {
 		Permission p = permissions.get(name);
 		return p != null && p.read();
+	}
+
+	/** Redmine's {@code available_project_modules}: the modules of the permissions, in their order. */
+	public List<String> modules() {
+		return permissions.values().stream().map(Permission::module).filter(java.util.Objects::nonNull).distinct().toList();
 	}
 
 	/** The permissions of a project with these modules: those of no module and of enabled modules. */

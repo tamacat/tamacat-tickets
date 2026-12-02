@@ -424,6 +424,16 @@ public interface AttachmentStorage {
 - チケットの `any_searchable` フィルター（`sql_for_any_searchable_field`）：同じ検索でチケットの id を求める（クエリのプロジェクト、またはプロジェクトのフィルター、`view_issues` の範囲で。`~` はすべての語、`*~` はいずれかの語、`!~` は見つからないチケット）。プロジェクトのフィルターの `bookmarks` も Redmine と同じく扱う。検索画面の「チケットのフィルターを適用」はこのフィルターでチケット一覧を開く。
 - 比較（ActivitySearchCompatTest）：活動（17 通り）、検索（25 通り）、`any_searchable`（8 通り）の結果と DB の変更（利用者の設定の作成・保存）が Redmine 7.0.3 と一致。
 
+### 5.15 プロジェクト設定・サブプロジェクト・メンバーの継承（T-208）
+`org.tamacat.tickets.project.ProjectSettingsService`、`/api/projects/{id}/settings`、`PUT /api/projects/{id}`、`POST /api/projects/{id}/memberships`、`/api/memberships/{id}`。
+- タブ（`project_settings_tabs`）：プロジェクト（`edit_project`）・メンバー（`manage_members`）・チケットトラッキング（`edit_project` とチケットトラッキングのモジュール）・バージョン・カテゴリ。リポジトリ・フォーラム・作業分類のタブは後で。
+- プロジェクトの更新（`ProjectsController#update`、`safe_attributes`）：名前・説明・ホームページ・カスタムフィールド・既定のバージョン / 担当者 / クエリ、公開（`select_project_publicity`）、モジュール（`select_project_modules`。Wiki のモジュールを有効にすると Wiki を作る）、メンバーの継承（`manage_members`）、親（`allowed_parents`：`add_subprojects` のあるプロジェクト、自分と子孫は除く）、トラッカーとチケットのカスタムフィールド。識別子は変えない（作成は T-302）。
+- Redmine と同じく、モジュール・トラッカー・チケットのカスタムフィールドは、検証に通らなくても割り当てた時点で書く。カスタム値の行を作ったり変えたりしたときはプロジェクトの `updated_on` も変わる。
+- ネストセット（`ProjectNestedSet#move_in_nested_set`）：親か名前が変わると、新しい親の下で名前の順の位置に移す。親が変わると、動いたプロジェクトのチケットで共有されなくなった対象バージョンを外す（`Issue.update_versions_from_hierarchy_change`、注記なしの履歴）。
+- メンバー（`MembersController`、`Member` / `MemberRole` のコールバック）：付けられるロールは `managed_roles`（管理者はすべて、ほかは自分のメンバーのロールの `manage_members` と `all_roles_managed` / `roles_managed_roles`）、付けられないロールと継承したロールはそのまま（`set_editable_role_ids`）。グループのロールはその利用者に、プロジェクトのロールはメンバーを継承する子プロジェクトに、`inherited_from` 付きで再帰的に付く。ロールを外すと継承したロールも外れ、ロールのなくなったメンバーは消える（カテゴリと既定の担当者からも外れる）。継承したロールがあるメンバー、管理できないロールのメンバーは削除できない。
+- メンバーの継承を切り替えたとき、親を変えたときは、親から継承したロールを外して付け直す（`remove_inherited_member_roles` / `add_inherited_member_roles`）。
+- 比較（ProjectSettingsCompatTest）：プロジェクトの更新（16 通り）とメンバーの追加・変更・削除（16 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ
