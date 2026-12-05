@@ -10,7 +10,7 @@
     "sbom": "cyclonedx-npm --omit dev --spec-version 1.6 --output-reproducible --output-format JSON --output-file target/bom.json"
   },
   "dependencies": {
-    "@cloudscape-design/components": "3.0.1423",
+    "@cloudscape-design/components": "3.0.1430",
     "@cloudscape-design/global-styles": "1.0.72",
     "react": "19.3.1",
     "react-dom": "19.3.1"
