@@ -72,6 +72,8 @@ public class TimeEntriesApi extends ApiServlet {
 		String[] seg = segments(req);
 		if (seg.length == 0) {
 			list(req, res, user, access);
+		} else if (seg.length == 1 && seg[0].equals("csv")) {
+			csv(req, res, user, access);
 		} else if (seg.length == 1 && seg[0].equals("report")) {
 			report(req, res, user, access);
 		} else if (seg.length == 1 && seg[0].equals("form")) {
@@ -163,6 +165,20 @@ public class TimeEntriesApi extends ApiServlet {
 		if (p != null ? !access.allowedTo("view_time_entries", p.id()) : !access.allowedToGlobally("view_time_entries")) {
 			throw new ForbiddenException();
 		}
+	}
+
+	/** {@code GET /api/time_entries/csv} (T-210): every entry of the query as CSV. */
+	private void csv(HttpServletRequest req, HttpServletResponse res, UserAccount user, AccessControl access) throws IOException {
+		Project p = project(req, access);
+		checkView(p, access);
+		String[] c = req.getParameterValues("c[]");
+		String lang = org.tamacat.tickets.web.WebSession.locale(req);
+		String encoding = req.getParameter("encoding");
+		byte[] body = new org.tamacat.tickets.issue.query.CsvExport(app().db(), app().settings()).timeEntries(p == null ? null : p.id(),
+				filters(req), sort(req.getParameter("sort")), c == null ? null : List.of(c), lang, encoding, req.getParameter("field_separator"),
+				access, ctx(user));
+		ApiSupport.csv(res, body, null, "timelog", org.tamacat.tickets.issue.query.CsvWriter.charset(
+				encoding == null || encoding.isBlank() ? org.tamacat.tickets.issue.query.CsvLocale.of(lang).encoding() : encoding));
 	}
 
 	private void list(HttpServletRequest req, HttpServletResponse res, UserAccount user, AccessControl access) throws IOException {

@@ -84,7 +84,9 @@ public class IssuesApi extends ApiServlet {
 			options(res, project, access);
 			return;
 		}
-		if (seg.length > 0) {
+		// GET /api/issues/csv (T-210): the same query as CSV
+		boolean csv = seg.length == 1 && seg[0].equals("csv");
+		if (seg.length > 0 && !csv) {
 			throw new NotFoundException(req.getPathInfo());
 		}
 		Long projectId = project == null ? null : project.id();
@@ -139,6 +141,20 @@ public class IssuesApi extends ApiServlet {
 		if (!invalid.isEmpty()) {
 			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, Json.createObjectBuilder().add("error", "error.query.invalid")
 					.add("fields", ApiSupport.fieldErrors(invalid).getJsonObject("fields")).build());
+			return;
+		}
+		if (csv) {
+			// c[]: the columns of the export dialog, else the query's
+			String[] c = req.getParameterValues("c[]");
+			List<String> csvColumns = c != null ? List.of(c) : selected != null && !selected.columns().isEmpty() ? selected.columns() : null;
+			QueryContext cctx = QueryContext.of(app().db(), app().settings(), user, app().clock().getZone(), app().clock());
+			String lang = org.tamacat.tickets.web.WebSession.locale(req);
+			String encoding = req.getParameter("encoding");
+			byte[] body = new org.tamacat.tickets.issue.query.CsvExport(app().db(), app().settings()).issues(
+					new IssueQuery(projectId, filters, sort, 1, 1000, groupBy, totals), csvColumns, lang, encoding, req.getParameter("field_separator"),
+					access, cctx);
+			ApiSupport.csv(res, body, selected == null ? null : selected.name(), "issues", org.tamacat.tickets.issue.query.CsvWriter.charset(
+					encoding == null || encoding.isBlank() ? org.tamacat.tickets.issue.query.CsvLocale.of(lang).encoding() : encoding));
 			return;
 		}
 		int page = parseInt(req.getParameter("page"), 1);

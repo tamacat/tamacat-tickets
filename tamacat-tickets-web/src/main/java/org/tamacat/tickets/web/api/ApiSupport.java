@@ -107,6 +107,25 @@ public final class ApiSupport {
 		}
 	}
 
+	/**
+	 * A CSV download ({@code text/csv; header=present}, as Redmine): the file name of the query
+	 * ({@code filename_for_export}: the query's name with only word characters, else the default).
+	 */
+	public static void csv(HttpServletResponse res, byte[] body, String queryName, String defaultName, java.nio.charset.Charset charset)
+			throws IOException {
+		String name = queryName == null || queryName.isBlank() ? defaultName : queryName.strip().replaceAll("[^\\w]+", "_");
+		if (name.isBlank() || name.replace("_", "").isEmpty()) {
+			name = defaultName;
+		}
+		res.setStatus(HttpServletResponse.SC_OK);
+		res.setContentType("text/csv; header=present; charset=" + (charset.name().equals("windows-31j") ? "Shift_JIS" : charset.name()));
+		String file = name + ".csv";
+		res.setHeader("Content-Disposition", "attachment; filename=\"" + file.replaceAll("[^\\x20-\\x7e]", "_").replace("\"", "_")
+				+ "\"; filename*=UTF-8''" + java.net.URLEncoder.encode(file, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"));
+		res.setContentLength(body.length);
+		res.getOutputStream().write(body);
+	}
+
 	/** UTC, ISO 8601 (as Redmine's REST API: seconds and "Z"). */
 	public static void addInstant(JsonObjectBuilder b, String key, Instant value) {
 		if (value == null) {

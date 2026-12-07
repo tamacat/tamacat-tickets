@@ -22,6 +22,7 @@ import { mount } from '../lib/mount';
 import { formatTime, type IssueRow, type Ref } from '../lib/issues';
 import { projectPath } from '../lib/projects';
 import { BulkActions, ContextMenuPopup, DeleteIssuesModal, runAction, useContextMenu } from '../lib/bulk';
+import { CsvExportModal } from '../lib/csv';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Filter {
@@ -287,6 +288,7 @@ function IssuesPage() {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<Filter[]>([]);
   const [flash, push] = useFlash();
+  const [csvOpen, setCsvOpen] = useState(false);
 
   const load = (search: string) => {
     const p = new URLSearchParams(search);
@@ -488,6 +490,7 @@ function IssuesPage() {
                   </>
                 )}
                 {data?.canSaveQuery && !boot.readOnly && <Button onClick={() => setSaving('new')}>{t('query.saveAs')}</Button>}
+                {data && <Button iconName="download" onClick={() => setCsvOpen(true)}>CSV</Button>}
                 <Select
                   selectedOption={{ value: String(data?.perPage ?? 25), label: t('issues.perPage', { n: data?.perPage ?? 25 }) }}
                   options={(data?.perPageOptions ?? [25, 50, 100]).map((n) => ({ value: String(n), label: t('issues.perPage', { n }) }))}
@@ -550,6 +553,20 @@ function IssuesPage() {
             push('success', t('query.saved'));
             go({ queryId: id, sort: [], page: 1 });
           }}
+        />
+      )}
+      {data && (
+        <CsvExportModal
+          visible={csvOpen}
+          onDismiss={() => setCsvOpen(false)}
+          path="/api/issues/csv"
+          params={(() => {
+            const p = new URLSearchParams(window.location.search);
+            if (projectKey) p.set('project', projectKey);
+            return p;
+          })()}
+          columns={data.query.columns}
+          blocks
         />
       )}
     </Shell>

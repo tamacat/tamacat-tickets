@@ -442,6 +442,14 @@ public interface AttachmentStorage {
 - 先行・後続（`precedes`）による日付の自動調整は T-106 / T-110 で実装済み（IssueEditCompatTest、RelationWatcherCompatTest）。
 - 比較（CopyMoveCompatTest）：コピー（6 通り）と移動（4 通り）の結果と DB の変更が Redmine 7.0.3 と一致。
 
+### 5.17 CSV エクスポート（T-210）
+`org.tamacat.tickets.issue.query.CsvExport` / `CsvWriter` / `CsvLocale`、`GET /api/issues/csv`、`GET /api/time_entries/csv`（一覧と同じパラメータと `c[]`、`encoding`、`field_separator`）。
+- Redmine の `query_to_csv` と同じ出力：列はクエリの列（`c[]`、`all_inline` ですべてのインライン列、説明・最新のコメントは指定したとき）、`#` は常に先頭。見出しと値は利用者の言語（en / ja）の Redmine の訳と書式（日付・時刻は設定 `date_format` / `time_format`、なければ言語の既定。時刻は利用者のタイムゾーン、時間は小数 2 桁、真偽は「はい / いいえ」、関連は「次のチケットに先行 (2日) #12」の形、ウォッチャーと添付は改行区切り）。見えないもの（ウォッチャー、親チケットの題名、関連の相手、作業時間、非公開の注記、カスタムフィールド）は出さない。
+- エンコーディングは UTF-8（BOM 付き）か言語の既定（ja は CP932、en は ISO-8859-1。表せない文字は "?"）、区切りは "," か ";"。Ruby の CSV と同じく、区切り・引用符・改行を含む値と空文字を引用符で囲み、値がないときは空のまま。
+- チケットは `issues_export_limit`（既定 500）件まで、作業時間はすべて。ファイル名は保存済みクエリの名前、なければ issues / timelog。
+- 画面：チケット一覧と作業時間の一覧に「CSV」ボタンと Redmine と同じ出力設定のダイアログ。作業時間のレポートの CSV と PDF は対象外。
+- 比較（CsvExportCompatTest）：チケット（既定・選択・すべての列、ja / en、UTF-8 / CP932 / ISO-8859-1、"," / ";"、日付と時刻の設定）と作業時間の 12 通りで、Redmine 7.0.3 の出力とバイト単位で一致。
+
 ---
 
 ## 6. セキュリティ

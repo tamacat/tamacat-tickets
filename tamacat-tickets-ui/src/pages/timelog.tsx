@@ -21,6 +21,7 @@ import { boot, t, url } from '../lib/boot';
 import { issuePath } from '../lib/issues';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
+import { CsvExportModal } from '../lib/csv';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Ref {
@@ -51,7 +52,7 @@ interface Entry {
 
 interface ListData {
   project?: ProjectRef;
-  query: { filters: { field: string; operator: string; values: string[] }[]; sort: { column: string; desc: boolean }[] };
+  query: { filters: { field: string; operator: string; values: string[] }[]; sort: { column: string; desc: boolean }[]; columns: string[] };
   total: number;
   totalHoursText: string;
   page: number;
@@ -109,6 +110,7 @@ function params(): URLSearchParams {
 function ListPage() {
   const q = params();
   const [data, setData] = useState<ListData | null>(null);
+  const [csvOpen, setCsvOpen] = useState(false);
   const [flash, push] = useFlash();
   const [from, setFrom] = useState(q.get('from') ?? '');
   const [to, setTo] = useState(q.get('to') ?? '');
@@ -171,6 +173,7 @@ function ListPage() {
                 actions={
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button onClick={() => go(`${base}/report${window.location.search}`)}>{t('timelog.report')}</Button>
+                    <Button iconName="download" onClick={() => setCsvOpen(true)}>CSV</Button>
                     {data.canLog && (
                       <Button variant="primary" onClick={() => go(`${base}/new`)}>
                         {t('timelog.log')}
@@ -285,6 +288,19 @@ function ListPage() {
             }
           />
         </SpaceBetween>
+      )}
+      {data && (
+        <CsvExportModal
+          visible={csvOpen}
+          onDismiss={() => setCsvOpen(false)}
+          path="/api/time_entries/csv"
+          params={(() => {
+            const p = new URLSearchParams(window.location.search);
+            if (r.project) p.set('project', r.project);
+            return p;
+          })()}
+          columns={data.query.columns}
+        />
       )}
     </Shell>
   );
