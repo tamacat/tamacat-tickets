@@ -22,9 +22,11 @@ import org.tamacat.tickets.common.NotFoundException;
  * <pre>
  * POST   /api/uploads?filename=a.txt&amp;content_type=text/plain   (body: application/octet-stream)
  *        201 {"id", "token"}: give the token in issue[uploads] when saving the issue
+ * GET    /api/attachments/{id}       the preview page (T-211): the view, the text, the container and its files
  * DELETE /api/attachments/{id}
  * </pre>
- * Downloads are {@code /attachments/download/{id}/{filename}} (AttachmentServlet).
+ * Downloads are {@code /attachments/download/{id}/{filename}}, thumbnails
+ * {@code /attachments/thumbnail/{id}/{size}} (AttachmentServlet).
  */
 @WebServlet(urlPatterns = { "/api/uploads", "/api/attachments/*" })
 public class AttachmentsApi extends ApiServlet {
@@ -54,6 +56,52 @@ public class AttachmentsApi extends ApiServlet {
 		}
 		ApiSupport.write(res, HttpServletResponse.SC_CREATED, Json.createObjectBuilder().add("id", a.id()).add("token", a.token())
 				.add("filename", a.filename()).add("filesize", a.filesize()).build());
+	}
+
+	@Override
+	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		var user = user(req);
+		String[] seg = segments(req);
+		if (!req.getServletPath().equals("/api/attachments") || seg.length != 1) {
+			throw new NotFoundException(req.getRequestURI());
+		}
+		var preview = new org.tamacat.tickets.attachment.AttachmentPreviewService(app().db(), app().settings(), app().attachments())
+				.preview(id(seg[0]), user);
+		var a = preview.attachment();
+		var o = Json.createObjectBuilder().add("id", a.id()).add("filename", a.filename()).add("filesize", a.filesize());
+		ApiSupport.addNullable(o, "contentType", a.contentType());
+		ApiSupport.addNullable(o, "description", a.description());
+		ApiSupport.addNullable(o, "author", preview.authorName());
+		o.add("authorId", a.authorId());
+		ApiSupport.addInstant(o, "createdOn", a.createdOn());
+		var b = Json.createObjectBuilder().add("attachment", o).add("view", preview.view().id()).add("thumbnail", preview.thumbnailable());
+		if (preview.text() != null) {
+			b.add("text", preview.text());
+			String name = a.filename();
+			boolean md = org.tamacat.tickets.attachment.AttachmentKinds.markdown(name);
+			if (preview.view() == org.tamacat.tickets.attachment.AttachmentKinds.View.TEXT
+					&& (md || org.tamacat.tickets.attachment.AttachmentKinds.textile(name))) {
+				// render_file_content: Markdown and Textile files are shown formatted
+				var c = preview.container();
+				var fctx = new org.tamacat.tickets.format.FormatContext(app().access(user), user, c == null ? null : c.projectId(),
+						java.util.List.of(), req.getContextPath()).withLocale(org.tamacat.tickets.web.WebSession.locale(req));
+				b.add("html", new org.tamacat.tickets.format.TextFormatter(app().db(), app().settings())
+						.markupOnly(md ? "common_mark" : "textile", preview.text(), fctx));
+			}
+		}
+		var c = preview.container();
+		if (c != null) {
+			String path = c.type().equals("Issue") ? "/issues/" + c.id()
+					: "/projects/" + c.projectIdentifier() + "/wiki/" + java.net.URLEncoder.encode(c.wikiTitle(), java.nio.charset.StandardCharsets.UTF_8)
+							.replace("+", "%20");
+			b.add("container", Json.createObjectBuilder().add("type", c.type()).add("id", c.id()).add("label", c.label()).add("path", path));
+		} else {
+			b.addNull("container");
+		}
+		var siblings = Json.createArrayBuilder();
+		preview.siblings().forEach(s -> siblings.add(Json.createObjectBuilder().add("id", s.id()).add("filename", s.filename())));
+		b.add("siblings", siblings);
+		ApiSupport.ok(res, b.build());
 	}
 
 	@Override

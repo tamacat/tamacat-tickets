@@ -107,6 +107,11 @@ public final class ApiSupport {
 		}
 	}
 
+	/** {"enabled", "size"}: whether the attachment lists show thumbnails, and their size (T-211). */
+	public static jakarta.json.JsonObject thumbnails(org.tamacat.tickets.attachment.Thumbnails t) {
+		return jakarta.json.Json.createObjectBuilder().add("enabled", t.enabled()).add("size", t.defaultSize()).build();
+	}
+
 	/**
 	 * A CSV download ({@code text/csv; header=present}, as Redmine): the file name of the query
 	 * ({@code filename_for_export}: the query's name with only word characters, else the default).

@@ -54,7 +54,8 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
-			Map.entry("/search", new PageDef("search", "search.title")));
+			Map.entry("/search", new PageDef("search", "search.title")),
+			Map.entry("/attachments/*", new PageDef("attachment", "attachment.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -259,7 +260,17 @@ public class PageServlet extends HttpServlet {
 			res.sendRedirect(req.getContextPath() + "/");
 			return;
 		}
-		AppContext app = AppContext.of(getServletContext());
+		render(req, res, getServletContext(), path, pageTitle);
+	}
+
+	/**
+	 * Sends the shell of a page ({@link #PAGES} by its path, e.g. "/attachments/*") with the
+	 * bootstrap object; {@code pageTitle} null means the page's own title.
+	 */
+	public static void render(HttpServletRequest req, HttpServletResponse res, jakarta.servlet.ServletContext sc, String path, String pageTitle)
+			throws ServletException, IOException {
+		PageDef page = PAGES.get(path);
+		AppContext app = AppContext.of(sc);
 		UserAccount user = WebSession.currentUser(req);
 		String locale = WebSession.locale(req);
 		Map<String, String> messages = Messages.all(locale);

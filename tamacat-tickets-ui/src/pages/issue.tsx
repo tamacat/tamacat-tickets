@@ -19,6 +19,7 @@ import Spinner from '@cloudscape-design/components/spinner';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { api, errorText } from '../lib/api';
+import { attachmentPath, downloadPath, Thumbnails, type ThumbnailSettings } from '../lib/attachments';
 import { boot, t, url } from '../lib/boot';
 import { formatTime, hoursText, issuePath, type IssueRow, type Ref } from '../lib/issues';
 import { IssueForm } from '../lib/IssueForm';
@@ -73,7 +74,8 @@ interface IssueData {
   totalEstimatedHoursText: string | null;
   customFields: { id: number; name: string; format: string; multiple: boolean; fullWidth: boolean; values: Value[] }[];
   attachments: { id: number; filename: string; filesize: number; contentType: string | null; description: string | null;
-    author: Ref | null; createdOn: string | null }[];
+    author: Ref | null; createdOn: string | null; thumbnail: boolean }[];
+  thumbnails: ThumbnailSettings;
   children: { level: number; issue: IssueRow }[];
   relations: { id: number; type: string; delay: number | null; issue: IssueRow }[];
   watchers: (Ref & { group: boolean })[] | null;
@@ -313,11 +315,12 @@ function IssuePage() {
                     <Box variant="awsui-key-label">{t('issue.files')}</Box>
                     {data.attachments.map((a) => (
                       <Box key={a.id}>
-                        <Link href={url(`/attachments/download/${a.id}/${encodeURIComponent(a.filename)}`)}>{a.filename}</Link>
+                        <Link href={attachmentPath(a)}>{a.filename}</Link>
                         <Box variant="span" color="text-body-secondary">
                           {a.description ? ` - ${a.description}` : ''} ({size(a.filesize)}) {a.author?.name ?? ''},{' '}
                           {formatTime(a.createdOn)}
                         </Box>
+                        <Button variant="inline-icon" iconName="download" ariaLabel={t('attachment.download')} href={downloadPath(a)} />
                         {data.canEditAttributes && !boot.readOnly && (
                           <Button variant="inline-icon" iconName="remove" ariaLabel={t('attachment.delete')}
                             onClick={() => {
@@ -327,6 +330,7 @@ function IssuePage() {
                         )}
                       </Box>
                     ))}
+                    <Thumbnails attachments={data.attachments} settings={data.thumbnails} />
                   </SpaceBetween>
                 )}
                 {fullFields.map((f) => (
@@ -419,6 +423,7 @@ function IssuePage() {
                 <SpaceBetween size="l">
                   {journals.map((j) => (
                     <JournalEntry key={j.id} j={j} issueId={id} canSetPrivate={data.canSetNotesPrivate} onSaved={reload}
+                      attachments={data.attachments} thumbnails={data.thumbnails}
                       onError={(m) => push('error', m)} />
                   ))}
                 </SpaceBetween>
@@ -469,8 +474,19 @@ function IssuePage() {
 mount(<IssuePage />);
 
 /** One entry of the history: changes, notes, and editing the notes when allowed (Redmine's journals#edit). */
-function JournalEntry(props: { j: Journal; issueId: number; canSetPrivate: boolean; onSaved: () => void; onError: (m: string) => void }) {
+function JournalEntry(props: {
+  j: Journal;
+  issueId: number;
+  canSetPrivate: boolean;
+  onSaved: () => void;
+  onError: (m: string) => void;
+  attachments: IssueData['attachments'];
+  thumbnails: ThumbnailSettings;
+}) {
   const { j } = props;
+  // Journal#attachments: the files this change added that the issue still has
+  const added = j.details.filter((d) => d.property === 'attachment' && d.new != null).map((d) => d.propKey);
+  const journalFiles = added.map((k) => props.attachments.find((a) => String(a.id) === k)).filter((a) => a != null);
   const [editing, setEditing] = useState(false);
   const [notes, setNotes] = useState(j.notes ?? '');
   const [priv, setPriv] = useState(j.privateNotes);
@@ -509,6 +525,7 @@ function JournalEntry(props: { j: Journal; issueId: number; canSetPrivate: boole
             ))}
           </ul>
         )}
+        <Thumbnails attachments={journalFiles} settings={props.thumbnails} />
         {editing ? (
           <SpaceBetween size="xs">
             <TextEditor value={notes} rows={5} onChange={setNotes} ariaLabel={t('issue.form.notes')} issueId={props.issueId} />

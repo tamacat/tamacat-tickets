@@ -711,9 +711,11 @@ public class IssuesApi extends ApiServlet {
 			nullable(o, "description", a.description());
 			ref(o, "author", a.authorId(), a.authorName());
 			ApiSupport.addInstant(o, "createdOn", a.createdOn());
+			o.add("thumbnail", org.tamacat.tickets.attachment.Thumbnails.thumbnailable(a.filename()));
 			atts.add(o);
 		});
 		b.add("attachments", atts);
+		b.add("thumbnails", ApiSupport.thumbnails(app().attachments().thumbnails()));
 		JsonArrayBuilder children = Json.createArrayBuilder();
 		d.children().forEach(c -> children.add(Json.createObjectBuilder().add("level", c.level()).add("issue", row(c.issue()))));
 		b.add("children", children);

@@ -72,16 +72,33 @@ public final class AttachmentService {
 	private final SettingsRepository settings;
 	private final AttachmentStorage storage;
 	private final Clock clock;
+	private final Thumbnails thumbnails;
 
 	public AttachmentService(Database db, SettingsRepository settings, AttachmentStorage storage, Clock clock) {
+		this(db, settings, storage, clock, defaultThumbnailDir());
+	}
+
+	/** With the directory of the thumbnail cache (Redmine's {@code tmp/thumbnails}). */
+	public AttachmentService(Database db, SettingsRepository settings, AttachmentStorage storage, Clock clock, java.nio.file.Path thumbnailDir) {
 		this.db = Objects.requireNonNull(db, "db");
 		this.settings = Objects.requireNonNull(settings, "settings");
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.clock = Objects.requireNonNull(clock, "clock");
+		this.thumbnails = new Thumbnails(settings, storage, thumbnailDir);
+	}
+
+	/** The default thumbnail cache: {@code ttkt-thumbnails} in the temporary directory. */
+	public static java.nio.file.Path defaultThumbnailDir() {
+		return java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "ttkt-thumbnails");
 	}
 
 	public AttachmentStorage storage() {
 		return storage;
+	}
+
+	/** Thumbnails of image attachments (T-211). */
+	public Thumbnails thumbnails() {
+		return thumbnails;
 	}
 
 	// ---- upload --------------------------------------------------------------------------------
@@ -278,11 +295,12 @@ public final class AttachmentService {
 		deleteFileIfUnused(a);
 	}
 
-	/** delete_from_disk: the file goes when no other row uses it. */
+	/** delete_from_disk: the file (and its thumbnails) goes when no other row uses it. */
 	public void deleteFileIfUnused(Attachment a) {
 		if (db.queryOne(PreparedSql.of("select count(*) from attachments where disk_filename = ?", a.diskFilename()), r -> r.getLong(1))
 				.orElse(0L) == 0) {
 			deleteQuietly(a.diskDirectory(), a.diskFilename());
+			thumbnails.delete(a);
 		}
 	}
 

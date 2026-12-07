@@ -49,8 +49,10 @@ public final class AppContext implements AutoCloseable {
 		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa);
 		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
+		// thumbnails are cached in thumbnail.path (TTKT_THUMBNAIL_PATH), as Redmine's tmp/thumbnails
 		this.attachments = new org.tamacat.tickets.attachment.AttachmentService(redmine.database(), settings,
-				org.tamacat.tickets.storage.AttachmentStorageProvider.load(config), clock);
+				org.tamacat.tickets.storage.AttachmentStorageProvider.load(config), clock, java.nio.file.Path.of(config.get("thumbnail.path",
+						org.tamacat.tickets.attachment.AttachmentService.defaultThumbnailDir().toString())));
 	}
 
 	public static AppContext of(ServletContext sc) {

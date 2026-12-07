@@ -9,12 +9,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.tamacat.tickets.attachment.AttachmentPreviewService;
 import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
@@ -22,10 +25,10 @@ import org.tamacat.tickets.web.AppContext;
 import org.tamacat.tickets.web.WebSession;
 
 /**
- * Attachment downloads at Redmine's URLs (T-108), so links in issue texts keep working:
- * {@code /attachments/download/{id}[/{filename}]} sends the file;
- * {@code /attachments/{id}[/{filename}]} (Redmine's preview page) sends it too for now.
- * Only a PDF is sent inline (Redmine's {@code disposition}); the ETag is the digest.
+ * Attachments at Redmine's URLs, so links in issue texts keep working:
+ * {@code /attachments/download/{id}[/{filename}]} sends the file (T-108; only a PDF inline, as
+ * Redmine's {@code disposition}; the ETag is the digest), {@code /attachments/{id}[/{filename}]}
+ * is the preview page and {@code /attachments/thumbnail/{id}[/{size}]} the thumbnail (T-211).
  */
 @WebServlet(urlPatterns = { "/attachments/*" })
 public class AttachmentServlet extends HttpServlet {
@@ -36,17 +39,23 @@ public class AttachmentServlet extends HttpServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		String info = req.getPathInfo() == null ? "" : req.getPathInfo();
 		String[] seg = info.replaceFirst("^/", "").split("/");
-		// /attachments/thumbnail/{id}[/{size}] ({{thumbnail}}): the image itself until thumbnails are made (T-211)
 		boolean thumbnail = seg.length > 1 && seg[0].equals("thumbnail");
-		String idPart = seg.length > 1 && (seg[0].equals("download") || thumbnail) ? seg[1] : seg[0];
-		if (!idPart.matches("\\d{1,18}")) {
+		boolean download = seg.length > 1 && seg[0].equals("download");
+		String idPart = download || thumbnail ? seg[1] : seg[0];
+		// Redmine's routes: thumbnail/{id}(/{size}) where size is \d*|full
+		if (!idPart.matches("\\d{1,18}") || (thumbnail && (seg.length > 3 || (seg.length == 3 && !seg[2].matches("\\d*|full"))))) {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
 		}
 		AppContext app = AppContext.of(getServletContext());
+		long id = Long.parseLong(idPart);
+		if (!download && !thumbnail) {
+			preview(req, res, app, id);
+			return;
+		}
 		AttachmentService.Download d;
 		try {
-			d = app.attachments().download(Long.parseLong(idPart), WebSession.currentUser(req));
+			d = app.attachments().download(id, WebSession.currentUser(req));
 		} catch (NotFoundException e) {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
@@ -54,9 +63,9 @@ public class AttachmentServlet extends HttpServlet {
 			res.sendError(HttpServletResponse.SC_FORBIDDEN);
 			return;
 		}
-		if (thumbnail && !d.contentType().startsWith("image/")) {
+		if (thumbnail) {
 			d.content().close();
-			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			thumbnail(req, res, app, d.attachment(), seg.length == 3 ? seg[2] : null);
 			return;
 		}
 		try (InputStream in = d.content()) {
@@ -70,13 +79,62 @@ public class AttachmentServlet extends HttpServlet {
 			res.setContentType(d.contentType());
 			res.setContentLengthLong(d.attachment().filesize());
 			res.setHeader("X-Content-Type-Options", "nosniff");
-			String name = d.attachment().filename();
-			String ascii = name.replaceAll("[^\\x20-\\x7e]|[\"\\\\]", "_");
-			res.setHeader("Content-Disposition", (d.inline() ? "inline" : "attachment") + "; filename=\"" + ascii + "\"; filename*=UTF-8''"
-					+ URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"));
+			res.setHeader("Content-Disposition", disposition(d.inline() ? "inline" : "attachment", d.attachment().filename()));
 			try (OutputStream out = res.getOutputStream()) {
 				in.transferTo(out);
 			}
+		}
+	}
+
+	private static String disposition(String type, String name) {
+		String ascii = name.replaceAll("[^\\x20-\\x7e]|[\"\\\\]", "_");
+		return type + "; filename=\"" + ascii + "\"; filename*=UTF-8''" + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20");
+	}
+
+	/** The preview page: 404 / 403 as Redmine's show, else the page shell titled with the file name. */
+	private void preview(HttpServletRequest req, HttpServletResponse res, AppContext app, long id) throws IOException {
+		String title;
+		try {
+			title = new AttachmentPreviewService(app.db(), app.settings(), app.attachments()).preview(id, WebSession.currentUser(req))
+					.attachment().filename();
+		} catch (NotFoundException e) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			return;
+		} catch (ForbiddenException e) {
+			res.sendError(HttpServletResponse.SC_FORBIDDEN);
+			return;
+		}
+		try {
+			PageServlet.render(req, res, getServletContext(), "/attachments/*", title);
+		} catch (ServletException e) {
+			throw new IOException(e);
+		}
+	}
+
+	/**
+	 * AttachmentsController#thumbnail: 404 when no thumbnail can be made; sent as an attachment
+	 * with the file's name, like Redmine (an {@code <img>} shows it all the same).
+	 */
+	private static void thumbnail(HttpServletRequest req, HttpServletResponse res, AppContext app, AttachmentService.Attachment a, String size)
+			throws IOException {
+		var t = app.attachments().thumbnails().thumbnail(a, size);
+		if (t.isEmpty()) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			return;
+		}
+		String etag = "\"" + t.get().file().getFileName() + "\"";
+		res.setHeader("ETag", etag);
+		res.setHeader("Cache-Control", "private");
+		if (etag.equals(req.getHeader("If-None-Match"))) {
+			res.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+			return;
+		}
+		res.setContentType(t.get().contentType());
+		res.setContentLengthLong(Files.size(t.get().file()));
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.setHeader("Content-Disposition", disposition("attachment", a.filename()));
+		try (OutputStream out = res.getOutputStream()) {
+			Files.copy(t.get().file(), out);
 		}
 	}
 }

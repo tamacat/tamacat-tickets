@@ -63,21 +63,52 @@ public final class TextFormatter {
 
 	private final Database db;
 	private final SettingsRepository settings;
+	private final String formatting;
 
 	public TextFormatter(Database db, SettingsRepository settings) {
+		this(db, settings, null);
+	}
+
+	private TextFormatter(Database db, SettingsRepository settings, String formatting) {
 		this.db = Objects.requireNonNull(db, "db");
 		this.settings = Objects.requireNonNull(settings, "settings");
+		this.formatting = formatting;
+	}
+
+	/** A formatter with a fixed formatting instead of the setting (a Markdown attachment is always "common_mark"). */
+	public TextFormatter withFormatting(String f) {
+		return new TextFormatter(db, settings, f);
 	}
 
 	/** The {@code text_formatting} setting: "common_mark" (default), "textile" or "" (none). */
 	public String formatting() {
-		String f = settings.raw("text_formatting").map(String::strip).orElse("common_mark");
+		String f = formatting != null ? formatting : settings.raw("text_formatting").map(String::strip).orElse("common_mark");
 		return f.equals("markdown") ? "common_mark" : f; // Redmine 6 dropped the Redcarpet formatter
 	}
 
 	/** The HTML of a text (an issue description, notes) for a viewer; empty for a blank text. */
 	public String toHtml(String text, FormatContext ctx) {
 		return render(text, ctx, new Macros.State(), true);
+	}
+
+	/**
+	 * Redmine::WikiFormatting.to_html(formatting, text): the formatting alone, without Redmine's
+	 * links, macros or heading anchors, as the preview page shows a Markdown or Textile attachment
+	 * (T-211). {@code ctx} should have no attachments.
+	 */
+	public String markupOnly(String formatting, String text, FormatContext ctx) {
+		if (text == null || text.isBlank()) {
+			return "";
+		}
+		Element body;
+		if ("common_mark".equals(formatting)) {
+			body = markdown(text);
+			HtmlSanitizer.sanitize(body);
+			scrub(body, ctx);
+		} else {
+			body = plain(text);
+		}
+		return body.html();
 	}
 
 	/**

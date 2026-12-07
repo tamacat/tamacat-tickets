@@ -450,6 +450,15 @@ public interface AttachmentStorage {
 - 画面：チケット一覧と作業時間の一覧に「CSV」ボタンと Redmine と同じ出力設定のダイアログ。作業時間のレポートの CSV と PDF は対象外。
 - 比較（CsvExportCompatTest）：チケット（既定・選択・すべての列、ja / en、UTF-8 / CP932 / ISO-8859-1、"," / ";"、日付と時刻の設定）と作業時間の 12 通りで、Redmine 7.0.3 の出力とバイト単位で一致。
 
+### 5.18 サムネイルと添付のプレビュー（T-211）
+`org.tamacat.tickets.attachment.Thumbnails` / `AttachmentKinds` / `AttachmentPreviewService`、`GET /attachments/thumbnail/{id}[/{size}]`、`GET /attachments/{id}[/{filename}]`（プレビュー画面）、`GET /api/attachments/{id}`。
+- サムネイルは Redmine の `Attachment#thumbnail` と同じ規則：対象は画像のファイル名（avif / bmp / gif / jpg / jpe / jpeg / png / webp）、大きさは 50px 単位に切り上げて最大 800、指定がなければ設定 `thumbnails_size`（既定 100）。縮小だけで拡大はせず（`-thumbnail NxN>`）、JPEG は EXIF の向きに回し（`-auto-orient`）、形式は元のまま。内容が許可された画像でなければ 404。キャッシュは `{digest}_{filesize}_{size}.thumb`（置き場所は `TTKT_THUMBNAIL_PATH`、既定は一時ディレクトリの `ttkt-thumbnails`）で、ファイルを消すときに一緒に消す。型は添付の型（画像でなければ image/png）、`Content-Disposition: attachment`（Redmine と同じ）。
+- 作るのは ImageMagick ではなく Java の ImageIO：PNG・JPEG・GIF（先頭のコマのみ）・BMP。ImageIO で読めない WebP と AVIF は元の画像をそのまま返し（ブラウザが縮める）、PDF のサムネイル（Redmine は Ghostscript があれば作る）は作らない。
+- 一覧：チケットの添付・履歴で追加されたファイル（`Journal#attachments`）・Wiki の添付に、`thumbnails_enabled`（既定オン）のときサムネイル（2 倍の大きさで取得し `thumbnails_size` で表示）を出す。ファイル名はプレビュー画面へ、ダウンロードはアイコンから。
+- プレビュー画面は `AttachmentsController#show` と同じ順で表示を選ぶ：差分（.patch / .diff。インラインと横並び、`?type=sbs`）→ 画像（SVG 含む）→ PDF（埋め込みと全画面リンク）→ テキスト（MIME の text/* か Rouge がファイル名で言語を判定できるもの。`file_max_size_displayed` KB まで。行番号付き、Markdown / Textile は書式を適用）→ 動画・音声 → 「プレビューできません」とダウンロード。テキストは `repositories_encodings` で UTF-8 に変換（`Redmine::CodesetUtil.to_utf8_by_setting`）。容器（チケット・Wiki ページ）へのリンクと、同じ容器の添付（作成日時・ID 順）の前後への移動を出す。MIME の表と Rouge のファイル名パターンは Redmine 7.0.3 から取り出したもの（`mime-types.txt` / `rouge-filenames.txt`）。
+- 対象外：シンタックスハイライト（他の書式と同じく行わない）、差分表示の種類を個人設定に保存すること、Markdownizer（pandoc による他形式の変換。Redmine 側も pandoc がなければ使わない）。
+- 比較（AttachmentPreviewCompatTest）：サムネイル 31 通り（大きさの指定 13 通り、縦長・横長・極端な比率・小さい画像、JPEG・GIF・BMP、EXIF の向き 1〜8、拡張子と内容の不一致、画像でない内容、設定 `thumbnails_size`）でファイル名・型・形式・幅と高さ・四隅の色が ImageMagick と一致。ファイル名 70 種の表示の種類とサムネイル対象、文字コードの変換 20 通り、プレビュー（表示・容器・添付の並び・作成者・本文、見えない・存在しない場合）が Redmine 7.0.3 と一致。
+
 ---
 
 ## 6. セキュリティ

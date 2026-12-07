@@ -4,72 +4,39 @@
  */
 package org.tamacat.tickets.attachment;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Redmine::MimeType.of: Redmine's own table first, then common types (Redmine asks MiniMime;
- * the most frequent ones are listed here).
+ * Redmine::MimeType.of: Redmine's own table, then MiniMime. Both are in {@code mime-types.txt},
+ * taken from Redmine 7.0.3 itself (one "extension type" per line).
  */
 public final class MimeTypes {
 
-	private static final Map<String, String> EXTENSIONS = new HashMap<>();
+	private static final Map<String, String> EXTENSIONS = load();
 
-	private static void add(String type, String exts) {
-		for (String e : exts.split(",")) {
-			EXTENSIONS.putIfAbsent(e.strip(), type);
+	private static Map<String, String> load() {
+		Map<String, String> map = new HashMap<>();
+		try (InputStream in = MimeTypes.class.getResourceAsStream("mime-types.txt");
+				BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+			for (String line; (line = r.readLine()) != null;) {
+				if (line.isBlank() || line.startsWith("#")) {
+					continue;
+				}
+				int sp = line.indexOf(' ');
+				map.put(line.substring(0, sp), line.substring(sp + 1).strip());
+			}
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
 		}
-	}
-
-	static {
-		// Redmine::MimeType::MIME_TYPES
-		add("text/plain", "txt,tpl,properties,patch,diff,ini,readme,install,upgrade,sql");
-		add("text/css", "css");
-		add("text/html", "html,htm,xhtml");
-		add("text/jsp", "jsp");
-		add("text/x-c", "c,cpp,cc,h,hh");
-		add("text/x-csharp", "cs");
-		add("text/x-java", "java");
-		add("text/x-html-template", "rhtml");
-		add("text/x-perl", "pl,pm");
-		add("text/x-php", "php,php3,php4,php5");
-		add("text/x-python", "py");
-		add("text/x-ruby", "rb,rbw,ruby,rake,erb");
-		add("text/x-csh", "csh");
-		add("text/x-sh", "sh");
-		add("text/x-textile", "textile");
-		add("text/xml", "xml,xsd,mxml");
-		add("text/yaml", "yml,yaml");
-		add("text/csv", "csv");
-		add("text/x-po", "po");
-		add("image/avif", "avif");
-		add("image/gif", "gif");
-		add("image/jpeg", "jpg,jpeg,jpe");
-		add("image/png", "png");
-		add("image/tiff", "tiff,tif");
-		add("image/webp", "webp");
-		add("image/x-ms-bmp", "bmp");
-		add("application/illustrator", "ai");
-		add("application/javascript", "js");
-		add("application/pdf", "pdf");
-		add("video/mp4", "mp4");
-		add("video/webm", "webm");
-		// MiniMime (common ones)
-		add("text/markdown", "md,markdown");
-		add("application/json", "json");
-		add("application/zip", "zip");
-		add("application/gzip", "gz");
-		add("application/x-tar", "tar");
-		add("application/msword", "doc");
-		add("application/vnd.ms-excel", "xls");
-		add("application/vnd.ms-powerpoint", "ppt");
-		add("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx");
-		add("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx");
-		add("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx");
-		add("image/svg+xml", "svg");
-		add("audio/mpeg", "mp3");
-		add("audio/wav", "wav");
+		return Map.copyOf(map);
 	}
 
 	private MimeTypes() {
@@ -82,5 +49,11 @@ public final class MimeTypes {
 			return null;
 		}
 		return EXTENSIONS.get(ext.substring(1).toLowerCase(Locale.ROOT));
+	}
+
+	/** Redmine::MimeType.is_type?: the main type ("text", "image", ...) of the name's type. */
+	public static boolean isType(String type, String name) {
+		String t = of(name);
+		return t != null && t.substring(0, t.indexOf('/') < 0 ? t.length() : t.indexOf('/')).equals(type);
 	}
 }

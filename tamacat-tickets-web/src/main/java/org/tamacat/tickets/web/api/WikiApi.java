@@ -195,6 +195,7 @@ public class WikiApi extends ApiServlet {
 			ApiSupport.addNullable(o, "description", a.description());
 			ApiSupport.addNullable(o, "author", authors.get(a.authorId()));
 			ApiSupport.addInstant(o, "createdOn", a.createdOn());
+			o.add("thumbnail", org.tamacat.tickets.attachment.Thumbnails.thumbnailable(a.filename()));
 			atts.add(o);
 		});
 		JsonArrayBuilder children = Json.createArrayBuilder();
@@ -202,7 +203,7 @@ public class WikiApi extends ApiServlet {
 				.add("prettyTitle", ch.prettyTitle())));
 		ApiSupport.ok(res, b.add("newPage", false).add("redirected", found.get().redirected()).add("page", pageJson(page, titles))
 				.add("ancestors", anc).add("children", children).add("content", ver).add("text", v.text()).add("html", html)
-				.add("attachments", atts).add("rights", rights(c, page)).add("isStartPage", page.title().equals(c.wiki().startPage()))
+				.add("attachments", atts).add("thumbnails", ApiSupport.thumbnails(app().attachments().thumbnails())).add("rights", rights(c, page)).add("isStartPage", page.title().equals(c.wiki().startPage()))
 				.add("parentCandidates", parentCandidates(c, page)).add("wikis", moveTargets(c)).build());
 	}
 

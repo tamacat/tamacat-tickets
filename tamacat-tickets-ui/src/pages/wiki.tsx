@@ -20,6 +20,7 @@ import Table from '@cloudscape-design/components/table';
 import Tabs from '@cloudscape-design/components/tabs';
 
 import { api, ApiError, errorText, fieldError, uploadFile } from '../lib/api';
+import { attachmentPath, downloadPath, Thumbnails, type ThumbnailSettings } from '../lib/attachments';
 import { boot, t, url } from '../lib/boot';
 import { formatTime } from '../lib/issues';
 import { mount } from '../lib/mount';
@@ -69,6 +70,7 @@ interface Attachment {
   description: string | null;
   author: string | null;
   createdOn: string | null;
+  thumbnail?: boolean;
 }
 
 interface PageData {
@@ -90,6 +92,7 @@ interface PageData {
   text: string;
   html?: string;
   attachments?: Attachment[];
+  thumbnails?: ThumbnailSettings;
   rights: Rights;
   isStartPage?: boolean;
   parentCandidates: Candidate[];
@@ -300,14 +303,16 @@ function ShowPage({ title }: { title: string }) {
                 ) : (
                   (data.attachments ?? []).map((a) => (
                     <Box key={a.id}>
-                      <Link href={url(`/attachments/download/${a.id}/${encodeURIComponent(a.filename)}`)}>{a.filename}</Link>
+                      <Link href={attachmentPath(a)}>{a.filename}</Link>
                       {a.description ? ` - ${a.description}` : ''} ({size(a.filesize)}) {a.author ?? ''}, {formatTime(a.createdOn)}{' '}
+                      <Button variant="inline-icon" iconName="download" ariaLabel={t('attachment.download')} href={downloadPath(a)} />
                       {r.deleteAttachments && (
                         <Button variant="inline-icon" iconName="remove" ariaLabel={t('attachment.delete')} onClick={() => deleteFile(a)} />
                       )}
                     </Box>
                   ))
                 )}
+                <Thumbnails attachments={data.attachments ?? []} settings={data.thumbnails} />
                 {c.current && r.edit && (
                   <SpaceBetween direction="horizontal" size="s" alignItems="end">
                     <FileUpload
