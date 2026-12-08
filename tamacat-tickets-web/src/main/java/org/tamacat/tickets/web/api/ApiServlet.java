@@ -96,4 +96,25 @@ public abstract class ApiServlet extends HttpServlet {
 			throw new NotFoundException("bad id");
 		}
 	}
+
+	/**
+	 * Redmine's sudo mode: the password entered in the last 15 minutes (signing in counts), else
+	 * {@code password}; without it 403 {@code error.sudoRequired} is written and false returned.
+	 */
+	protected boolean sudo(HttpServletRequest req, HttpServletResponse res, UserAccount user, String password) throws IOException {
+		java.time.Instant now = app().clock().instant();
+		if (password != null && !password.isEmpty()) {
+			if (!app().passwords().verify(user.id(), password)) {
+				throw ValidationException.of("password", "error.password.wrong");
+			}
+			WebSession.sudo(req, now);
+			return true;
+		}
+		if (WebSession.sudoActive(req, now)) {
+			WebSession.sudo(req, now); // used: the time moves on
+			return true;
+		}
+		ApiSupport.error(res, HttpServletResponse.SC_FORBIDDEN, "error.sudoRequired");
+		return false;
+	}
 }

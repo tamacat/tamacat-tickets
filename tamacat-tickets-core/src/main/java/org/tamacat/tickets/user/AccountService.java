@@ -208,19 +208,48 @@ public final class AccountService {
 		});
 	}
 
+	/**
+	 * A new user's preferences (UsersController#create): the defaults, then the form's values,
+	 * saved with the user.
+	 */
+	public void createPreferences(SqlOperations tx, long userId, Map<String, Object> pref) {
+		Map<Object, Object> others = new LinkedHashMap<>();
+		others.put(RubySymbol.of("no_self_notified"), settings.raw("default_users_no_self_notified").orElse("1"));
+		others.put(RubySymbol.of("auto_watch_on"),
+				new ArrayList<>(settings.getStringList("default_users_auto_watch_on", AUTO_WATCH_ON.subList(0, 2))));
+		Object[] hz = { settings.raw("default_users_hide_mail").map(v -> v.strip().equals("1") || v.strip().equals("true")).orElse(true),
+				settings.raw("default_users_time_zone").orElse("") };
+		applyPrefs(others, hz, pref == null ? Map.of() : pref);
+		clearUnusedBlockSettings(others);
+		tx.insertAndGetKey(PreparedSql.of("insert into user_preferences (user_id, others, hide_mail, time_zone) values (?, ?, ?, ?)", userId,
+				RubyYaml.dump(others), hz[0], nullable((String) hz[1])));
+	}
+
 	/** UserPreference safe attributes, then save (with the my page layout set when missing). */
-	private void savePrefs(SqlOperations tx, long userId, Map<String, Object> pref) {
+	public void savePrefs(SqlOperations tx, long userId, Map<String, Object> pref) {
 		Prefs p = prefs(tx, userId);
 		if (p.id == null) {
 			p = createPreferences(tx, userId);
 		}
 		Map<Object, Object> others = new LinkedHashMap<>(p.others);
-		boolean hideMail = p.hideMail;
-		String timeZone = p.timeZone;
+		Object[] hz = { p.hideMail, p.timeZone };
+		applyPrefs(others, hz, pref);
+		boolean hideMail = (Boolean) hz[0];
+		String timeZone = (String) hz[1];
+		clearUnusedBlockSettings(others);
+		String yaml = RubyYaml.dump(others);
+		if (!Objects.equals(yaml, p.raw) || hideMail != p.hideMail || !Objects.equals(timeZone, p.timeZone)) {
+			tx.update(PreparedSql.of("update user_preferences set others = ?, hide_mail = ?, time_zone = ? where id = ?", yaml, hideMail,
+					nullable(timeZone), p.id));
+		}
+	}
+
+	/** The form's preferences into {@code others}; {@code hz} is {hide_mail, time_zone}. */
+	private static void applyPrefs(Map<Object, Object> others, Object[] hz, Map<String, Object> pref) {
 		for (var e : pref.entrySet()) {
 			switch (e.getKey()) {
-			case "hide_mail" -> hideMail = bool(e.getValue());
-			case "time_zone" -> timeZone = str(e.getValue());
+			case "hide_mail" -> hz[0] = bool(e.getValue());
+			case "time_zone" -> hz[1] = str(e.getValue());
 			case "comments_sorting", "no_self_notified", "warn_on_leaving_unsaved", "notify_about_high_priority_issues", "textarea_font",
 					"history_default_tab", "default_issue_query", "default_project_query" -> others.put(RubySymbol.of(e.getKey()),
 							str(e.getValue()));
@@ -236,12 +265,6 @@ public final class AccountService {
 				// not a preference of the form
 			}
 			}
-		}
-		clearUnusedBlockSettings(others);
-		String yaml = RubyYaml.dump(others);
-		if (!Objects.equals(yaml, p.raw) || hideMail != p.hideMail || !Objects.equals(timeZone, p.timeZone)) {
-			tx.update(PreparedSql.of("update user_preferences set others = ?, hide_mail = ?, time_zone = ? where id = ?", yaml, hideMail,
-					nullable(timeZone), p.id));
 		}
 	}
 
@@ -341,7 +364,7 @@ public final class AccountService {
 	// ---- helpers ------------------------------------------------------------------------------
 
 	/** EmailAddress normalizes: stripped, the domain in Punycode. */
-	static String normalizeMail(String address) {
+	public static String normalizeMail(String address) {
 		if (address == null) {
 			return null;
 		}
@@ -355,6 +378,30 @@ public final class AccountService {
 			}
 		}
 		return a;
+	}
+
+	/**
+	 * EmailAddress validations of a (normalized) address: a message key or null. {@code checkTaken}
+	 * when the address changed; {@code exceptId} is the address row itself.
+	 */
+	public String mailError(SqlOperations q, String mail, boolean checkTaken, Long exceptId) {
+		if (mail == null || mail.isEmpty()) {
+			return "error.blank";
+		}
+		if (!MAIL.matcher(mail).matches()) {
+			return "error.invalid";
+		}
+		if (mail.length() > 254) {
+			return "error.tooLong";
+		}
+		if (checkTaken && q.queryOne(PreparedSql.of("select count(*) from email_addresses where lower(address) = lower(?)"
+				+ (exceptId == null ? "" : " and id <> " + exceptId.longValue()), mail), r -> r.getLong(1)).orElse(0L) > 0) {
+			return "error.taken";
+		}
+		if (!validDomain(mail)) {
+			return "error.mail.domain";
+		}
+		return null;
 	}
 
 	/** EmailAddress.valid_domain?: not denied, and allowed when a list is set. */

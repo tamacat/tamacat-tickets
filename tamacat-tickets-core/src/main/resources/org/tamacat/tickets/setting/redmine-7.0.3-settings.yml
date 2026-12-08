@@ -1,0 +1,346 @@
+# Redmine 7.0.3 Setting.available_settings (config/settings.yml): default, serialized, format, security_notifications
+---
+app_title:
+  default: Redmine
+welcome_text:
+  default: |-
+    Welcome to Redmine, an open-source, flexible project management software.
+
+    Note: You can modify this message in the "Welcome text" setting (Administration > Settings > General).
+login_required:
+  default: 0
+  security_notifications: true
+self_registration:
+  default: '2'
+  security_notifications: true
+show_custom_fields_on_registration:
+  default: 1
+lost_password:
+  default: 1
+  security_notifications: true
+twofa:
+  default: 1
+  security_notifications: true
+unsubscribe:
+  default: 1
+password_required_char_classes:
+  default: []
+  serialized: true
+  security_notifications: true
+password_min_length:
+  default: 8
+  format: int
+  security_notifications: true
+password_max_age:
+  default: 0
+  format: int
+  security_notifications: true
+max_additional_emails:
+  default: 5
+  format: int
+email_domains_allowed:
+  default:
+email_domains_denied:
+  default:
+session_lifetime:
+  default: 0
+  format: int
+  security_notifications: true
+session_timeout:
+  default: 0
+  format: int
+  security_notifications: true
+attachment_max_size:
+  default: 5120
+  format: int
+bulk_download_max_size:
+  default: 102400
+  format: int
+attachment_extensions_allowed:
+  default:
+attachment_extensions_denied:
+  default:
+issues_export_limit:
+  default: 500
+  format: int
+activity_days_default:
+  default: 10
+  format: int
+per_page_options:
+  default: '25,50,100'
+search_results_per_page:
+  default: 10
+mail_from:
+  default: redmine@example.net
+plain_text_mail:
+  default: 0
+text_formatting:
+  default: common_mark
+cache_formatted_text:
+  default: 0
+wiki_compression:
+  default: ''
+default_language:
+  default: en
+force_default_language_for_anonymous:
+  default: 0
+force_default_language_for_loggedin:
+  default: 0
+host_name:
+  default: localhost:3000
+protocol:
+  default: http
+  security_notifications: true
+feeds_limit:
+  default: 15
+  format: int
+gantt_items_limit:
+  default: 500
+  format: int
+gantt_months_limit:
+  default: 24
+  format: int
+default_issue_query:
+  default: ''
+file_max_size_displayed:
+  default: 512
+  format: int
+diff_max_lines_displayed:
+  default: 1500
+  format: int
+enabled_scm:
+  default:
+  - Subversion
+  - Mercurial
+  - Cvs
+  - Bazaar
+  - Git
+  serialized: true
+  security_notifications: true
+autofetch_changesets:
+  default: 1
+sys_api_enabled:
+  default: 0
+  security_notifications: true
+sys_api_key:
+  default: ''
+  security_notifications: true
+commit_cross_project_ref:
+  default: 0
+commit_ref_keywords:
+  default: refs,references,IssueID
+commit_update_keywords:
+  default: []
+  serialized: true
+commit_logtime_enabled:
+  default: 0
+commit_logtime_activity_id:
+  default: 0
+  format: int
+autologin:
+  default: 0
+  format: int
+date_format:
+  default: ''
+time_format:
+  default: ''
+timespan_format:
+  default: minutes
+user_format:
+  default: :firstname_lastname
+  format: symbol
+cross_project_issue_relations:
+  default: 0
+cross_project_subtasks:
+  default: tree
+parent_issue_dates:
+  default: derived
+parent_issue_priority:
+  default: derived
+parent_issue_done_ratio:
+  default: derived
+link_copied_issue:
+  default: ask
+copy_attachments_on_issue_copy:
+  default: ask
+close_duplicate_issues:
+  default: 1
+issue_group_assignment:
+  default: 0
+assignee_dropdown_display_format:
+  default: users_then_groups
+default_issue_start_date_to_creation_date:
+  default: 0
+default_issue_due_date_offset:
+  default: ''
+notified_events:
+  default:
+  - issue_added
+  - issue_updated
+  serialized: true
+mail_handler_body_delimiters:
+  default: ''
+mail_handler_enable_regex_delimiters:
+  default: 0
+mail_handler_enable_regex_excluded_filenames:
+  default: 0
+mail_handler_excluded_filenames:
+  default: ''
+mail_handler_api_enabled:
+  default: 0
+  security_notifications: true
+mail_handler_api_key:
+  default:
+  security_notifications: true
+mail_handler_preferred_body_part:
+  default: plain
+issue_list_default_columns:
+  default:
+  - tracker
+  - status
+  - priority
+  - subject
+  - assigned_to
+  - updated_on
+  serialized: true
+issue_list_default_totals:
+  default: []
+  serialized: true
+related_issues_default_columns:
+  default:
+  - status
+  - assigned_to
+  - start_date
+  - due_date
+  - done_ratio
+  serialized: true
+display_related_issues_table_headers:
+  default: 0
+display_subprojects_issues:
+  default: 1
+time_entry_list_defaults:
+  default:
+    column_names:
+    - spent_on
+    - user
+    - activity
+    - issue
+    - comments
+    - hours
+    totalable_names:
+    - hours
+  serialized: true
+project_list_display_type:
+  default: board
+project_list_defaults:
+  default:
+    column_names:
+    - name
+    - identifier
+    - short_description
+  serialized: true
+default_project_query:
+  default: ''
+issue_done_ratio:
+  default: issue_field
+issue_done_ratio_interval:
+  default: 10
+  format: int
+default_projects_public:
+  default: 1
+default_projects_modules:
+  default:
+  - issue_tracking
+  - time_tracking
+  - news
+  - documents
+  - files
+  - wiki
+  - repository
+  - boards
+  - calendar
+  - gantt
+  serialized: true
+default_projects_tracker_ids:
+  default:
+  serialized: true
+new_project_user_role_id:
+  default: ''
+  format: int
+sequential_project_identifiers:
+  default: 0
+default_users_hide_mail:
+  default: 1
+default_users_no_self_notified:
+  default: 1
+default_users_time_zone:
+  default: ''
+default_users_auto_watch_on:
+  default:
+  - issue_created
+  - issue_contributed_to
+  serialized: true
+repositories_encodings:
+  default: ''
+commit_logs_encoding:
+  default: UTF-8
+commit_logs_formatting:
+  default: 1
+repository_log_display_limit:
+  default: 100
+  format: int
+ui_theme:
+  default: ''
+emails_footer:
+  default: |-
+    You have received this notification because you have either subscribed to it, or are involved in it.
+    To change your notification preferences, please click here: http://hostname/my/account
+gravatar_enabled:
+  default: 0
+gravatar_default:
+  default: identicon
+start_of_week:
+  default: ''
+rest_api_enabled:
+  default: 0
+  security_notifications: true
+jsonp_enabled:
+  default: 0
+  security_notifications: true
+webhooks_enabled:
+  default: 0
+  security_notifications: true
+default_notification_option:
+  default: only_assigned
+emails_header:
+  default: ''
+thumbnails_enabled:
+  default: 1
+thumbnails_size:
+  default: 100
+  format: int
+non_working_week_days:
+  default:
+  - '6'
+  - '7'
+  serialized: true
+new_item_menu_tab:
+  default: 2
+timelog_required_fields:
+  default: []
+  serialized: true
+timelog_accept_0_hours:
+  default: 1
+timelog_max_hours_per_day:
+  default: 999
+  format: int
+timelog_accept_future_dates:
+  default: 1
+timelog_accept_closed_issues:
+  default: 1
+show_status_changes_in_mail_subject:
+  default: 1
+wiki_tablesort_enabled:
+  default: 0
+reactions_enabled:
+  default: 1

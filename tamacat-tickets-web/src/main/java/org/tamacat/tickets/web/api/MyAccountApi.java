@@ -5,7 +5,6 @@
 package org.tamacat.tickets.web.api;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,21 +111,7 @@ public class MyAccountApi extends ApiServlet {
 
 	/** require_sudo_mode: active, or the password given now; 403 error.sudoRequired otherwise. */
 	private boolean sudo(HttpServletRequest req, HttpServletResponse res, UserAccount user, JsonObject body) throws IOException {
-		Instant now = app().clock().instant();
-		String password = body.containsKey("password") && !body.isNull("password") ? body.getString("password") : null;
-		if (password != null && !password.isEmpty()) {
-			if (!app().passwords().verify(user.id(), password)) {
-				throw ValidationException.of("password", "error.password.wrong");
-			}
-			WebSession.sudo(req, now);
-			return true;
-		}
-		if (WebSession.sudoActive(req, now)) {
-			WebSession.sudo(req, now); // used: the time moves on
-			return true;
-		}
-		ApiSupport.error(res, HttpServletResponse.SC_FORBIDDEN, "error.sudoRequired");
-		return false;
+		return sudo(req, res, user, body.containsKey("password") && !body.isNull("password") ? body.getString("password") : null);
 	}
 
 	private static Map<String, Object> filter(Map<String, Object> in, List<String> keys) {

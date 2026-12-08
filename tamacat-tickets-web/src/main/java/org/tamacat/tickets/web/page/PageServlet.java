@@ -29,7 +29,9 @@ import org.tamacat.tickets.web.WebSession;
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
-		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search" })
+		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/users", "/users/*",
+		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
+		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -37,6 +39,10 @@ public class PageServlet extends HttpServlet {
 	/** bundle name, title key */
 	private record PageDef(String bundle, String titleKey) {
 	}
+
+	/** The administration pages (T-301): one bundle routing by path, administrators only. */
+	private static final java.util.Set<String> ADMIN_PATHS = java.util.Set.of("/admin", "/users", "/groups", "/roles", "/trackers",
+			"/issue_statuses", "/workflows", "/custom_fields", "/enumerations", "/settings");
 
 	private static final Map<String, PageDef> PAGES = Map.ofEntries(
 			Map.entry("", new PageDef("home", "nav.home")),
@@ -55,13 +61,27 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
 			Map.entry("/search", new PageDef("search", "search.title")),
-			Map.entry("/attachments/*", new PageDef("attachment", "attachment.title")));
+			Map.entry("/attachments/*", new PageDef("attachment", "attachment.title")),
+			Map.entry("/admin", new PageDef("admin", "admin.title")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		String path = req.getServletPath();
 		String info = req.getPathInfo();
 		String pageTitle = null;
+		if (ADMIN_PATHS.contains(path)) {
+			UserAccount u = WebSession.currentUser(req);
+			if (u == null || !u.admin()) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			if (info != null && !info.matches("(/[A-Za-z0-9_]{1,40}){1,3}")) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			render(req, res, getServletContext(), "/admin", null);
+			return;
+		}
 		if (path.equals("/projects") && info != null && !info.equals("/")) {
 			// /projects/{identifier}: the overview of a project the user may see (P1 adds the pages under it)
 			String[] seg = info.substring(1).split("/");

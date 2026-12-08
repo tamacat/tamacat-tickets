@@ -719,76 +719,23 @@ public final class ProjectSettingsService {
 	}
 
 	private static long insertMember(SqlOperations tx, long projectId, long userId, Instant now) {
-		return tx.insertAndGetKey(PreparedSql.of("insert into members (user_id, project_id, created_on, mail_notification) values (?, ?, ?, ?)",
-				userId, projectId, now, false));
+		return Memberships.insertMember(tx, projectId, userId, now);
 	}
 
-	/** Creates a member role and runs its {@code after_create} callbacks. */
 	private void createMemberRole(SqlOperations tx, long memberId, long roleId, Long inheritedFrom, Instant now) {
-		long id = tx.insertAndGetKey(PreparedSql.of("insert into member_roles (member_id, role_id, inherited_from) values (?, ?, ?)", memberId,
-				roleId, l(inheritedFrom)));
-		MemberRow m = member(tx, memberId).orElseThrow();
-		// add_role_to_group_users
-		String type = tx.queryOne(PreparedSql.of("select type from users where id = ?", m.userId()), r -> r.getString(1)).orElse("");
-		if (inheritedFrom == null && Set.of("Group", "GroupNonMember", "GroupAnonymous").contains(type)) {
-			for (long userId : tx.queryList(PreparedSql.of("select user_id from groups_users where group_id = ? order by user_id", m.userId()),
-					r -> r.getLong(1))) {
-				addInheritedRole(tx, m.projectId(), userId, roleId, id, now);
-			}
-		}
-		// add_role_to_subprojects
-		int[] lr = tx.queryOne(PreparedSql.of("select lft, rgt from projects where id = ?", m.projectId()), r -> new int[] { r.getInt(1),
-				r.getInt(2) }).orElseThrow();
-		if (lr[1] - lr[0] > 1) {
-			for (long child : tx.queryList(PreparedSql.of("select id from projects where parent_id = ? and inherit_members = ? order by lft",
-					m.projectId(), true), r -> r.getLong(1))) {
-				addInheritedRole(tx, child, m.userId(), roleId, id, now);
-			}
-		}
+		Memberships.createMemberRole(tx, memberId, roleId, inheritedFrom, now);
 	}
 
-	/** {@code Member.find_or_initialize_by(project, user).member_roles << MemberRole.new(role, inherited_from)}; save!. */
 	private void addInheritedRole(SqlOperations tx, long projectId, long userId, long roleId, long inheritedFrom, Instant now) {
-		Long memberId = tx.queryOne(PreparedSql.of("select id from members where project_id = ? and user_id = ?", projectId, userId),
-				r -> r.getLong(1)).orElse(null);
-		if (memberId == null) {
-			memberId = insertMember(tx, projectId, userId, now);
-		}
-		createMemberRole(tx, memberId, roleId, inheritedFrom, now);
+		Memberships.addInheritedRole(tx, projectId, userId, roleId, inheritedFrom, now);
 	}
 
-	/** Destroys a member role ({@code after_destroy}: the member when it has no role left, the roles inherited from it). */
 	private void destroyMemberRole(SqlOperations tx, long memberRoleId, boolean memberRemoval) {
-		Long memberId = tx.queryOne(PreparedSql.of("select member_id from member_roles where id = ?", memberRoleId), r -> r.getLong(1))
-				.orElse(null);
-		if (memberId == null) {
-			return;
-		}
-		tx.update(PreparedSql.of("delete from member_roles where id = ?", memberRoleId));
-		if (memberRemoval && tx.queryOne(PreparedSql.of("select count(*) from member_roles where member_id = ?", memberId), r -> r.getLong(1))
-				.orElse(0L) == 0) {
-			destroyMember(tx, memberId);
-		}
-		for (long id : tx.queryList(PreparedSql.of("select id from member_roles where inherited_from = ? order by id", memberRoleId),
-				r -> r.getLong(1))) {
-			destroyMemberRole(tx, id, true);
-		}
+		Memberships.destroyMemberRole(tx, memberRoleId, memberRemoval);
 	}
 
-	/** {@code Member#destroy}: its roles (keeping the member), the category and default assignments, the member. */
 	private void destroyMember(SqlOperations tx, long memberId) {
-		MemberRow m = member(tx, memberId).orElse(null);
-		if (m == null) {
-			return;
-		}
-		for (long id : tx.queryList(PreparedSql.of("select id from member_roles where member_id = ? order by id", memberId), r -> r.getLong(1))) {
-			destroyMemberRole(tx, id, false);
-		}
-		tx.update(PreparedSql.of("update issue_categories set assigned_to_id = NULL where project_id = ? and assigned_to_id = ?", m.projectId(),
-				m.userId()));
-		tx.update(PreparedSql.of("update projects set default_assigned_to_id = NULL where id = ? and default_assigned_to_id = ?", m.projectId(),
-				m.userId()));
-		tx.update(PreparedSql.of("delete from members where id = ?", memberId));
+		Memberships.destroyMember(tx, memberId);
 	}
 
 	/** {@code Project#remove_inherited_member_roles}: the roles inherited from outside the project. */
