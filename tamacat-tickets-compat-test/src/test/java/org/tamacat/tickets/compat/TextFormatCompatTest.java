@@ -71,9 +71,9 @@ class TextFormatCompatTest {
 			"<details><summary>more</summary>hidden</details>",
 			"Footnote only[^x]");
 
-	static String questions(String login) {
+	static String questions(String login, String formatting) {
 		StringBuilder rb = new StringBuilder("""
-				Setting.text_formatting = "common_mark"
+				Setting.text_formatting = "%s"
 				User.current = User.find_by_login("%s")
 				::I18n.locale = :en
 				ctrl = IssuesController.new
@@ -82,7 +82,7 @@ class TextFormatCompatTest {
 				i = Issue.find(ENV.fetch("TT_ISSUE", "0").to_i) rescue nil
 				i = Issue.where(subject: "formatting").first
 				texts = []
-				""".formatted(login));
+				""".formatted(formatting, login));
 		return rb.toString();
 	}
 
@@ -152,8 +152,14 @@ class TextFormatCompatTest {
 
 	@Test
 	void sameHtmlAsRedmine() {
+		List<String> differences = differences("format", "common_mark", TEXTS);
+		assertEquals(List.of(), differences, differences.size() + " differences");
+	}
+
+	/** The texts formatted by Redmine and by tickets with the formatting, for carol, bob and admin: the differences. */
+	static List<String> differences(String pair, String formatting, List<String> TEXTS) {
 		Compat compat = Compat.require();
-		Compat.Pair p = compat.pair("format");
+		Compat.Pair p = compat.pair(pair);
 		assertTrue(compat.runner.run(p.redmineDb(), PermissionCompatTest.SCENARIO).get(0).startsWith("ok"));
 		List<String> setup = compat.runner.run(p.redmineDb(), """
 				User.current = admin = User.find(1)
@@ -180,14 +186,14 @@ class TextFormatCompatTest {
 		try (RedmineDatabase db = RedmineDatabase.open(compat.config(p.redmineDb(), false))) {
 			var d = db.database();
 			SettingsRepository settings = new SettingsRepository(d);
-			TextFormatter formatter = new TextFormatter(d, settings);
+			TextFormatter formatter = new TextFormatter(d, settings).withFormatting(formatting);
 			long issueId = Long.parseLong(ids[0]);
 			List<FormatContext.AttachmentRef> attachments = d.queryList(PreparedSql.of("select id, filename, description, created_on"
 					+ " from attachments where container_type = 'Issue' and container_id = ?", issueId),
 					r -> new FormatContext.AttachmentRef(r.getLong("id"), r.getString("filename"), r.getString("description"),
 							r.getInstant("created_on")));
 			for (String login : List.of("carol", "bob", "admin")) {
-				StringBuilder ruby = new StringBuilder(questions(login));
+				StringBuilder ruby = new StringBuilder(questions(login, formatting));
 				for (String t : texts) {
 					ruby.append("texts << ").append(IssueEditCompatTest.ruby(t)).append("\n");
 				}
@@ -209,6 +215,6 @@ class TextFormatCompatTest {
 				}
 			}
 		}
-		assertEquals(List.of(), differences, differences.size() + " differences");
+		return differences;
 	}
 }

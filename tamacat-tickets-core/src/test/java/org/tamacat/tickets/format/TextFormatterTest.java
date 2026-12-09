@@ -77,11 +77,14 @@ class TextFormatterTest {
 	}
 
 	@Test
-	void textileIsEscaped() {
+	void textile() {
 		db.update(PreparedSql.of("delete from settings where name = 'text_formatting'"));
 		db.update(PreparedSql.of("insert into settings (name, `value`) values ('text_formatting', 'textile')"));
-		assertEquals("<p>*bold* &lt;b&gt;<br>line</p><p>see <a class=\"issue tracker-1 status-1 priority-2\" title=\"Bug: A bug (New)\""
-				+ " href=\"/tickets/issues/7\">#7</a></p>", formatter.toHtml("*bold* <b>\nline\n\nsee #7", ctx));
+		String html = formatter.toHtml("*bold* <b>\nline\n\nsee #7\n\n<pre><code class=\"java\">#7 <b></code></pre>", ctx);
+		assertTrue(html.contains("<p><strong>bold</strong> &lt;b&gt;<br>line</p>"), html);
+		assertTrue(html.contains("<p>see <a class=\"issue tracker-1 status-1 priority-2\" title=\"Bug: A bug (New)\""
+				+ " href=\"/tickets/issues/7\">#7</a></p>"), html);
+		assertTrue(html.contains("<pre><code class=\"language-java\" data-language=\"java\">#7 &lt;b&gt;</code></pre>"), html);
 	}
 
 	@Test

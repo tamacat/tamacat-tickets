@@ -39,8 +39,9 @@ import org.tamacat.tickets.setting.SettingsRepository;
  * (tables, strikethrough, tag filter, autolinks, footnotes, task lists, alerts), raw HTML kept and
  * then sanitized with Redmine's allowlist; external links get {@code class="external"} /
  * {@code "email"}; inline images {@code ![](file.png)} point at the object's attachment.</li>
- * <li>{@code textile} and none: the text escaped, paragraphs and line breaks only (Textile
- * itself comes later, C-11).</li>
+ * <li>{@code textile}: Redmine's RedCloth3 subset ({@link Textile}, C-11), then the inline
+ * images and the language of code blocks as Redmine's Textile scrubbers set them.</li>
+ * <li>none: the text escaped, paragraphs and line breaks only.</li>
  * <li>then Redmine's links ({@link RedmineLinks}) and heading anchors
  * ({@code <a name="..."></a>} and the "¶" link).</li>
  * </ul>
@@ -105,6 +106,8 @@ public final class TextFormatter {
 			body = markdown(text);
 			HtmlSanitizer.sanitize(body);
 			scrub(body, ctx);
+		} else if ("textile".equals(formatting)) {
+			body = textile(text, ctx);
 		} else {
 			body = plain(text);
 		}
@@ -126,6 +129,8 @@ public final class TextFormatter {
 			body = markdown(caught.text());
 			HtmlSanitizer.sanitize(body);
 			scrub(body, ctx);
+		} else if (formatting().equals("textile")) {
+			body = textile(caught.text(), ctx);
 		} else {
 			body = plain(caught.text());
 		}
@@ -216,6 +221,11 @@ public final class TextFormatter {
 			Element span = new Element("span").addClass("icon-label").text(title.text());
 			title.empty().appendChild(span);
 		}
+		images(body, ctx);
+	}
+
+	/** InlineAttachmentsScrubber and HiresImagesScrubber: images of the object's attachments, hi-res images. */
+	private static void images(Element body, FormatContext ctx) {
 		if (!ctx.attachments().isEmpty()) {
 			List<FormatContext.AttachmentRef> newestFirst = ctx.attachments().stream()
 					.sorted((x, y) -> {
@@ -258,7 +268,31 @@ public final class TextFormatter {
 		}
 	}
 
-	// ---- no formatting / Textile for now ---------------------------------------------------------
+	// ---- Textile --------------------------------------------------------------------------------
+
+	/**
+	 * Textile (Redmine's Textile::Formatter): the RedCloth3 HTML, then the scrubbers: the language
+	 * of {@code <pre><code class="x">} (SyntaxHighlightScrubber: {@code data-language}, kept as
+	 * {@code language-x} for the highlighter of the page), inline attachments and hi-res images.
+	 */
+	static Element textile(String text, FormatContext ctx) {
+		Document d = Jsoup.parseBodyFragment(Textile.toHtml(text));
+		d.outputSettings().prettyPrint(false);
+		Element body = d.body();
+		for (Element code : body.select("code[class]")) {
+			String lang = code.attr("class").strip();
+			if (lang.isEmpty()) {
+				continue;
+			}
+			String t = code.wholeText();
+			code.attr("data-language", lang).attr("class", "language-" + lang);
+			code.text(t.startsWith("\n") ? t.substring(1) : t);
+		}
+		images(body, ctx);
+		return body;
+	}
+
+	// ---- no formatting --------------------------------------------------------------------------
 
 	/** The text escaped, in paragraphs (blank lines) with line breaks (simple_format). */
 	static Element plain(String text) {

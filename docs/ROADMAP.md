@@ -96,7 +96,7 @@
 | T-303 ✅ | 通知メール（チケット作成・更新、Wiki、宛先決定規則、`no_self_notified`）、SMTP 設定、送信キュー | C-10、ISSUES.md Q-06、DESIGN.md 5.21。ニュース・文書・フォーラムの通知とセキュリティ通知は後で |
 | T-304 ✅ | パスワード再設定（`recovery`）、自己登録（`register`）、アカウント有効化 | DESIGN.md 5.22。LDAP のその場登録と「アカウント情報を送る」は後で |
 | T-305 ✅ | 2 段階認証の設定・解除・バックアップコード、`twofa_required` | DESIGN.md 5.23。設定変更の管理者向けセキュリティ通知も |
-| T-306 | Textile の HTML 変換（自前のサブセット） | C-11 |
+| T-306 ✅ | Textile の HTML 変換（自前のサブセット） | C-11。Redmine 同梱の RedCloth3 を移植、DESIGN.md 5.5 |
 | T-307 | 監査ログ（拡張）、管理者向けの状態画面（スキーマ検査、ストレージ、メールキュー） | |
 | T-308 | 運用ドキュメント：Redmine からの切り替え手順と、Redmine への戻し手順 | |
 | T-309 | 脆弱性診断・負荷試験 | tamacat-monitor docs/SECURITY.md・LOADTEST.md と同じ方法 |
