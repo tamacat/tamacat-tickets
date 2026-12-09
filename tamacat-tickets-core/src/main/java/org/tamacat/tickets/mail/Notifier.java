@@ -1,0 +1,411 @@
+/*
+ * Copyright (c) 2026 tamacat.org
+ * All rights reserved.
+ */
+package org.tamacat.tickets.mail;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.tamacat.dao.PreparedSql;
+import org.tamacat.sql.Database;
+import org.tamacat.tickets.mail.MailEvents.Event;
+import org.tamacat.tickets.mail.MailEvents.IssueAdded;
+import org.tamacat.tickets.mail.MailEvents.JournalAdded;
+import org.tamacat.tickets.mail.MailEvents.WikiContentAdded;
+import org.tamacat.tickets.mail.MailEvents.WikiContentUpdated;
+import org.tamacat.tickets.mail.Recipients.IssueInfo;
+import org.tamacat.tickets.mail.Recipients.Person;
+import org.tamacat.tickets.master.MasterRepository;
+import org.tamacat.tickets.setting.SettingsRepository;
+import org.tamacat.tickets.user.UserAccount;
+
+/**
+ * The notification mails (DESIGN.md 5.21): Redmine 7.0.3's {@code Mailer.deliver_issue_add},
+ * {@code deliver_issue_edit}, {@code deliver_wiki_content_added} and
+ * {@code deliver_wiki_content_updated}, one mail per recipient in the recipient's language, put
+ * in the {@link MailQueue}. Recipients follow Redmine (COMPATIBILITY.md C-10); the header fields
+ * Redmine's users filter on ({@code X-Redmine-*}, {@code List-Id}) and the {@code Message-ID} /
+ * {@code References} tokens (so replies thread with mails Redmine sent before) are the same.
+ */
+public final class Notifier {
+
+	private static final Logger LOG = LoggerFactory.getLogger(Notifier.class);
+	private static final DateTimeFormatter TOKEN_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
+	private static final Pattern NAME_ADDR = Pattern.compile("\\A\\s*(.*?)\\s*<([^<>]+)>\\s*\\z", Pattern.DOTALL);
+	private static final Pattern ADDR_COMMENT = Pattern.compile("\\A\\s*([^\\s()]+)\\s*\\((.*)\\)\\s*\\z", Pattern.DOTALL);
+	private static final Pattern INT = Pattern.compile("\\A\\s*[+-]?\\d+");
+	private static final Pattern ATOM_PHRASE = Pattern.compile("[A-Za-z0-9!#$%&'*+/=?^_`{|}~\\- ]+");
+
+	private final Database db;
+	private final SettingsRepository settings;
+	private final MailTexts texts;
+	private final MailQueue queue;
+	private final Clock clock;
+	private final MailBody body;
+
+	public Notifier(Database db, SettingsRepository settings, MailTexts texts, MailQueue queue, Clock clock) {
+		this.db = Objects.requireNonNull(db, "db");
+		this.settings = Objects.requireNonNull(settings, "settings");
+		this.texts = Objects.requireNonNull(texts, "texts");
+		this.queue = Objects.requireNonNull(queue, "queue");
+		this.clock = Objects.requireNonNull(clock, "clock");
+		this.body = new MailBody(db, settings, texts);
+	}
+
+	public MailQueue queue() {
+		return queue;
+	}
+
+	/** Builds and queues the mails of the events; a failure is logged and the other events go on. */
+	public void dispatch(List<Event> events) {
+		for (Event e : events) {
+			try {
+				List<MailMessage> mails = build(e);
+				if (!mails.isEmpty()) {
+					queue.enqueue(mails, clock.instant());
+				}
+			} catch (RuntimeException ex) {
+				LOG.error("Notification of {} failed", e, ex);
+			}
+		}
+	}
+
+	/** The mails of an event (none when the event is not notified, {@code notified_events}). */
+	public List<MailMessage> build(Event e) {
+		MailSettings s = MailSettings.load(settings);
+		return switch (e) {
+		case IssueAdded a -> s.notified("issue_added") ? issueAdd(a.issueId(), s) : List.of();
+		case JournalAdded j -> issueEdit(j.journalId(), s);
+		case WikiContentAdded w -> s.notified("wiki_content_added") ? wikiContent(w.contentId(), null, false, s) : List.of();
+		case WikiContentUpdated w -> s.notified("wiki_content_updated") ? wikiContent(w.contentId(), w.oldText(), true, s) : List.of();
+		};
+	}
+
+	// ---- issues ---------------------------------------------------------------------------------
+
+	record IssueRow(long id, long projectId, String projectName, String projectIdentifier, String trackerName, String statusName,
+			String subject, String description, long authorId, Long assignedToId, Long priorityId, String priorityName, Instant createdOn) {
+
+		IssueInfo info() {
+			return new IssueInfo(id, projectId, authorId, assignedToId, priorityId);
+		}
+	}
+
+	private Optional<IssueRow> issue(long id) {
+		return db.queryOne(PreparedSql.of("select i.id, i.project_id, p.name p_name, p.identifier, t.name t_name, s.name s_name, i.subject,"
+				+ " i.description, i.author_id, i.assigned_to_id, i.priority_id, e.name e_name, i.created_on from issues i"
+				+ " join projects p on p.id = i.project_id join trackers t on t.id = i.tracker_id join issue_statuses s on s.id = i.status_id"
+				+ " left join enumerations e on e.id = i.priority_id where i.id = ?", id),
+				r -> new IssueRow(r.getLong("id"), r.getLong("project_id"), r.getString("p_name"), r.getString("identifier"),
+						r.getString("t_name"), r.getString("s_name"), r.getString("subject"), r.getString("description"),
+						r.getLong("author_id"), r.getNullableLong("assigned_to_id"), r.getNullableLong("priority_id"), r.getString("e_name"),
+						r.getInstant("created_on")));
+	}
+
+	/** {@code Mailer.deliver_issue_add} */
+	List<MailMessage> issueAdd(long issueId, MailSettings s) {
+		Optional<IssueRow> found = issue(issueId);
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		IssueRow i = found.get();
+		Recipients r = new Recipients(db);
+		Predicate<Person> visible = p -> r.issueVisible(i.id(), p.id());
+		Map<Long, Person> users = new LinkedHashMap<>();
+		r.issueNotifiedUsers(i.info(), null).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.notifiedWatchers("Issue", i.id(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.mentioned(Mentions.added(null, i.description(), s.textFormatting()), i.authorId(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+
+		String subject = "[" + i.projectName() + " - " + i.trackerName() + " #" + i.id() + "]"
+				+ (s.statusInSubject() ? " (" + i.statusName() + ")" : "") + " " + i.subject();
+		Optional<Person> author = r.principal(i.authorId());
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			String token = token("issue", i.id(), i.createdOn(), u.id(), s);
+			compose("issue_add", u, author, i.projectIdentifier(), issueHeaders(i, r), token, List.of(token), subject, s, r,
+					lang -> body.issueAdd(i.id(), u, author.map(Person::name).orElse(""), lang, s, r)).ifPresent(out::add);
+		}
+		return out;
+	}
+
+	private Map<String, String> issueHeaders(IssueRow i, Recipients r) {
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Project", i.projectIdentifier());
+		h.put("X-Redmine-Issue-Tracker", i.trackerName());
+		h.put("X-Redmine-Issue-Id", String.valueOf(i.id()));
+		h.put("X-Redmine-Issue-Author", r.principal(i.authorId()).map(Person::login).orElse(""));
+		r.principal(i.assignedToId()).ifPresent(a -> h.put("X-Redmine-Issue-Assignee", a.user() ? a.login() : "Group (" + groupName(a) + ")"));
+		if (i.priorityName() != null) {
+			h.put("X-Redmine-Issue-Priority", i.priorityName());
+		}
+		return h;
+	}
+
+	/** A group's name is its {@code lastname}. */
+	private static String groupName(Person g) {
+		return g.lastname() == null ? "" : g.lastname();
+	}
+
+	record JournalRow(long id, long issueId, Long userId, String notes, boolean privateNotes, Instant createdOn) {
+
+		boolean hasNotes() {
+			return notes != null && !notes.isBlank();
+		}
+	}
+
+	record DetailRow(String property, String propKey, String oldValue, String value) {
+	}
+
+	/** {@code Journal#send_notification} and {@code Mailer.deliver_issue_edit} */
+	List<MailMessage> issueEdit(long journalId, MailSettings s) {
+		Optional<JournalRow> found = db.queryOne(PreparedSql.of("select id, journalized_id, user_id, notes, private_notes, created_on"
+				+ " from journals where id = ? and journalized_type = 'Issue'", journalId), r -> new JournalRow(r.getLong("id"),
+						r.getLong("journalized_id"), r.getNullableLong("user_id"), r.getString("notes"), r.getBoolean("private_notes"),
+						r.getInstant("created_on")));
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		JournalRow j = found.get();
+		List<DetailRow> details = db.queryList(PreparedSql.of("select property, prop_key, old_value, `value` from journal_details"
+				+ " where journal_id = ? order by id", journalId), r -> new DetailRow(r.getString("property"), r.getString("prop_key"),
+						r.getString("old_value"), r.getString("value")));
+		if (!notified(j, details, s)) {
+			return List.of();
+		}
+		Optional<IssueRow> issueFound = issue(j.issueId());
+		if (issueFound.isEmpty()) {
+			return List.of();
+		}
+		IssueRow i = issueFound.get();
+		Recipients r = new Recipients(db);
+		Predicate<Person> visible = p -> r.issueVisible(i.id(), p.id());
+		Predicate<Person> privateOk = p -> !j.privateNotes() || r.allowedTo(p.id(), "view_private_notes", i.projectId());
+		long actor = j.userId() == null ? 0 : j.userId();
+		Long previousAssignee = detail(details, "assigned_to_id").map(d -> d.oldValue() == null || d.oldValue().isBlank() ? null
+				: toLong(d.oldValue())).orElse(null);
+
+		Map<Long, Person> users = new LinkedHashMap<>();
+		r.issueNotifiedUsers(i.info(), previousAssignee).stream().filter(privateOk).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.notifiedWatchers("Issue", i.id(), visible).stream().filter(privateOk).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.mentioned(Mentions.added(null, j.notes(), s.textFormatting()), actor, visible).stream().filter(privateOk)
+				.forEach(p -> users.putIfAbsent(p.id(), p));
+		detail(details, "description").filter(d -> "attr".equals(d.property())).ifPresent(d -> r
+				.mentioned(Mentions.added(d.oldValue(), d.value(), s.textFormatting()), actor, visible).forEach(p -> users.putIfAbsent(p.id(), p)));
+
+		MasterRepository masters = new MasterRepository(db);
+		String subject = "[" + i.projectName() + " - " + i.trackerName() + " #" + i.id() + "] "
+				+ (newValue(details, "status_id").isPresent() && s.statusInSubject() ? "(" + i.statusName() + ") " : "") + i.subject();
+		Optional<Person> author = r.principal(j.userId());
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			// users.select! {|user| journal.notes? || journal.visible_details(user).any?}
+			if (!j.hasNotes() && details.stream().noneMatch(d -> detailVisible(d, i, u, r, masters))) {
+				continue;
+			}
+			compose("issue_edit", u, author, i.projectIdentifier(), issueHeaders(i, r), token("journal", j.id(), j.createdOn(), u.id(), s),
+					List.of(token("issue", i.id(), i.createdOn(), u.id(), s)), subject, s, r,
+					lang -> body.issueEdit(i.id(), j.id(), j.privateNotes(), j.notes(), u, author.map(Person::name).orElse(""), lang, s, r))
+					.ifPresent(out::add);
+		}
+		return out;
+	}
+
+	private static boolean notified(JournalRow j, List<DetailRow> details, MailSettings s) {
+		return s.notified("issue_updated") || (s.notified("issue_note_added") && j.hasNotes())
+				|| (s.notified("issue_status_updated") && newValue(details, "status_id").isPresent())
+				|| (s.notified("issue_assigned_to_updated") && detail(details, "assigned_to_id").isPresent())
+				|| (s.notified("issue_priority_updated") && newValue(details, "priority_id").isPresent())
+				|| (s.notified("issue_fixed_version_updated") && detail(details, "fixed_version_id").isPresent())
+				|| (s.notified("issue_attachment_added") && details.stream().anyMatch(d -> "attachment".equals(d.property()) && d.value() != null));
+	}
+
+	/** {@code detail_for_attribute}: the first detail with the key (any property). */
+	private static Optional<DetailRow> detail(List<DetailRow> details, String propKey) {
+		return details.stream().filter(d -> propKey.equals(d.propKey())).findFirst();
+	}
+
+	/** {@code new_value_for(...).present?} */
+	private static Optional<String> newValue(List<DetailRow> details, String propKey) {
+		return detail(details, propKey).map(DetailRow::value).filter(v -> !v.isBlank());
+	}
+
+	/** {@code Journal#visible_details(user)} for one detail. */
+	private boolean detailVisible(DetailRow d, IssueRow i, Person u, Recipients r, MasterRepository masters) {
+		if ("cf".equals(d.property())) {
+			long cfId = toLong(d.propKey());
+			return masters.customFields("IssueCustomField").stream().filter(c -> c.id() == cfId).findFirst()
+					.map(cf -> masters.visibleBy(cf, i.projectId(), r.access(u.id()))).orElse(false);
+		}
+		if ("relation".equals(d.property())) {
+			String other = d.value() != null ? d.value() : d.oldValue();
+			long otherId = toLong(other);
+			return db.queryOne(PreparedSql.of("select id from issues where id = ?", otherId), x -> x.getLong(1)).isPresent()
+					&& r.issueVisible(otherId, u.id());
+		}
+		return true;
+	}
+
+	// ---- wiki -----------------------------------------------------------------------------------
+
+	record ContentRow(long id, long pageId, String title, long wikiId, long projectId, String projectName, String projectIdentifier,
+			Long authorId, String text, String comments, int version, Instant updatedOn) {
+
+		String prettyTitle() {
+			return title.replace('_', ' ');
+		}
+	}
+
+	/** {@code Mailer.deliver_wiki_content_added} / {@code deliver_wiki_content_updated} */
+	List<MailMessage> wikiContent(long contentId, String oldText, boolean updated, MailSettings s) {
+		Optional<ContentRow> found = db.queryOne(PreparedSql.of("select c.id, c.page_id, p.title, w.id wiki_id, pr.id project_id,"
+				+ " pr.name, pr.identifier, c.author_id, c.text, c.comments, c.version, c.updated_on from wiki_contents c"
+				+ " join wiki_pages p on p.id = c.page_id join wikis w on w.id = p.wiki_id join projects pr on pr.id = w.project_id"
+				+ " where c.id = ?", contentId), r -> new ContentRow(r.getLong("id"), r.getLong("page_id"), r.getString("title"),
+						r.getLong("wiki_id"), r.getLong("project_id"), r.getString("name"), r.getString("identifier"),
+						r.getNullableLong("author_id"), r.getString("text"), r.getString("comments"), r.getInt("version"),
+						r.getInstant("updated_on")));
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		ContentRow c = found.get();
+		Recipients r = new Recipients(db);
+		Predicate<Person> visible = p -> r.allowedTo(p.id(), "view_wiki_pages", c.projectId());
+		Map<Long, Person> users = new LinkedHashMap<>();
+		r.projectNotified(c.projectId()).stream().filter(visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		if (updated) {
+			r.notifiedWatchers("WikiPage", c.pageId(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		}
+		r.notifiedWatchers("Wiki", c.wikiId(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.mentioned(Mentions.added(oldText, c.text(), s.textFormatting()), c.authorId() == null ? 0 : c.authorId(), visible)
+				.forEach(p -> users.putIfAbsent(p.id(), p));
+
+		Optional<Person> author = r.principal(c.authorId());
+		String event = updated ? "wiki_content_updated" : "wiki_content_added";
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Project", c.projectIdentifier());
+		h.put("X-Redmine-Wiki-Page-Id", String.valueOf(c.pageId()));
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			compose(event, u, author, c.projectIdentifier(), h, token("wiki_content", c.id(), c.updatedOn(), u.id(), s), List.of(),
+					null, s, r, lang -> body.wikiContent(c, updated, u, author.map(Person::name).orElse(""), lang, s))
+					.ifPresent(out::add);
+		}
+		return out;
+	}
+
+	// ---- test mail ------------------------------------------------------------------------------
+
+	/** {@code Mailer.test_email}: to the administrator's addresses, or none without an address. */
+	public Optional<MailMessage> testEmail(UserAccount user) {
+		MailSettings s = MailSettings.load(settings);
+		Recipients r = new Recipients(db);
+		Optional<Person> u = r.principal(user.id());
+		if (u.isEmpty()) {
+			return Optional.empty();
+		}
+		return compose("test_email", u.get(), Optional.empty(), null, Map.of(), null, List.of(), "tamacat-tickets test", s, r,
+				lang -> body.testEmail(lang, s));
+	}
+
+	// ---- the mail -------------------------------------------------------------------------------
+
+	/** Redmine's {@code Mailer#mail}: From, the common header fields, {@code no_self_notified}, the tokens. */
+	private Optional<MailMessage> compose(String event, Person user, Optional<Person> author, String projectIdentifier,
+			Map<String, String> redmineHeaders, String messageId, List<String> references, String subject, MailSettings s, Recipients r,
+			java.util.function.Function<String, MailBody.Parts> parts) {
+		List<String> to = new ArrayList<>(r.addresses(user.id()));
+		boolean authorLogged = author.isPresent() && author.get().user();
+		if (authorLogged && r.pref(author.get().id(), "no_self_notified", defaultNoSelfNotified())) {
+			to.removeAll(db.queryList(PreparedSql.of("select address from email_addresses where user_id = ?", author.get().id()),
+					x -> x.getString(1)));
+		}
+		if (to.isEmpty()) {
+			return Optional.empty(); // deliver_mail: no recipient, no mail
+		}
+		String lang = MailTexts.lang(user.language(), s.defaultLanguage());
+		MailBody.Parts p = parts.apply(lang);
+		String[] from = from(s, authorLogged ? author.get().name() : null);
+		String fromAddr = from[1];
+		Map<String, String> h = new LinkedHashMap<>(redmineHeaders);
+		if (messageId != null) {
+			h.put("Message-ID", "<" + messageId + ">");
+		}
+		if (!references.isEmpty()) {
+			h.put("References", String.join(" ", references.stream().map(x -> "<" + x + ">").toList()));
+		}
+		h.put("X-Mailer", "tamacat-tickets");
+		h.put("X-Redmine-Host", s.hostName());
+		h.put("X-Redmine-Site", s.appTitle());
+		h.put("X-Auto-Response-Suppress", "All");
+		h.put("Auto-Submitted", "auto-generated");
+		h.put("List-Id", projectIdentifier != null && !projectIdentifier.isEmpty()
+				? "<" + projectIdentifier + "." + fromAddr.replace('@', '.') + ">" : "<" + fromAddr.replace('@', '.') + ">");
+		if (authorLogged) {
+			h.put("X-Redmine-Sender", author.get().login());
+		}
+		return Optional.of(new MailMessage(event, user.id(), to, from[0], subject != null ? subject : p.subject(), h, p.text(),
+				s.plainTextMail() ? null : p.html()));
+	}
+
+	private boolean defaultNoSelfNotified() {
+		String v = settings.raw("default_users_no_self_notified").orElse("1").strip();
+		return v.equals("1") || v.equalsIgnoreCase("true");
+	}
+
+	/**
+	 * The From field and its address: {@code mail_from} as it is when it has a display name or a
+	 * comment, else with the author's name (or the application title) as the display name.
+	 */
+	static String[] from(MailSettings s, String authorName) {
+		String mf = s.mailFrom() == null ? "" : s.mailFrom().strip();
+		Matcher m = NAME_ADDR.matcher(mf);
+		if (m.matches()) {
+			return new String[] { mf, m.group(2).strip() };
+		}
+		Matcher c = ADDR_COMMENT.matcher(mf);
+		if (c.matches()) {
+			return new String[] { mf, c.group(1) };
+		}
+		String name = authorName != null ? authorName : s.appTitle();
+		if (name == null || name.isBlank()) {
+			return new String[] { mf, mf };
+		}
+		String phrase = ATOM_PHRASE.matcher(name).matches() ? name : "\"" + name.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+		return new String[] { phrase + " <" + mf + ">", mf };
+	}
+
+	/** Ruby's {@code to_i}: the leading integer, or 0. */
+	static long toLong(String s) {
+		Matcher m = INT.matcher(s == null ? "" : s);
+		return m.find() ? Long.parseLong(m.group().strip().replace("+", "")) : 0;
+	}
+
+	/** {@code Mailer.token_for}: {@code redmine.<kind>-<id>.<time>.<user>@<host of mail_from>} */
+	static String token(String kind, long id, Instant time, long userId, MailSettings s) {
+		String host = (s.mailFrom() == null ? "" : s.mailFrom().strip()).replaceFirst("\\A.*@", "").replace(">", "");
+		if (host.isEmpty()) {
+			try {
+				host = InetAddress.getLocalHost().getHostName() + ".redmine";
+			} catch (UnknownHostException e) {
+				host = "localhost.redmine";
+			}
+		}
+		return "redmine." + kind + "-" + id + "." + TOKEN_TIME.format(time) + "." + userId + "@" + host;
+	}
+}

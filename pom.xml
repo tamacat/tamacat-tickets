@@ -49,6 +49,7 @@
     <parsson.version>1.1.9</parsson.version>
     <commonmark.version>0.33.0</commonmark.version>
     <jsoup.version>1.24.1</jsoup.version>
+    <angus-mail.version>2.0.3</angus-mail.version>
     <jstl-api.version>3.0.2</jstl-api.version>
     <jstl-impl.version>3.0.1</jstl-impl.version>
 
@@ -151,6 +152,12 @@
         <groupId>org.jsoup</groupId>
         <artifactId>jsoup</artifactId>
         <version>${jsoup.version}</version>
+      </dependency>
+      <dependency>
+        <!-- Jakarta Mail API and the Angus implementation in one jar (ISSUES.md Q-06) -->
+        <groupId>org.eclipse.angus</groupId>
+        <artifactId>jakarta.mail</artifactId>
+        <version>${angus-mail.version}</version>
       </dependency>
       <dependency>
         <groupId>jakarta.servlet</groupId>

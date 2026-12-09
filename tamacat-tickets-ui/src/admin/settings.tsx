@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
@@ -29,6 +30,13 @@ interface Definition {
  * multi check boxes over choices, lines a list (one per line), ro read only (edited in Redmine).
  */
 type Kind = 'b' | 's' | 't' | 'n' | 'lines' | 'ro' | { sel: string[] } | { multi: string[] };
+
+/** How notification mails are sent, and the queue (T-303). */
+interface MailStatus {
+  delivery: 'smtp' | 'log' | 'none';
+  queued: number;
+  failed: number;
+}
 
 const NOTIFIED_EVENTS = ['issue_added', 'issue_updated', 'issue_note_added', 'issue_status_updated', 'issue_assigned_to_updated',
   'issue_priority_updated', 'issue_fixed_version_updated', 'issue_attachment_added', 'news_added', 'news_comment_added', 'document_added',
@@ -93,7 +101,8 @@ const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
 
 /** The application settings (Redmine: /settings), one tab at a time. */
 export function SettingsPage() {
-  const [d, setD] = useState<{ catalog: Definition[]; values: Record<string, unknown> } | null>(null);
+  const [d, setD] = useState<{ catalog: Definition[]; values: Record<string, unknown>; mail?: MailStatus } | null>(null);
+  const [testing, setTesting] = useState(false);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [tab, setTab] = useState(new URLSearchParams(window.location.search).get('tab') ?? 'general');
   const [saving, setSaving] = useState(false);
@@ -123,6 +132,26 @@ export function SettingsPage() {
       push('success', t('common.saved'));
       load();
     })).catch(fail).finally(() => setSaving(false));
+  };
+
+  // AdminController#test_email: sent now, the delivery error shown as it is
+  const testEmail = () => {
+    setTesting(true);
+    api.post<{ ok: boolean; to?: string; error?: string }>('/api/admin/test_email')
+      .then((r) => (r.ok ? push('success', t('admin.mail.testSent', { to: r.to ?? '' }))
+        : push('error', t('admin.mail.testFailed', { error: r.error ?? '' }))))
+      .catch(fail).finally(() => setTesting(false));
+  };
+
+  const mailStatus = (m: MailStatus | undefined): ReactNode => {
+    if (!m) return null;
+    return (
+      <SpaceBetween size="xs">
+        {m.delivery === 'none' && <Alert type="warning">{t('admin.mail.deliveryNone')}</Alert>}
+        {m.delivery === 'log' && <Alert type="info">{t('admin.mail.deliveryLog')}</Alert>}
+        <Box color="text-body-secondary">{t('admin.mail.queue', { queued: m.queued, failed: m.failed })}</Box>
+      </SpaceBetween>
+    );
   };
 
   const editor = (name: string, kind: Kind): ReactNode => {
@@ -172,8 +201,14 @@ export function SettingsPage() {
                 content: (
                   <Box padding="l">
                     <SpaceBetween size="m">
+                      {id === 'notifications' && mailStatus(d.mail)}
                       {settings.filter(([name]) => known.has(name)).map(([name, kind]) => <div key={name}>{editor(name, kind)}</div>)}
-                      <Box><Button variant="primary" loading={saving} disabled={boot.readOnly} onClick={() => save(settings)}>{t('common.save')}</Button></Box>
+                      <SpaceBetween direction="horizontal" size="xs">
+                        <Button variant="primary" loading={saving} disabled={boot.readOnly} onClick={() => save(settings)}>{t('common.save')}</Button>
+                        {id === 'notifications' && (
+                          <Button loading={testing} disabled={d.mail?.delivery === 'none'} onClick={testEmail}>{t('admin.mail.testEmail')}</Button>
+                        )}
+                      </SpaceBetween>
                     </SpaceBetween>
                   </Box>
                 ),

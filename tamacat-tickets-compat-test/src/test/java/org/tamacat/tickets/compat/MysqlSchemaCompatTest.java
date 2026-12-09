@@ -69,7 +69,7 @@ class MysqlSchemaCompatTest {
 		Compat.Pair p = compat.pair("extensions");
 		try (RedmineDatabase db = RedmineDatabase.open(compat.config(p.ticketsDb(), true))) {
 			assertEquals(RedmineDatabase.Extensions.READY, db.extensions());
-			assertEquals(1L, db.database().queryOne(PreparedSql.of("select count(*) from ttkt_schema_version"),
+			assertEquals(2L, db.database().queryOne(PreparedSql.of("select count(*) from ttkt_schema_version"),
 					r -> r.getLong(1)).orElseThrow());
 		}
 		assertEquals(List.of("false"), compat.runner.run(p.ticketsDb(),

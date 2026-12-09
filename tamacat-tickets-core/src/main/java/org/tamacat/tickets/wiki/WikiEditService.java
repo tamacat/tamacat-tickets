@@ -44,7 +44,7 @@ import org.tamacat.tickets.wiki.WikiService.Wiki;
  * parent), {@link #destroyVersion} and attachments ({@link #addAttachments},
  * {@link #deleteAttachment}).</li>
  * </ul>
- * Mails, mentions and webhooks stay with Redmine.
+ * New and changed contents are recorded as {@link org.tamacat.tickets.mail.MailEvents} for the notification mails (T-303).
  */
 public final class WikiEditService {
 
@@ -249,6 +249,9 @@ public final class WikiEditService {
 		tx.insertAndGetKey(PreparedSql.of("insert into wiki_content_versions (wiki_content_id, page_id, author_id, data, compression, comments,"
 				+ " updated_on, version) values (?, ?, ?, ?, ?, ?, ?, ?)", contentId, pageId, authorId, stored.data(), stored.compression(),
 				nullableString(comments), now, version));
+		// after_create_commit / after_update_commit (the text changed)
+		org.tamacat.tickets.mail.MailEvents.add(current == null ? new org.tamacat.tickets.mail.MailEvents.WikiContentAdded(contentId)
+				: new org.tamacat.tickets.mail.MailEvents.WikiContentUpdated(contentId, current.text()));
 	}
 
 	private void updateStartPage(SqlOperations tx, Wiki wiki, String title) {

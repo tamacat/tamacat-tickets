@@ -33,6 +33,10 @@ public final class AppContext implements AutoCloseable {
 	private final Clock clock;
 	private final String version;
 	private final org.tamacat.tickets.attachment.AttachmentService attachments;
+	/** Notification mails (T-303): the queue, how they are sent, and the sender in the background. */
+	private final org.tamacat.tickets.mail.MailSender mailSender;
+	private final org.tamacat.tickets.mail.Notifier notifier;
+	private final org.tamacat.tickets.mail.MailWorker mailWorker;
 	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
 	private final java.util.concurrent.ExecutorService jobs = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "ttkt-jobs");
@@ -59,6 +63,17 @@ public final class AppContext implements AutoCloseable {
 		this.attachments = new org.tamacat.tickets.attachment.AttachmentService(redmine.database(), settings,
 				org.tamacat.tickets.storage.AttachmentStorageProvider.load(config), clock, java.nio.file.Path.of(config.get("thumbnail.path",
 						org.tamacat.tickets.attachment.AttachmentService.defaultThumbnailDir().toString())));
+		// the mail queue in the extension table when it can be written, otherwise in memory (lost at restart, as Redmine's)
+		org.tamacat.tickets.mail.MailQueue queue = redmine.extensions() == RedmineDatabase.Extensions.READY
+				? new org.tamacat.tickets.mail.MailQueue.Db(redmine.database()) : new org.tamacat.tickets.mail.MailQueue.Memory();
+		this.mailSender = org.tamacat.tickets.mail.MailSender.from(config);
+		this.notifier = new org.tamacat.tickets.mail.Notifier(redmine.database(), settings, Messages::get, queue, clock);
+		this.mailWorker = new org.tamacat.tickets.mail.MailWorker(queue, mailSender, clock);
+		org.slf4j.LoggerFactory.getLogger(AppContext.class).info("Mail delivery: {} ({}, queue {})", mailSender.delivery(), mailSender,
+				queue.getClass().getSimpleName());
+		if (!mailSender.delivery().equals("none")) {
+			mailWorker.start(config.getSeconds("mail.queue.interval", java.time.Duration.ofSeconds(15)));
+		}
 	}
 
 	public static AppContext of(ServletContext sc) {
@@ -123,6 +138,30 @@ public final class AppContext implements AutoCloseable {
 		return new org.tamacat.tickets.project.ProjectLifecycleService(redmine.database(), settings, clock, attachments);
 	}
 
+	/** How notification mails are sent (T-303). */
+	public org.tamacat.tickets.mail.MailSender mailSender() {
+		return mailSender;
+	}
+
+	public org.tamacat.tickets.mail.Notifier notifier() {
+		return notifier;
+	}
+
+	/**
+	 * Builds the notification mails of a request's events in the background and has them sent
+	 * (Redmine's {@code after_commit} callbacks and {@code deliver_later}); nothing when mail
+	 * delivery is off.
+	 */
+	public void mail(java.util.List<org.tamacat.tickets.mail.MailEvents.Event> events) {
+		if (events.isEmpty() || mailSender.delivery().equals("none")) {
+			return;
+		}
+		background("notifications", () -> {
+			notifier.dispatch(events);
+			mailWorker.trigger();
+		});
+	}
+
 	/** Runs a job in the background; failures are logged. */
 	public void background(String name, Runnable job) {
 		jobs.execute(() -> {
@@ -145,6 +184,7 @@ public final class AppContext implements AutoCloseable {
 
 	@Override
 	public void close() {
+		mailWorker.close();
 		jobs.shutdown();
 		try {
 			if (!jobs.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)) {

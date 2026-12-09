@@ -1851,6 +1851,7 @@ public final class IssueEditService {
 			}
 			r.lockVersion = e.copiedLockVersion == null ? 0 : e.copiedLockVersion;
 			r.id = insertIssue(tx, r);
+			org.tamacat.tickets.mail.MailEvents.add(new org.tamacat.tickets.mail.MailEvents.IssueAdded(r.id)); // after_create_commit :send_notification
 			if (r.parentId == null) {
 				r.rootId = r.id;
 				r.lft = 1;
@@ -2202,9 +2203,11 @@ public final class IssueEditService {
 
 	private long insertJournal(SqlOperations tx, Edit e, String notes, boolean privateNotes, Instant now) {
 		journalAutoWatchers(tx, e.r.id, e.journalUserId, e.r.assignedToId, e.r.projectId);
-		return tx.insertAndGetKey(PreparedSql.of("insert into journals (journalized_id, journalized_type, user_id, notes, created_on,"
+		long journalId = tx.insertAndGetKey(PreparedSql.of("insert into journals (journalized_id, journalized_type, user_id, notes, created_on,"
 				+ " updated_on, private_notes) values (?, ?, ?, ?, ?, ?, ?)", e.r.id, "Issue", e.journalUserId,
 				notes == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : notes, now, now, privateNotes));
+		org.tamacat.tickets.mail.MailEvents.add(new org.tamacat.tickets.mail.MailEvents.JournalAdded(journalId)); // after_create_commit
+		return journalId;
 	}
 
 	private static void insertDetails(SqlOperations tx, long journalId, List<String[]> details) {

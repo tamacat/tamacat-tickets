@@ -43,11 +43,16 @@ public abstract class ApiServlet extends HttpServlet {
 
 	@Override
 	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
+		org.tamacat.tickets.mail.MailEvents.begin(); // the notifications of what this request writes (T-303)
 		try {
 			if ("POST".equals(req.getMethod()) && "DELETE".equalsIgnoreCase(req.getHeader("X-HTTP-Method-Override"))) {
 				doDelete(req, res); // a DELETE with a body: the front server drops DELETE bodies
 			} else {
 				super.service(req, res);
+			}
+			java.util.List<org.tamacat.tickets.mail.MailEvents.Event> events = org.tamacat.tickets.mail.MailEvents.end();
+			if (res.getStatus() < 400) {
+				app().mail(events);
 			}
 		} catch (ValidationException e) {
 			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, ApiSupport.fieldErrors(e.fieldErrors()));
@@ -68,6 +73,8 @@ public abstract class ApiServlet extends HttpServlet {
 				res.reset();
 				ApiSupport.error(res, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "error.internal");
 			}
+		} finally {
+			org.tamacat.tickets.mail.MailEvents.end(); // a failed request sends nothing
 		}
 	}
 

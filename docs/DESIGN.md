@@ -469,7 +469,7 @@ public interface AttachmentStorage {
 - ユーザー：作成（設定の既定のメール通知・言語・個人設定、パスワードの自動生成、メールアドレスの行）、更新（パスワードは入力したときだけ、変更のある列だけ書く、メール変更でログイントークンを削除、通知するプロジェクト、グループ）、ロック・ロック解除（有効でなくなるとログイントークンを削除）、削除（`remove_references_before_destroy` と同じく作成者などを匿名ユーザーに付け替え、Webhook・OAuth・個人設定・メール・グループ所属を削除）。自分自身のロックと削除は画面と API で拒否する。グループ：名前（姓の列）、二要素認証の必須、ユーザーの追加・削除とメンバーの継承（`Memberships`）、組み込みグループは変更なし。
 - 設定：Redmine の `available_settings`（7.0.3 から取り出した `redmine-7.0.3-settings.yml`）に従い `Setting.set_all_from_params` と同じく保存：受信メールの正規表現・送信元メールアドレス・期日のオフセットの検証、リストの空要素の除去、シリアライズ（YAML）、整数の設定、値が変わったときだけ行を追加・更新、二要素認証を無効にすると全員のペアリングを解除。画面は Redmine と同じタブ（全般・表示・認証・API・プロジェクト・ユーザー・チケット・時間管理・ファイル・メール通知・受信メール・リポジトリ）。プロジェクト一覧・作業時間一覧の既定の列と修正用キーワード（ハッシュ）は表示のみ。
 - sudo モード：Redmine の `require_sudo_mode` と同じくロール・ユーザー・グループの作成・更新・削除、グループのユーザーの追加・削除、設定の保存はパスワードの再入力（15 分）が必要。無効なときは 403 `error.sudoRequired` を返し、画面はパスワードを求めて再送する。
-- 対象外：LDAP 認証方式（`auth_source_id` は保持のみ）、セキュリティ通知のメール（T-303 以降）、カスタムフィールドの選択肢の値の付け替え以外の値の編集、プラグイン・Webhook・アプリケーション（OAuth）の管理。正規表現は Ruby ではなく Java の `Pattern` で検査する（違いは `MULTILINE` を付けて `^` `$` を行単位にそろえる）。権限名・設定名の表示は独自の訳（Redmine の訳文は使わない）。
+- 対象外：LDAP 認証方式（`auth_source_id` は保持のみ）、セキュリティ通知のメール（T-303 でも対象外）、カスタムフィールドの選択肢の値の付け替え以外の値の編集、プラグイン・Webhook・アプリケーション（OAuth）の管理。正規表現は Ruby ではなく Java の `Pattern` で検査する（違いは `MULTILINE` を付けて `^` `$` を行単位にそろえる）。権限名・設定名の表示は独自の訳（Redmine の訳文は使わない）。
 - 比較（AdminCompatTest / AdminCustomFieldCompatTest / AdminUserCompatTest / AdminSettingCompatTest）：同じパラメータを Redmine 7.0.3 のモデル（コントローラと同じ手順）と tamacat-tickets で実行し、結果（保存・エラーの項目・拒否）とデータベースの変化（時刻・パスワードのハッシュ・トークンを除く）が一致。
 
 ### 5.20 プロジェクトの作成・アーカイブ・閉鎖・削除（T-302）
@@ -479,6 +479,17 @@ public interface AttachmentStorage {
 - 削除：`delete_project`（システム管理者、またはサブプロジェクトのない自分の管理するプロジェクト）。sudo モードと識別子の入力（API キーでは不要）を確かめ、サブツリーを状態 10（削除予定）にしてからバックグラウンドのジョブ（`AppContext` の 1 スレッドの実行器）で Redmine の `before_destroy` の順に連鎖削除（チケット・作業時間・Wiki・ニュース・文書・フォーラム・バージョン・カテゴリ・メンバー・カスタムフィールドの値・添付ファイルなど、1 トランザクション）。親チケットの「子チケットの削除」の履歴はコミット後に書き、ファイルは最後に消す。ジョブは実行時に利用者とプロジェクトを確かめ直す。
 - フロントのサーバーは DELETE の本文を渡さないため、本文のある DELETE は画面が `POST` と `X-HTTP-Method-Override: DELETE` で送り、`ApiServlet` が `doDelete` に回す。
 - 比較（ProjectLifecycleCompatTest）：作成・アーカイブ・閉鎖・削除を Redmine 7.0.3 のモデルと tamacat-tickets で実行し、データベースの変化（時刻を除く）が一致。
+
+### 5.21 通知メール・SMTP・送信キュー（T-303）
+`org.tamacat.tickets.mail`（`Notifier`・`MailBody`・`MailQueue`・`MailSender`・`MailWorker`）。送信は Jakarta Mail（Angus Mail、ISSUES.md Q-06）。
+- 発火：チケットの作成・更新（履歴）と Wiki の作成・更新の各サービスが `MailEvents` に出来事を積み、`ApiServlet` が応答の成功（400 未満）を確かめてからバックグラウンドで宛先と本文を作り、キューに入れる（Redmine の `after_commit` と `deliver_later` に相当）。対象は設定 `notified_events`（チケット：`issue_added` / `issue_updated` / `issue_note_added` / `issue_status_updated` / `issue_assigned_to_updated` / `issue_priority_updated` / `issue_fixed_version_updated` / `issue_attachment_added`、Wiki：`wiki_content_added` / `wiki_content_updated`）。Wiki の更新は本文が変わったときだけ。
+- 宛先（C-10）：Redmine 7.0.3 の `Mailer` と同じ規則で 1 人に 1 通。チケットは作成者・担当者・前の担当者（グループは展開）のうち `mail_notification` が当てはまる人、プロジェクトの通知対象（メンバーの `mail_notification` または利用者の `all`）、優先度が既定より高いときの「優先度の高いチケットを通知」、ウォッチャー（グループは展開、`none` とアドレスのない人を除く）、本文・注記の新しいメンション（引用と `pre` を除く）。チケットを見られない人、非公開注記なら `view_private_notes` のない人、変更が見えない（注記もない）人は除く。送り先は既定のアドレスと `notify` のアドレス。`no_self_notified`（既定は設定 `default_users_no_self_notified`）なら操作した本人に送らない。
+- メールの形：件名 `[プロジェクト - トラッカー #番号] (ステータス) 題名`（ステータスは `show_status_changes_in_mail_subject`、更新ではステータスが変わったときだけ）、Wiki は `[プロジェクト] …`。Message-ID・References は Redmine と同じ `redmine.<種類>-<id>.<日時>.<乱数>@<mail_from のホスト>` でスレッドがつながる。`X-Redmine-*`・`List-Id`・`Auto-Submitted`・`X-Auto-Response-Suppress` も同じ（利用者のメールの振り分けを保つ）。From の表示名は操作した人（`mail_from` に名前がなければ）。`X-Mailer` は `tamacat-tickets`。本文（テキストと HTML、`plain_text_mail` でテキストのみ）・文言・テストメールの件名は独自（en / ja）。
+- キュー：`ttkt_mail_queue`（拡張テーブル、V002）。`MailWorker`（1 スレッド、`mail.queue.interval` 既定 15 秒）が 20 通ずつ送り、失敗は 1 分・5 分・30 分・2 時間後に再送し 5 回で `failed`。送信済みは 7 日、失敗は 30 日で消す。拡張テーブルが使えないときはメモリのキュー。
+- 設定：`TTKT_MAIL_DELIVERY`（`smtp` / `log` / `none`。既定は `TTKT_MAIL_SMTP_HOST` があれば `smtp`、なければ `none` でキューにも入れない）、`TTKT_MAIL_SMTP_HOST` / `_PORT`（既定 25、`ssl` は 465）/ `_USERNAME` / `_PASSWORD`（`_FILE` 可）/ `_SECURITY`（`auto` / `starttls` / `ssl` / `none`）/ `_DOMAIN` / `_TIMEOUT`。`log` は送らずにログに書く（開発・検証用）。
+- 画面：管理画面の設定「メール通知」に送信方法の注意（`none` / `log`）、キューの件数、テストメールの送信（`POST /api/admin/test_email`、自分のアドレスへキューを通さず送る）。
+- 対象外（後で）：ニュース・文書・フォーラム・ファイルの追加の通知、セキュリティ通知、パスワード再設定・登録のメール、受信メール、`emails_header` / `emails_footer` 以外のメールのテンプレート。
+- 比較（MailCompatTest）：Redmine 7.0.3 の `ActionMailer` のテスト配信で捕まえたメールと `Notifier` の結果を、宛先・件名・From・Message-ID / References・ヘッダーで比較（チケットの作成・注記とステータス・グループへの担当替え・非公開注記・一部のロールだけが見えるカスタムフィールド・説明のメンション・優先度の高いチケット・関連・Wiki の作成と更新、すべての `mail_notification`、ロックされた利用者、通知用の追加アドレス）。
 
 ---
 
@@ -501,7 +512,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 
 - イメージ：tamacat-httpd 1.7 イメージ（distroless、jlink 済み Java 25、UID 65532）に WAR と設定を追加する（tamacat-monitor と同じ Dockerfile 構成）。
 - 添付のローカルストレージはボリューム（`/app/files`）をマウントする。Redmine と共存するときは Redmine コンテナの `/usr/src/redmine/files` と同じボリュームを使う（UID の違いに注意。Redmine 公式イメージは UID 999）。
-- 設定：環境変数（接頭辞 `TTKT_`、仮）> 設定ファイル。主な項目：DB 接続、`TTKT_DATABASE_CIPHER_KEY(_FILE)`、ストレージ種別と各設定、SMTP、WebAuthn の RP ID。
+- 設定：環境変数（接頭辞 `TTKT_`、仮）> 設定ファイル。主な項目：DB 接続、`TTKT_DATABASE_CIPHER_KEY(_FILE)`、ストレージ種別と各設定、SMTP（5.21）、WebAuthn の RP ID。
 - ヘルスチェック：`/health`（DB、ストレージ、スキーマ検査の結果）。
 - 新しい DB の作成：`TTKT_DB_INIT`（`ja` / `en`）を設定すると、DB に Redmine のテーブルがないときだけ起動時に作る（T-010。テーブルがある DB には何もしない）。コンテナ一式は `docker/`（tickets・MySQL 8.4・共存確認用の Redmine 7.0.3）。
 - ローカル開発：H2（ファイルモード）+ ローカルストレージで `mvn` だけで起動できるようにする。互換性検証は podman で Redmine 7.0.3 + MySQL 8.4 を起動する（[reference/README.md](reference/README.md)）。

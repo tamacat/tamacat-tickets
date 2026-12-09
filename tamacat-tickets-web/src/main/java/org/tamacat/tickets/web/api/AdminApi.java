@@ -58,7 +58,8 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/custom_fields/{id}/enumerations[/{v}]   GET POST {custom_field_enumeration} PUT {custom_field_enumerations} DELETE?reassign_to_id=
  * /api/admin/users[/{id}]?status=&amp;name=&amp;group_id=    GET POST {user, pref} PUT DELETE   (sudo); PUT /{id}/status {status}
  * /api/admin/groups[/{id}]                           GET POST {group} PUT DELETE (sudo); POST /{id}/users {user_ids}; DELETE /{id}/users/{u}
- * /api/admin/settings                                GET PUT {settings: {...}} (sudo)
+ * /api/admin/settings                                GET PUT {settings: {...}} (sudo); GET also has mail {delivery, queued, failed}
+ * /api/admin/test_email                              POST: a test mail to the administrator now (T-303)
  * /api/admin/projects?status=&amp;name=                  GET (T-302; status default 1, "" any)
  * </pre>
  */
@@ -161,9 +162,29 @@ public class AdminApi extends ApiServlet {
 			m.put("catalog", SettingAdmin.catalog().values());
 			m.put("values", new SettingAdmin(app().db(), app().clock()).values());
 			m.put("sudo", WebSession.sudoActive(req, app().clock().instant()));
+			org.tamacat.tickets.mail.MailQueue.Stats q = app().notifier().queue().stats();
+			m.put("mail", Map.of("delivery", app().mailSender().delivery(), "queued", q.queued(), "failed", q.failed()));
 			json(res, m);
 		}
 		default -> throw notFound(req);
+		}
+	}
+
+	/**
+	 * {@code POST /api/admin/test_email}: Redmine's {@code AdminController#test_email}, sent now to
+	 * the administrator; {@code {ok, to}} or {@code {ok: false, error}} with the delivery error.
+	 */
+	private void testEmail(HttpServletResponse res, UserAccount user) throws IOException {
+		java.util.Optional<org.tamacat.tickets.mail.MailMessage> m = app().notifier().testEmail(user);
+		if (m.isEmpty()) {
+			throw org.tamacat.tickets.common.ValidationException.of("base", "error.mail.noAddress");
+		}
+		try {
+			app().mailSender().send(m.get(), app().clock().instant());
+			ApiSupport.ok(res, Json.createObjectBuilder().add("ok", true).add("to", String.join(", ", m.get().to())).build());
+		} catch (jakarta.mail.MessagingException | RuntimeException e) {
+			org.slf4j.LoggerFactory.getLogger(AdminApi.class).warn("Test email failed", e);
+			ApiSupport.ok(res, Json.createObjectBuilder().add("ok", false).add("error", String.valueOf(e.getMessage())).build());
 		}
 	}
 
@@ -433,6 +454,7 @@ public class AdminApi extends ApiServlet {
 			created(res, new CustomFieldAdmin(app().db(), app().settings()).createEnumeration(id(seg[1]),
 					params(body, "custom_field_enumeration")));
 		}
+		case "test_email/1" -> testEmail(res, user);
 		case "users/1" -> {
 			if (sudo(req, res, user, body)) {
 				created(res, users().create(params(body, "user"), params(body, "pref")));

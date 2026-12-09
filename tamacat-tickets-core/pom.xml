@@ -59,6 +59,10 @@
       <groupId>org.jsoup</groupId>
       <artifactId>jsoup</artifactId>
     </dependency>
+    <dependency>
+      <groupId>org.eclipse.angus</groupId>
+      <artifactId>jakarta.mail</artifactId>
+    </dependency>
 
     <!-- For the command line tools (exec:java) and tests only: optional, so they do not
          reach modules that depend on core. The web module brings its own. -->
