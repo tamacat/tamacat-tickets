@@ -111,7 +111,7 @@ final class Recipients {
 
 	/** {@code user.pref[name]} as a boolean ({@code true} or "1"); {@code def} without preferences. */
 	boolean pref(long userId, String name, boolean def) {
-		Optional<String> raw = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ? order by id", userId),
+		Optional<String> raw = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ? order by id limit 1", userId),
 				r -> r.getString(1));
 		if (raw.isEmpty()) {
 			return def;

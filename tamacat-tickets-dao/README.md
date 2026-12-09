@@ -35,7 +35,7 @@ db.inTransaction(tx -> {
 | 識別子 | 危険文字の拒否（ブラックリスト） | `IdentifierRules`：`name` / `alias.name` の許可リスト。ソートは `Sort.fromRequest` の対応表経由のみ | 許可リスト方式のほうが漏れがない |
 | LIKE | 5 つの候補からエスケープ文字を選ぶ（全部含まれると未エスケープ） | 固定の `!` でエスケープし、`!` 自身もエスケープ | 未エスケープの抜け道をなくす |
 | 接続管理 | `DBAccessManager` / `ConnectionManager` の static 名前付きレジストリ、ThreadLocal の接続、`db.xml`（DI） | `Database`（DataSource + 方言）を明示的に生成。`Session` を引数で渡す | 依存関係を明示する。仮想スレッドでも同じように動く |
-| トランザクション | static な `Transaction` と `TransactionStateManager` | `Database#inTransaction(tx -> ...)`：正常終了でコミット、例外でロールバック | 終了処理の漏れをなくす |
+| トランザクション | static な `Transaction` と `TransactionStateManager` | `Database#inTransaction(tx -> ...)`：正常終了でコミット、例外でロールバック。実行中は同じスレッドからの `Database` の呼び出しもその接続を使い、入れ子の `inTransaction` は外側に合流する（Rails と同じくスレッドごとに 1 本） | 終了処理の漏れをなくす |
 | プール | `StackObjectPool`（検証は null チェックのみ） | `ConnectionPool`：公平な Semaphore、`isValid` による検証、最大寿命・アイドルタイムアウト、返却時の状態リセット、閉じ忘れた Statement の close、リーク検出、統計 | 長時間運用での接続切れや状態の持ち越しを防ぐ |
 | 方言 | MySQL、Oracle | MySQL、H2（ローカル開発・テスト）、PostgreSQL（ページングはバインド） | 要件（DESIGN.md 2） |
 | 結果の受け取り | リフレクションによる ORM（`MapBasedORMappingBean`） | `RowMapper`（record などへ明示的に詰め替える） | Redmine の列の意味・保存形式を明示的に対応付けるほうが追いやすい |

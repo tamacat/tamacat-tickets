@@ -37,6 +37,13 @@ public final class Database implements SqlOperations {
 	private final DataSource dataSource;
 	private final SqlDialect dialect;
 	private final JdbcExecutor executor;
+	/**
+	 * The transaction of this thread: while it runs, this database's other calls on the thread use
+	 * its connection (as Rails does, one connection per thread). A request that reads through the
+	 * database inside its transaction then needs one connection, not two: with all the pool's
+	 * connections held by transactions, a second one would wait until the pool times out (T-309).
+	 */
+	private final ThreadLocal<Session> current = new ThreadLocal<>();
 
 	public Database(String name, DataSource dataSource, SqlDialect dialect) {
 		this(name, dataSource, dialect, Duration.ofSeconds(30), SqlListener.logging(Duration.ofSeconds(1)));
@@ -67,8 +74,15 @@ public final class Database implements SqlOperations {
 		return dialect;
 	}
 
-	/** Runs {@code work} with one connection in auto-commit mode. */
+	/**
+	 * Runs {@code work} with one connection in auto-commit mode; inside a transaction of this
+	 * thread, with the transaction's connection.
+	 */
 	public <R> R withSession(Function<Session, R> work) {
+		Session tx = current.get();
+		if (tx != null) {
+			return work.apply(tx);
+		}
 		Connection c;
 		try {
 			c = dataSource.getConnection();
@@ -92,8 +106,23 @@ public final class Database implements SqlOperations {
 		return inTransaction(TxOptions.DEFAULT, work);
 	}
 
+	/**
+	 * Runs {@code work} in a transaction. Inside a transaction of this thread, {@code work} joins it
+	 * (as a nested {@code transaction} block of Rails): it commits or rolls back with the outer one.
+	 */
 	public <R> R inTransaction(TxOptions options, Function<Session, R> work) {
-		return withSession(s -> s.inTransaction(options, work));
+		Session tx = current.get();
+		if (tx != null) {
+			return work.apply(tx);
+		}
+		return withSession(s -> {
+			current.set(s);
+			try {
+				return s.inTransaction(options, work);
+			} finally {
+				current.remove();
+			}
+		});
 	}
 
 	@Override

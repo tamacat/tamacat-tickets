@@ -243,16 +243,32 @@ public final class AttachmentService {
 			LOG.error("Cannot send attachment {}: {}/{} does not exist", id, a.diskDirectory(), a.diskFilename());
 			throw new NotFoundException("file of attachment " + id);
 		}
-		String type = a.contentType();
-		if (type == null || type.isBlank() || type.equals("application/octet-stream")) {
-			type = Optional.ofNullable(MimeTypes.of(a.filename())).orElse("application/octet-stream");
-		}
 		try {
-			return new Download(a, type, a.filename().toLowerCase(Locale.ROOT).endsWith(".pdf"),
+			return new Download(a, downloadType(a.filename(), a.contentType()), inline(a.filename()),
 					storage.open(a.diskDirectory(), a.diskFilename()));
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
+	}
+
+	/** AttachmentsController#disposition: a PDF (by the file name, Attachment#is_pdf?) is shown inline. */
+	static boolean inline(String filename) {
+		return filename.toLowerCase(Locale.ROOT).endsWith(".pdf");
+	}
+
+	/**
+	 * AttachmentsController#detect_content_type: the stored type, or the one of the file name. The
+	 * stored type comes from the uploader, so a file shown inline is always sent as a PDF: never as
+	 * HTML or another type the browser would render in this site (T-309).
+	 */
+	static String downloadType(String filename, String stored) {
+		if (inline(filename)) {
+			return "application/pdf";
+		}
+		if (stored == null || stored.isBlank() || stored.equals("application/octet-stream")) {
+			return Optional.ofNullable(MimeTypes.of(filename)).orElse("application/octet-stream");
+		}
+		return stored;
 	}
 
 	/** Attachment#visible?: the container's attachments are visible, or the author for a lone upload. */

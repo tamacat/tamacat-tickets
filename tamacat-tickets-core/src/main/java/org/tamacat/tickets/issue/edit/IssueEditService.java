@@ -1780,6 +1780,11 @@ public final class IssueEditService {
 		beforeValidation(e);
 		validate(e);
 		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+		// the user's preferences row (read for the automatic watchers) is made before, in a short
+		// transaction: made inside, concurrent saves could deadlock or add duplicates (T-309)
+		if (e.user != null) {
+			new org.tamacat.tickets.user.AccountService(db, settingsRepository, clock).ensurePreferences(e.user.id());
+		}
 		AfterCommit after = db.inTransaction(tx -> {
 			AfterCommit a = new AfterCommit();
 			saveInTx(tx, e, now, a);
@@ -2291,6 +2296,10 @@ public final class IssueEditService {
 	 * Returns its {@code auto_watch_on}.
 	 */
 	private List<String> createPreferences(SqlOperations tx, long userId) {
+		// another user (an assignee) without preferences; the acting user's row is made before the
+		// transaction (#save). The settings with the transaction's connection: holding it, a second
+		// one could wait for the pool (T-309)
+		SettingsRepository settingsRepository = new SettingsRepository(tx);
 		List<String> autoWatch = IssueSettings.of(settingsRepository).defaultAutoWatchOn();
 		Map<Object, Object> others = new LinkedHashMap<>();
 		others.put(RubySymbol.of("no_self_notified"), settingsRepository.raw("default_users_no_self_notified").orElse("1"));
@@ -2310,7 +2319,7 @@ public final class IssueEditService {
 
 	/** UserPreference#auto_watch_on: the stored list, or the setting's default for a user without preferences. */
 	private List<String> autoWatchOn(SqlOperations tx, long userId) {
-		Optional<String> others = tx.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", userId),
+		Optional<String> others = tx.queryOne(PreparedSql.of("select others from user_preferences where user_id = ? order by id limit 1", userId),
 				r -> r.getString(1) == null ? "" : r.getString(1));
 		if (others.isEmpty()) {
 			return createPreferences(tx, userId);

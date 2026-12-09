@@ -554,7 +554,7 @@ public final class IssueDetailService {
 		if (user == null) {
 			return false;
 		}
-		Optional<String> others = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", user.id()),
+		Optional<String> others = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ? order by id limit 1", user.id()),
 				r -> r.getString(1));
 		if (others.isEmpty() || others.get() == null || others.get().isBlank()) {
 			return false;

@@ -103,6 +103,39 @@ class DatabaseTest {
 	}
 
 	@Test
+	void callsInsideATransactionUseItsConnection() {
+		// the database's calls on the thread of a transaction: its connection, its uncommitted rows
+		db.inTransaction(tx -> {
+			tx.update(PreparedSql.of("insert into hosts (host) values (?)", "in_tx"));
+			assertEquals(1, pool.stats().active(), "one connection");
+			assertEquals(1L, db.queryOne(PreparedSql.of("select count(*) from hosts"), r -> r.getLong(1)).orElseThrow());
+			assertEquals(1, pool.stats().active());
+			// a nested transaction of the database joins it
+			db.inTransaction(inner -> inner.update(PreparedSql.of("insert into hosts (host) values (?)", "joined")));
+			return null;
+		});
+		assertEquals(2L, db.queryOne(PreparedSql.of("select count(*) from hosts"), r -> r.getLong(1)).orElseThrow());
+		assertThrows(IllegalStateException.class, () -> db.inTransaction(tx -> {
+			db.update(PreparedSql.of("insert into hosts (host) values (?)", "rolled_back"));
+			throw new IllegalStateException("fail");
+		}));
+		assertEquals(2L, db.queryOne(PreparedSql.of("select count(*) from hosts"), r -> r.getLong(1)).orElseThrow(), "rolled back with it");
+		assertEquals(0, pool.stats().active());
+		// another thread is not in the transaction
+		db.inTransaction(tx -> {
+			tx.update(PreparedSql.of("insert into hosts (host) values (?)", "not_seen"));
+			try {
+				long other = java.util.concurrent.CompletableFuture.supplyAsync(() -> db.queryOne(PreparedSql.of("select count(*) from hosts"),
+						r -> r.getLong(1)).orElseThrow()).get();
+				assertEquals(2L, other);
+			} catch (Exception e) {
+				throw new AssertionError(e);
+			}
+			return null;
+		});
+	}
+
+	@Test
 	void sessionCannotEscapeItsCallback() {
 		Session leaked = db.withSession(s -> s);
 		assertThrows(IllegalStateException.class, () -> leaked.update(PreparedSql.of("delete from hosts")));

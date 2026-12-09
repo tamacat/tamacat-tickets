@@ -95,7 +95,7 @@ public final class SavedQueryRepository {
 	public Optional<SavedQuery> defaultQuery(AccessControl access, UserAccount user, Long projectId) {
 		List<SavedQuery> visible = visible(access, user, projectId);
 		if (user != null) {
-			Optional<Long> pref = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ?", user.id()),
+			Optional<Long> pref = db.queryOne(PreparedSql.of("select others from user_preferences where user_id = ? order by id limit 1", user.id()),
 					r -> r.getString(1)).flatMap(SavedQueryRepository::defaultQueryOfPreferences);
 			if (pref.isPresent()) {
 				Optional<SavedQuery> q = visible.stream().filter(x -> x.id() == pref.get()).findFirst();

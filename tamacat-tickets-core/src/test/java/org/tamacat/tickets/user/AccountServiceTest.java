@@ -66,6 +66,35 @@ class AccountServiceTest {
 	}
 
 	@Test
+	void concurrentRequestsCreateOnePreferencesRow() throws Exception {
+		// user_preferences.user_id is not unique: requests of a user without preferences at the same
+		// time must not each add a row (T-309); duplicates made before are read as Redmine's has_one
+		db.update(PreparedSql.of("delete from user_preferences where user_id = 1"));
+		var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+		try {
+			var start = new java.util.concurrent.CountDownLatch(1);
+			List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+			for (int i = 0; i < 8; i++) {
+				futures.add(pool.submit(() -> {
+					start.await();
+					service.ensurePreferences(1);
+					return null;
+				}));
+			}
+			start.countDown();
+			for (var f : futures) {
+				f.get();
+			}
+		} finally {
+			pool.shutdown();
+		}
+		assertEquals(1L, db.queryOne(PreparedSql.of("select count(*) from user_preferences where user_id = 1"), r -> r.getLong(1)).orElseThrow());
+
+		db.update(PreparedSql.of("insert into user_preferences (user_id, others, hide_mail, time_zone) values (1, '', true, 'Tokyo')"));
+		assertEquals("", service.load(1).timeZone(), "the first row");
+	}
+
+	@Test
 	void validation() {
 		ValidationException e = assertThrows(ValidationException.class,
 				() -> service.update(1, Map.of("firstname", "", "mail", "x"), Map.of()));

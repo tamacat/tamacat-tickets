@@ -3,7 +3,7 @@
 全機能を一度に実装せず、**日常業務で使う主要機能から**段階的に実装する。
 各フェーズの終わりに「Redmine 7.0.3 と同じ DB で相互に読み書きできる」ことを正解比較テストで確認してから次へ進む。
 
-- ステータス: P0 完了（2026-11-28：T-001〜T-011 ✅）。P1 完了（2026-11-28：T-101〜T-113 ✅）。P2 完了（2026-12-08：T-201〜T-211 ✅）
+- ステータス: P0 完了（2026-11-28：T-001〜T-011 ✅）。P1 完了（2026-11-28：T-101〜T-113 ✅）。P2 完了（2026-12-08：T-201〜T-211 ✅）。P3 完了（2026-12-10：T-301〜T-309 ✅）
 - 設計: [DESIGN.md](DESIGN.md)、互換仕様: [COMPATIBILITY.md](COMPATIBILITY.md)、未決事項: [ISSUES.md](ISSUES.md)
 
 ---
@@ -99,7 +99,7 @@
 | T-306 ✅ | Textile の HTML 変換（自前のサブセット） | C-11。Redmine 同梱の RedCloth3 を移植、DESIGN.md 5.5 |
 | T-307 ✅ | 監査ログ（拡張）、管理者向けの状態画面（スキーマ検査、ストレージ、メールキュー） | DESIGN.md 5.24。`ttkt_audit_log`（V003） |
 | T-308 ✅ | 運用ドキュメント：Redmine からの切り替え手順と、Redmine への戻し手順 | [OPERATIONS.md](OPERATIONS.md) |
-| T-309 | 脆弱性診断・負荷試験 | tamacat-monitor docs/SECURITY.md・LOADTEST.md と同じ方法 |
+| T-309 ✅ | 脆弱性診断・負荷試験 | [SECURITY.md](SECURITY.md)・[LOADTEST.md](LOADTEST.md)（tamacat-monitor と同じ方法。Redmine 7.0.3 と比較） |
 
 **完了条件**：Redmine を停止しても運用でき、いつでも Redmine 7.0.3 に戻せる。
 

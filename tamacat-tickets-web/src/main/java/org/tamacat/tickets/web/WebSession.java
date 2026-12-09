@@ -28,6 +28,10 @@ public final class WebSession {
 	static final String CSRF = "ttkt.csrf";
 	static final String LOCALE = "ttkt.locale";
 	static final String SUDO = "ttkt.sudo";
+	/** When the session was signed in (the password must not have changed since). */
+	static final String SIGNED_IN_AT = "ttkt.signedInAt";
+	/** The two-factor scheme the session was first used with ("" for none). */
+	static final String TWOFA = "ttkt.twofa";
 
 	/** Redmine's sudo mode: a password entered in the last 15 minutes (sudo_mode_timeout). */
 	public static final java.time.Duration SUDO_TIMEOUT = java.time.Duration.ofMinutes(15);
@@ -189,6 +193,37 @@ public final class WebSession {
 		s.setAttribute(USER_ID, userId);
 		s.setAttribute(CSRF, newToken());
 		s.setAttribute(SUDO, java.time.Instant.now()); // signing in activates sudo mode (Redmine)
+		s.setAttribute(SIGNED_IN_AT, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+		s.removeAttribute(TWOFA);
+	}
+
+	/**
+	 * Whether the session must end because the user's credentials changed after it was signed in:
+	 * Redmine deletes the session tokens (User#destroy_tokens) when the password changes or
+	 * two-factor authentication is activated, which ends the other sessions; the session that made
+	 * the change signs in again ({@link #login}). A locked user is handled by AuthFilter (T-309).
+	 */
+	public static boolean credentialsChanged(HttpServletRequest req, UserAccount user) {
+		HttpSession s = req.getSession(false);
+		if (s == null) {
+			return false;
+		}
+		String scheme = user.twofaScheme() == null ? "" : user.twofaScheme();
+		String atSignIn;
+		if (s.getAttribute(TWOFA) instanceof String a) {
+			atSignIn = a;
+		} else {
+			s.setAttribute(TWOFA, scheme);
+			atSignIn = scheme;
+		}
+		return credentialsChanged(s.getAttribute(SIGNED_IN_AT) instanceof java.time.Instant t ? t : null, atSignIn, user);
+	}
+
+	static boolean credentialsChanged(java.time.Instant signedInAt, String twofaAtSignIn, UserAccount user) {
+		// passwd_changed_on has seconds: a change in the second of the sign-in counts as before it
+		boolean password = signedInAt != null && user.passwdChangedOn() != null && user.passwdChangedOn().isAfter(signedInAt);
+		boolean twofa = twofaAtSignIn.isEmpty() && user.twofaScheme() != null && !user.twofaScheme().isEmpty();
+		return password || twofa;
 	}
 
 	public static void logout(HttpServletRequest req) {

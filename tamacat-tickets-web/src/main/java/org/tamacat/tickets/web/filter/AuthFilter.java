@@ -47,7 +47,8 @@ public class AuthFilter extends HttpFilter {
 		Long userId = WebSession.userId(req.getSession(false));
 		UserAccount user = null;
 		if (userId != null) {
-			user = AppContext.of(getServletContext()).users().findById(userId).filter(UserAccount::active).orElse(null);
+			user = AppContext.of(getServletContext()).users().findById(userId).filter(UserAccount::active)
+					.filter(u -> !WebSession.credentialsChanged(req, u)).orElse(null);
 			if (user == null) {
 				WebSession.logout(req);
 			}

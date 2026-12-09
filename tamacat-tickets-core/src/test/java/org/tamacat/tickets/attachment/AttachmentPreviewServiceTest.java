@@ -5,6 +5,8 @@
 package org.tamacat.tickets.attachment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -31,5 +33,17 @@ class AttachmentPreviewServiceTest {
 		assertEquals(AttachmentKinds.View.DIFF, AttachmentKinds.view("a.PATCH", 10, 512));
 		assertEquals(AttachmentKinds.View.IMAGE, AttachmentKinds.view("a.svg", 10, 512));
 		assertEquals(AttachmentKinds.View.VIDEO, AttachmentKinds.view("a.mp4", 10, 512));
+	}
+
+	@Test
+	void downloadType() {
+		// only a PDF is shown inline, and always as a PDF whatever type the uploader gave (T-309)
+		assertTrue(AttachmentService.inline("a.PDF"));
+		assertFalse(AttachmentService.inline("a.html"));
+		assertEquals("application/pdf", AttachmentService.downloadType("x.pdf", "text/html"));
+		assertEquals("application/pdf", AttachmentService.downloadType("x.pdf", null));
+		assertEquals("text/html", AttachmentService.downloadType("x.html", "text/html"));
+		assertEquals("image/png", AttachmentService.downloadType("x.png", "application/octet-stream"));
+		assertEquals("application/octet-stream", AttachmentService.downloadType("x.unknown-ext", ""));
 	}
 }

@@ -12,7 +12,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.tamacat.dao.PreparedSql;
-import org.tamacat.sql.Database;
+import org.tamacat.sql.SqlOperations;
 import org.tamacat.tickets.yaml.RubyYaml;
 import org.tamacat.tickets.yaml.UnsupportedYamlException;
 
@@ -28,9 +28,13 @@ public final class SettingsRepository {
 
 	private static final Logger LOG = LoggerFactory.getLogger(SettingsRepository.class);
 
-	private final Database db;
+	private final SqlOperations db;
 
-	public SettingsRepository(Database db) {
+	/**
+	 * @param db the database, or a transaction to read the settings with its connection (a
+	 *           transaction that needs a second connection can wait for the pool, T-309)
+	 */
+	public SettingsRepository(SqlOperations db) {
 		this.db = Objects.requireNonNull(db, "db");
 	}
 

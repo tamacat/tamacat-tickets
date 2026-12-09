@@ -533,6 +533,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 - SQL は bind 専用（tamacat-dao 改良版）。クエリのフィルター（列名・演算子）は許可リストで SQL に変換する。
 - 秘密情報：`database_cipher_key`（Redmine と共通の値が必要）、DB パスワード、S3 の認証情報は `*_FILE`（コンテナのシークレット）で受け取る。ログに出さない。
 - 監査ログ：管理操作・認証イベントを `ttkt_audit_log` に記録する（拡張。T-307、5.24）。
+- 診断：コードレビューと稼働中のコンテナへの試験の結果は [SECURITY.md](SECURITY.md)、負荷試験（Redmine 7.0.3 との比較）は [LOADTEST.md](LOADTEST.md)（T-309）。セッションはパスワードの変更・2 段階認証の有効化で他の端末のものも終わる（Redmine の `User#destroy_tokens`）。
 - サプライチェーン：`mvn package` で CycloneDX の SBOM を 2 つ出力する（Java のライブラリ：`target/bom.json`、画面に同梱する npm パッケージ：`tamacat-tickets-ui/target/bom.json`。テスト用・開発用は含めない）。CI で成果物として保存する。
 - SCA（依存の脆弱性）：CI で 2 つの SBOM を Trivy で調べ、修正版のある MEDIUM 以上の脆弱性があれば失敗にする（`trivy-action` はコミット SHA で固定）。ほかに `npm audit --omit=dev`、プルリクエストの `dependency-review-action`、Dependabot（Maven・npm・Docker・GitHub Actions）。CI は毎週も動かし、依存を変えていなくても新しい脆弱性に気づけるようにする。手元では `trivy sbom target/bom.json` で同じ確認ができる。
 - SAST：GitHub CodeQL（`security-extended`）で Java と TypeScript を push・プルリクエスト・毎週に解析し、結果はリポジトリの Security タブ（Code scanning）に出る。

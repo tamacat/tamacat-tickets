@@ -42,7 +42,7 @@ public record QueryContext(Long userId, List<Long> groupIds, ZoneId zone, LocalD
 			id = user.id();
 			groups = db.queryList(PreparedSql.of("select group_id from groups_users where user_id = ? order by group_id", user.id()),
 					r -> r.getLong(1));
-			java.util.Optional<ZoneId> own = db.queryOne(PreparedSql.of("select time_zone from user_preferences where user_id = ?",
+			java.util.Optional<ZoneId> own = db.queryOne(PreparedSql.of("select time_zone from user_preferences where user_id = ? order by id limit 1",
 					user.id()), r -> r.getString(1)).flatMap(RailsTimeZones::zone);
 			userZone = own.isPresent();
 			zone = own.orElse(zone);

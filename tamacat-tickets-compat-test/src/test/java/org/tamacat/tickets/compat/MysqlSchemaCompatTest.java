@@ -69,7 +69,15 @@ class MysqlSchemaCompatTest {
 		Compat.Pair p = compat.pair("extensions");
 		try (RedmineDatabase db = RedmineDatabase.open(compat.config(p.ticketsDb(), true))) {
 			assertEquals(RedmineDatabase.Extensions.READY, db.extensions());
-			assertEquals(2L, db.database().queryOne(PreparedSql.of("select count(*) from ttkt_schema_version"),
+			// one row per script of migrations.list (comments and blank lines aside)
+			long scripts;
+			try (var in = MysqlSchemaCompatTest.class.getClassLoader().getResourceAsStream("db/ttkt/migrations.list")) {
+				scripts = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().map(String::strip)
+						.filter(l -> !l.isEmpty() && !l.startsWith("#")).count();
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
+			assertEquals(scripts, db.database().queryOne(PreparedSql.of("select count(*) from ttkt_schema_version"),
 					r -> r.getLong(1)).orElseThrow());
 		}
 		assertEquals(List.of("false"), compat.runner.run(p.ticketsDb(),

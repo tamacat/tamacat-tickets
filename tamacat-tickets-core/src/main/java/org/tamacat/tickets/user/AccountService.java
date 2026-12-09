@@ -174,7 +174,13 @@ public final class AccountService {
 	 * (e.g. {@code User#today} for the time zone).
 	 */
 	public void ensurePreferences(long userId) {
+		if (prefs(db, userId).id != null) {
+			return; // the usual case, without a transaction
+		}
 		db.inTransaction(tx -> {
+			// the user's row first: concurrent requests wait here, and the read below (the
+			// transaction's first plain read) sees the row a request before has committed (T-309)
+			lockForPreferences(tx, userId);
 			if (prefs(tx, userId).id == null) {
 				createPreferences(tx, userId);
 			}
@@ -308,8 +314,18 @@ public final class AccountService {
 	private record Prefs(Long id, String raw, Map<Object, Object> others, boolean hideMail, String timeZone) {
 	}
 
+	/**
+	 * Locks the user's row before the preferences row is created: {@code user_preferences.user_id}
+	 * is not unique (Redmine's schema), so concurrent requests would each add one (T-309). It must
+	 * come first in its transaction: a locking read of the missing row would take a gap lock, and
+	 * two transactions adding rows of different users would deadlock.
+	 */
+	static void lockForPreferences(SqlOperations tx, long userId) {
+		tx.queryOne(PreparedSql.of("select id from users where id = ? for update", userId), r -> r.getLong(1));
+	}
+
 	private static Prefs prefs(SqlOperations q, long userId) {
-		return q.queryOne(PreparedSql.of("select id, others, hide_mail, time_zone from user_preferences where user_id = ? order by id", userId),
+		return q.queryOne(PreparedSql.of("select id, others, hide_mail, time_zone from user_preferences where user_id = ? order by id limit 1", userId),
 				r -> {
 					String raw = r.getString("others");
 					Map<Object, Object> others = new LinkedHashMap<>();
@@ -328,6 +344,8 @@ public final class AccountService {
 
 	/** User#pref for a user without preferences: a row with the defaults (as IssueEditService does). */
 	private Prefs createPreferences(SqlOperations tx, long userId) {
+		// the settings with the transaction's connection (see IssueEditService#createPreferences)
+		SettingsRepository settings = new SettingsRepository(tx);
 		Map<Object, Object> others = new LinkedHashMap<>();
 		others.put(RubySymbol.of("no_self_notified"), settings.raw("default_users_no_self_notified").orElse("1"));
 		others.put(RubySymbol.of("auto_watch_on"),

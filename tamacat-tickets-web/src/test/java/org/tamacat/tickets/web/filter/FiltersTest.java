@@ -189,6 +189,34 @@ class FiltersTest {
 	}
 
 	@Test
+	void sessionsEndWhenThePasswordChangesOrTwofaIsActivated() throws Exception {
+		// Redmine's User#destroy_tokens (T-309): a session signed in before the change is signed out
+		java.time.Instant signedIn = java.time.Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		Session before = new Session().set("ttkt.userId", 5L).set("ttkt.signedInAt", signedIn);
+		Chain c1 = new Chain();
+		run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(before), c1);
+		assertTrue(c1.called(), "nothing changed yet");
+
+		app.db().update(PreparedSql.of("update users set passwd_changed_on = ? where id = 5", java.time.Instant.now().minusSeconds(60)));
+		Response r = run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(before), new Chain());
+		assertEquals(401, r.status());
+		assertTrue(before.invalidated());
+		// a session signed in after the change (the one that made it signs in again) goes on
+		Session after = new Session().set("ttkt.userId", 5L).set("ttkt.signedInAt", java.time.Instant.now());
+		Chain c2 = new Chain();
+		run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(after), c2);
+		assertTrue(c2.called());
+
+		// two-factor authentication activated after the session's first request
+		Chain c3 = new Chain();
+		run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(after), c3);
+		assertTrue(c3.called());
+		app.db().update(PreparedSql.of("update users set twofa_scheme = 'totp' where id = 5"));
+		assertEquals(401, run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(after), new Chain()).status());
+		assertTrue(after.invalidated());
+	}
+
+	@Test
 	void languageFromSessionThenUserThenBrowser() throws Exception {
 		Request browser = new Request("GET", "/login").locale(Locale.JAPANESE);
 		run(filter(new LocaleFilter()), browser, new Chain());
