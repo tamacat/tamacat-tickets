@@ -21,6 +21,11 @@ export function setCsrfToken(token: string): void {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', 'X-CSRF-Token': csrfToken };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method === 'DELETE' && body !== undefined) {
+    // the front server drops DELETE bodies: tunnel through POST (ApiServlet dispatches it to doDelete)
+    method = 'POST';
+    headers['X-HTTP-Method-Override'] = 'DELETE';
+  }
   let res: Response;
   try {
     res = await fetch(url(path), {

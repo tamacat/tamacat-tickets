@@ -54,6 +54,34 @@ public final class ApiSupport {
 		return readObject(req, MAX_BODY);
 	}
 
+	/** A JSON object body that may be absent (DELETE): no body or a blank one is an empty object. */
+	public static JsonObject readOptionalObject(HttpServletRequest req) throws IOException {
+		if (req.getContentLengthLong() > 0) {
+			return ApiSupport.readObject(req, 1024 * 1024);
+		}
+		if (req.getContentLengthLong() == 0 || req.getContentType() == null) {
+			return JsonValue.EMPTY_JSON_OBJECT;
+		}
+		// no Content-Length (chunked): an empty body is no body
+		req.setCharacterEncoding("UTF-8");
+		char[] buf = new char[64 * 1024];
+		int n = 0;
+		int r;
+		java.io.Reader in = req.getReader();
+		while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) {
+			n += r;
+		}
+		String text = new String(buf, 0, n);
+		if (text.isBlank()) {
+			return JsonValue.EMPTY_JSON_OBJECT;
+		}
+		try (jakarta.json.JsonReader jr = Json.createReader(new java.io.StringReader(text))) {
+			return jr.readObject();
+		} catch (jakarta.json.JsonException | IllegalStateException e) {
+			throw new BadRequestException("invalid JSON");
+		}
+	}
+
 	/** Reads a JSON object body of at most {@code max} characters. */
 	public static JsonObject readObject(HttpServletRequest req, long max) throws IOException {
 		if (req.getContentLengthLong() > max) {

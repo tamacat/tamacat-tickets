@@ -44,7 +44,11 @@ public abstract class ApiServlet extends HttpServlet {
 	@Override
 	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		try {
-			super.service(req, res);
+			if ("POST".equals(req.getMethod()) && "DELETE".equalsIgnoreCase(req.getHeader("X-HTTP-Method-Override"))) {
+				doDelete(req, res); // a DELETE with a body: the front server drops DELETE bodies
+			} else {
+				super.service(req, res);
+			}
 		} catch (ValidationException e) {
 			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, ApiSupport.fieldErrors(e.fieldErrors()));
 		} catch (BadRequestException | InvalidParameterException e) {

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
@@ -10,7 +10,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { ApiError, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
-import { Shell, useFlash, type Flash } from '../shell/Shell';
+import { NEXT_FLASH, Shell, useFlash, type Flash } from '../shell/Shell';
 
 /** A change that may need the password again (Redmine's sudo mode); the password is given on the retry. */
 export type Run = (password?: string) => Promise<unknown>;
@@ -30,7 +30,7 @@ export function go(path: string): void {
   window.location.href = url(path);
 }
 
-const NEXT_FLASH = 'ttkt.admin.flash';
+
 
 /** A success message shown by the next page (after a redirect). */
 export function flashNext(text: string): void {
@@ -52,17 +52,9 @@ export function AdminShell({ crumbs, flash, children, contentType }: {
   );
 }
 
-/** Flash messages, with the one left by the previous page. */
+/** Flash messages, with the one left by the previous page ({@link useFlash}). */
 export function useAdminFlash(): [Flash[], (type: Flash['type'], content: ReactNode) => void] {
-  const [flash, push] = useFlash();
-  useEffect(() => {
-    const text = sessionStorage.getItem(NEXT_FLASH);
-    if (text) {
-      sessionStorage.removeItem(NEXT_FLASH);
-      push('success', text);
-    }
-  }, []);
-  return [flash, push];
+  return useFlash();
 }
 
 /** Runs changes in sudo mode: asks for the password when the server wants it, then runs the change again. */

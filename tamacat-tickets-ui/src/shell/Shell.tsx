@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import AppLayout from '@cloudscape-design/components/app-layout';
 import BreadcrumbGroup, { type BreadcrumbGroupProps } from '@cloudscape-design/components/breadcrumb-group';
 import Flashbar, { type FlashbarProps } from '@cloudscape-design/components/flashbar';
@@ -12,6 +12,9 @@ import { boot, t, url } from '../lib/boot';
 
 export type Flash = FlashbarProps.MessageDefinition;
 
+/** sessionStorage key of a success message for the next page. */
+export const NEXT_FLASH = 'ttkt.admin.flash';
+
 /** Flash messages shown at the top of the content. */
 export function useFlash(): [Flash[], (type: Flash['type'], content: ReactNode) => void] {
   const [items, setItems] = useState<Flash[]>([]);
@@ -22,6 +25,14 @@ export function useFlash(): [Flash[], (type: Flash['type'], content: ReactNode) 
       ...list.slice(0, 4),
     ]);
   };
+  useEffect(() => {
+    // a success message left by the previous page (after a redirect)
+    const text = sessionStorage.getItem(NEXT_FLASH);
+    if (text) {
+      sessionStorage.removeItem(NEXT_FLASH);
+      push('success', text);
+    }
+  }, []);
   return [items, push];
 }
 

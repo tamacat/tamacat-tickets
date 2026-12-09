@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
+import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
@@ -12,10 +13,11 @@ import Spinner from '@cloudscape-design/components/spinner';
 import Table from '@cloudscape-design/components/table';
 
 import { api, errorText } from '../lib/api';
+import { DeleteProjectModal } from '../lib/project-delete';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { PROJECT_CLOSED, projectFromLocation, projectPath, type ProjectSummary } from '../lib/projects';
-import { Shell, useFlash } from '../shell/Shell';
+import { NEXT_FLASH, Shell, useFlash } from '../shell/Shell';
 
 interface TrackerCount {
   id: number;
@@ -35,6 +37,10 @@ interface Overview {
   timeEntries: boolean;
   roadmap: boolean;
   settings: boolean;
+  closable: boolean;
+  archivable: boolean;
+  deletable: boolean;
+  addSubproject: boolean;
 }
 
 /** A project's overview (Redmine: /projects/{identifier}). */
@@ -42,13 +48,42 @@ function ProjectPage() {
   const identifier = projectFromLocation(boot.contextPath);
   const [data, setData] = useState<Overview | null>(null);
   const [flash, push] = useFlash();
+  const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
+  const load = () =>
     api
       .get<Overview>(`/api/projects/${encodeURIComponent(identifier)}`)
       .then(setData)
       .catch((e) => push('error', errorText(e)));
+
+  useEffect(() => {
+    load();
   }, []);
+
+  // ProjectsController#close, #reopen (close_project), #archive (administrators)
+  const lifecycle = (what: string) => {
+    if (!data) return;
+    const confirmKey = { close: 'project.closeConfirm', archive: 'admin.project.archiveConfirm' }[what];
+    if (confirmKey && !window.confirm(t(confirmKey))) return;
+    api
+      .post(`/api/projects/${encodeURIComponent(data.project.identifier)}/${what}`, {})
+      .then(() => {
+        if (what === 'archive') window.location.href = url('/admin/projects');
+        else load();
+      })
+      .catch((e) => push('error', errorText(e)));
+  };
+
+  const menu = data
+    ? [
+        ...(data.addSubproject ? [{ id: 'subproject', text: t('project.newSubproject'), href: url(`/projects/new?parent_id=${data.project.id}`) }] : []),
+        ...(data.closable
+          ? [data.project.status === PROJECT_CLOSED ? { id: 'reopen', text: t('project.reopen') } : { id: 'close', text: t('project.close') }]
+          : []),
+        ...(data.archivable ? [{ id: 'archive', text: t('admin.project.archive') }] : []),
+        ...(data.deletable ? [{ id: 'delete', text: t('project.delete') }] : []),
+      ]
+    : [];
 
   const p = data?.project;
   const breadcrumbs = [
@@ -78,6 +113,18 @@ function ProjectPage() {
                   {data.timeEntries && <Link href={url(`${projectPath(p.identifier)}/time_entries`)}>{t('timelog.title')}</Link>}
                   {data.settings && <Link href={url(`${projectPath(p.identifier)}/settings`)}>{t('settings.title')}</Link>}
                   <Link href={url(`${projectPath(p.identifier)}/search`)}>{t('nav.search')}</Link>
+                  {menu.length > 0 && (
+                    <ButtonDropdown
+                      variant="icon"
+                      ariaLabel={t('project.actions')}
+                      items={menu}
+                      disabled={boot.readOnly}
+                      onItemClick={(e) => {
+                        if (e.detail.id === 'delete') setDeleting(true);
+                        else if (e.detail.id !== 'subproject') lifecycle(e.detail.id);
+                      }}
+                    />
+                  )}
                 </SpaceBetween>
               }
             >
@@ -87,6 +134,19 @@ function ProjectPage() {
         >
           <SpaceBetween size="l">
             {p.status === PROJECT_CLOSED && <Alert type="info">{t('project.closedNotice')}</Alert>}
+            <DeleteProjectModal
+              project={deleting ? p : null}
+              subprojects={data.subprojects.map((s) => s.name)}
+              onClose={() => setDeleting(false)}
+              onDeleted={(admin) => {
+                sessionStorage.setItem(NEXT_FLASH, t('project.deleteScheduled'));
+                window.location.href = url(admin ? '/admin/projects' : '/projects');
+              }}
+              onError={(e) => {
+                setDeleting(false);
+                push('error', errorText(e));
+              }}
+            />
             <Container header={<Header variant="h2">{t('project.overview')}</Header>}>
               <SpaceBetween size="m">
                 {p.description ? <div className="ttkt-pre">{p.description}</div> : null}

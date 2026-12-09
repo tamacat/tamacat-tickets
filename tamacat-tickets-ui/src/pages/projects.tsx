@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Badge from '@cloudscape-design/components/badge';
 import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -17,6 +18,7 @@ import { Shell, useFlash } from '../shell/Shell';
 /** The projects the user may see, as a tree (Redmine: /projects). Active ones by default. */
 function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [creatable, setCreatable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [closed, setClosed] = useState(false);
   const [filter, setFilter] = useState('');
@@ -25,8 +27,11 @@ function ProjectsPage() {
   useEffect(() => {
     setLoading(true);
     api
-      .get<{ projects: ProjectSummary[] }>(`/api/projects${closed ? '?closed=1' : ''}`)
-      .then((r) => setProjects(r.projects))
+      .get<{ projects: ProjectSummary[]; creatable: boolean }>(`/api/projects${closed ? '?closed=1' : ''}`)
+      .then((r) => {
+        setProjects(r.projects);
+        setCreatable(r.creatable);
+      })
       .catch((e) => push('error', errorText(e)))
       .finally(() => setLoading(false));
   }, [closed]);
@@ -49,9 +54,16 @@ function ProjectsPage() {
             variant="awsui-h1-sticky"
             counter={loading ? undefined : `(${items.length})`}
             actions={
-              <Toggle checked={closed} onChange={(e) => setClosed(e.detail.checked)}>
-                {t('projects.showClosed')}
-              </Toggle>
+              <SpaceBetween direction="horizontal" size="m" alignItems="center">
+                <Toggle checked={closed} onChange={(e) => setClosed(e.detail.checked)}>
+                  {t('projects.showClosed')}
+                </Toggle>
+                {creatable && (
+                  <Button href={url('/projects/new')} iconName="add-plus">
+                    {t('project.new')}
+                  </Button>
+                )}
+              </SpaceBetween>
             }
           >
             {t('nav.projects')}

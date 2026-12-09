@@ -33,6 +33,12 @@ public final class AppContext implements AutoCloseable {
 	private final Clock clock;
 	private final String version;
 	private final org.tamacat.tickets.attachment.AttachmentService attachments;
+	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
+	private final java.util.concurrent.ExecutorService jobs = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "ttkt-jobs");
+		t.setDaemon(true);
+		return t;
+	});
 
 	public AppContext(AppConfig config, RedmineDatabase redmine, Clock clock, String version) {
 		this.config = Objects.requireNonNull(config, "config");
@@ -112,6 +118,22 @@ public final class AppContext implements AutoCloseable {
 		return new org.tamacat.tickets.issue.edit.IssueEditService(redmine.database(), settings, clock, attachments);
 	}
 
+	/** Project creation and life (T-302). */
+	public org.tamacat.tickets.project.ProjectLifecycleService projectLifecycle() {
+		return new org.tamacat.tickets.project.ProjectLifecycleService(redmine.database(), settings, clock, attachments);
+	}
+
+	/** Runs a job in the background; failures are logged. */
+	public void background(String name, Runnable job) {
+		jobs.execute(() -> {
+			try {
+				job.run();
+			} catch (RuntimeException e) {
+				org.slf4j.LoggerFactory.getLogger(AppContext.class).error("Background job {} failed", name, e);
+			}
+		});
+	}
+
 	public Clock clock() {
 		return clock;
 	}
@@ -123,6 +145,15 @@ public final class AppContext implements AutoCloseable {
 
 	@Override
 	public void close() {
+		jobs.shutdown();
+		try {
+			if (!jobs.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)) {
+				jobs.shutdownNow();
+			}
+		} catch (InterruptedException e) {
+			jobs.shutdownNow();
+			Thread.currentThread().interrupt();
+		}
 		redmine.close();
 	}
 }

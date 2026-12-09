@@ -12,6 +12,7 @@ import { mount } from '../lib/mount';
 import { AdminShell, useAdminFlash } from '../admin/common';
 import { CustomFieldEnumerationsPage, CustomFieldFormPage, CustomFieldsPage } from '../admin/custom-fields';
 import { EnumerationFormPage, EnumerationsPage } from '../admin/enumerations';
+import { AdminProjectsPage } from '../admin/projects';
 import { RoleFormPage, RolePermissionsPage, RolesPage } from '../admin/roles';
 import { SettingsPage } from '../admin/settings';
 import { StatusFormPage, StatusesPage } from '../admin/statuses';
@@ -20,6 +21,7 @@ import { GroupFormPage, GroupsPage, UserFormPage, UsersPage } from '../admin/use
 import { WorkflowCopyPage, WorkflowPermissionsPage, WorkflowsPage } from '../admin/workflows';
 
 const MENU: [string, string, IconProps.Name][] = [
+  ['/admin/projects', 'admin.projects', 'folder'],
   ['/users', 'admin.users', 'user-profile'],
   ['/groups', 'admin.groups', 'group'],
   ['/roles', 'admin.roles', 'lock-private'],
@@ -75,6 +77,7 @@ function route(path: string) {
       return form(<CustomFieldsPage />, (id) => <CustomFieldFormPage id={id} />);
     case 'enumerations': return form(<EnumerationsPage />, (id) => <EnumerationFormPage id={id} />);
     case 'settings': return <SettingsPage />;
+    case 'admin': return seg[1] === 'projects' ? <AdminProjectsPage /> : <AdminIndex />;
     default: return <AdminIndex />;
   }
 }

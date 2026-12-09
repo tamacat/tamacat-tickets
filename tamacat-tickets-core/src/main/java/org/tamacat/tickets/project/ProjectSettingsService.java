@@ -141,25 +141,7 @@ public final class ProjectSettingsService {
 		boolean publicEditable = access.allowedTo("select_project_publicity", p.id());
 		boolean modulesEditable = access.allowedTo("select_project_modules", p.id());
 		boolean inheritEditable = inheritEditable(p, access);
-		List<ParentOption> parents = null;
-		List<Long> allowed = allowedParents(p, access);
-		if (!allowed.stream().filter(Objects::nonNull).toList().isEmpty()) {
-			parents = new ArrayList<>();
-			if (allowed.contains(null)) {
-				parents.add(new ParentOption(null, "", 0));
-			}
-			// project_tree_options_for_select: in tree order, indented
-			List<Project> all = db.queryList(PreparedSql.of("select " + ProjectRepository.COLUMNS + " from projects order by lft"),
-					ProjectRepository::map);
-			List<Project> open = new ArrayList<>();
-			for (Project x : all) {
-				open.removeIf(a -> !a.contains(x));
-				if (allowed.contains(x.id())) {
-					parents.add(new ParentOption(x.id(), x.name(), (int) open.stream().filter(a -> allowed.contains(a.id())).count()));
-				}
-				open.add(x);
-			}
-		}
+		List<ParentOption> parents = parentOptions(allowedParents(p, access));
 		List<String> enabled = db.queryList(PreparedSql.of("select name from enabled_modules where project_id = ? order by id", p.id()),
 				r -> r.getString(1));
 		List<Option> trackers = masters.trackers().stream().map(t -> new Option(t.id(), t.name())).toList();
@@ -217,7 +199,7 @@ public final class ProjectSettingsService {
 	}
 
 	/** {@code Role.givable}: roles given to members, by position. */
-	private List<Option> givableRoles() {
+	List<Option> givableRoles() {
 		return db.queryList(PreparedSql.of("select id, name from roles where builtin = 0 order by position, id"),
 				r -> new Option(r.getLong(1), r.getString(2)));
 	}
@@ -330,6 +312,31 @@ public final class ProjectSettingsService {
 		return list;
 	}
 
+	/**
+	 * The parent select ({@code project_tree_options_for_select}, in tree order, indented); null when
+	 * no project is allowed (the field is not shown).
+	 */
+	List<ParentOption> parentOptions(List<Long> allowed) {
+		if (allowed.stream().filter(Objects::nonNull).toList().isEmpty()) {
+			return null;
+		}
+		List<ParentOption> parents = new ArrayList<>();
+		if (allowed.contains(null)) {
+			parents.add(new ParentOption(null, "", 0));
+		}
+		List<Project> all = db.queryList(PreparedSql.of("select " + ProjectRepository.COLUMNS + " from projects order by lft"),
+				ProjectRepository::map);
+		List<Project> open = new ArrayList<>();
+		for (Project x : all) {
+			open.removeIf(a -> !a.contains(x));
+			if (allowed.contains(x.id())) {
+				parents.add(new ParentOption(x.id(), x.name(), (int) open.stream().filter(a -> allowed.contains(a.id())).count()));
+			}
+			open.add(x);
+		}
+		return parents;
+	}
+
 	/** The attributes of {@code projects} the forms change. */
 	private static final class Rec {
 		String name;
@@ -381,11 +388,11 @@ public final class ProjectSettingsService {
 				}).orElseThrow(() -> new NotFoundException("project " + projectId));
 	}
 
-	private List<CustomField> editableFields(long projectId, AccessControl access) {
+	List<CustomField> editableFields(long projectId, AccessControl access) {
 		return masters.customFields("ProjectCustomField").stream().filter(cf -> masters.visibleBy(cf, projectId, access)).toList();
 	}
 
-	private Map<Long, String> storedValues(long projectId) {
+	Map<Long, String> storedValues(long projectId) {
 		Map<Long, String> values = new LinkedHashMap<>();
 		db.queryList(PreparedSql.of("select custom_field_id, `value` from custom_values where customized_type = ? and customized_id = ?"
 				+ " order by id", "Project", projectId), r -> new Object[] { r.getLong(1), r.getString(2) })
@@ -393,17 +400,17 @@ public final class ProjectSettingsService {
 		return values;
 	}
 
-	private static String str(Object v) {
+	static String str(Object v) {
 		return v == null ? null : String.valueOf(v);
 	}
 
-	private static boolean bool(Object v) {
+	static boolean bool(Object v) {
 		String s = str(v);
 		return Boolean.TRUE.equals(v) || "1".equals(s) || "true".equals(s);
 	}
 
 	/** Rails' integer cast: a number, else nil. */
-	private static Long id(Object v) {
+	static Long id(Object v) {
 		String s = str(v);
 		if (s == null || !s.strip().matches("[+-]?\\d{1,18}")) {
 			return null;
@@ -411,7 +418,7 @@ public final class ProjectSettingsService {
 		return Long.parseLong(s.strip());
 	}
 
-	private static List<String> list(Object v) {
+	static List<String> list(Object v) {
 		List<String> out = new ArrayList<>();
 		if (v instanceof Collection<?> c) {
 			c.forEach(x -> out.add(x == null ? "" : String.valueOf(x)));
@@ -421,15 +428,15 @@ public final class ProjectSettingsService {
 		return out;
 	}
 
-	private static Object s(String v) {
+	static Object s(String v) {
 		return v == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : v;
 	}
 
-	private static Object l(Long v) {
+	static Object l(Long v) {
 		return v == null ? BindValue.ofNull(java.sql.Types.INTEGER) : v;
 	}
 
-	private static int chars(String s) {
+	static int chars(String s) {
 		return s == null ? 0 : s.codePointCount(0, s.length());
 	}
 
@@ -639,7 +646,7 @@ public final class ProjectSettingsService {
 		replaceJoin("custom_fields_projects", "custom_field_id", projectId, wanted);
 	}
 
-	private List<Long> existingIds(List<String> ids, String sql) {
+	List<Long> existingIds(List<String> ids, String sql) {
 		List<Long> out = new ArrayList<>();
 		for (String s : ids) {
 			if (s.isBlank()) {
@@ -739,7 +746,7 @@ public final class ProjectSettingsService {
 	}
 
 	/** {@code Project#remove_inherited_member_roles}: the roles inherited from outside the project. */
-	private void removeInheritedMemberRoles(SqlOperations tx, long projectId) {
+	void removeInheritedMemberRoles(SqlOperations tx, long projectId) {
 		List<long[]> mrs = tx.queryList(PreparedSql.of("select mr.id, mr.inherited_from from member_roles mr join members m on m.id = mr.member_id"
 				+ " where m.project_id = ? order by mr.id", projectId), r -> new long[] { r.getLong(1), r.getNullableLong(2) == null ? 0
 						: r.getLong(2), r.getNullableLong(2) == null ? 0 : 1 });
@@ -753,7 +760,7 @@ public final class ProjectSettingsService {
 	}
 
 	/** {@code Project#add_inherited_member_roles}: the parent's member roles, inherited. */
-	private void addInheritedMemberRoles(SqlOperations tx, long projectId, Instant now) {
+	void addInheritedMemberRoles(SqlOperations tx, long projectId, Instant now) {
 		Object[] pr = tx.queryOne(PreparedSql.of("select parent_id, inherit_members from projects where id = ?", projectId),
 				r -> new Object[] { r.getNullableLong(1), r.getBoolean(2) }).orElseThrow();
 		if (pr[0] == null || !(Boolean) pr[1]) {

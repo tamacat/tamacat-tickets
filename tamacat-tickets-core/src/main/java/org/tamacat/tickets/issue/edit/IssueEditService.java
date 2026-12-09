@@ -3284,6 +3284,44 @@ public final class IssueEditService {
 	}
 
 	/**
+	 * {@code project.issues.each(&:destroy)} (T-302, {@code Project#destroy}): the project's issues by
+	 * id, each not deleted yet with its parent. Returns the "Subtask deleted" journals (parent, child)
+	 * that {@code after_commit} writes once the project is gone ({@link #parentJournals}).
+	 */
+	public List<long[]> destroyProjectIssues(SqlOperations tx, UserAccount user, long projectId, Instant now,
+			List<AttachmentService.Attachment> files) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		List<long[]> journals = new ArrayList<>();
+		for (long id : tx.queryList(PreparedSql.of("select id from issues where project_id = ? order by id", projectId), r -> r.getLong(1))) {
+			IssueRecord found = IssueRecord.load(tx, id).orElse(null);
+			if (found == null) {
+				continue; // deleted with its parent
+			}
+			destroyIssue(tx, editOf(user, access, st, found), found, false, now, files);
+			if (found.parentId != null) {
+				journals.add(new long[] { found.parentId, found.id });
+			}
+		}
+		return journals;
+	}
+
+	/** {@code create_parent_issue_journal} of deleted issues: "Subtask deleted" on the parents that remain. */
+	public void parentJournals(UserAccount user, List<long[]> journals, Instant now) {
+		IssueSettings st = IssueSettings.of(settingsRepository);
+		AccessControl access = AccessControl.forUser(db, user);
+		for (long[] j : journals) {
+			db.inTransaction(tx -> {
+				IssueRecord parent = IssueRecord.load(tx, j[0]).orElse(null);
+				if (parent != null) {
+					parentJournal(tx, editOf(user, access, st, parent), j[0], j[1], true, now);
+				}
+				return null;
+			});
+		}
+	}
+
+	/**
 	 * {@code Issue#destroy}: the children first ({@code destroy_children}, without updating the nested
 	 * set), then the journals, time entries, changesets, relations, attachments, custom values,
 	 * watchers and reactions, the row, and the parent's derived values.

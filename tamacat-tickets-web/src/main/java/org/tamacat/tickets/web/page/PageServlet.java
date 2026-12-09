@@ -29,7 +29,7 @@ import org.tamacat.tickets.web.WebSession;
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
-		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/users", "/users/*",
+		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
 		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings" })
 public class PageServlet extends HttpServlet {
@@ -51,6 +51,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/my/account", new PageDef("account", "account.title")),
 			Map.entry("/projects", new PageDef("projects", "nav.projects")),
 			Map.entry("/projects/*", new PageDef("project", "nav.projects")),
+			Map.entry("/projects/new", new PageDef("project-new", "project.new")),
 			Map.entry("/issues", new PageDef("issues", "nav.issues")),
 			Map.entry("/projects/*/issues", new PageDef("issues", "nav.issues")),
 			Map.entry("/issues/*", new PageDef("issue", "nav.issues")),
@@ -80,6 +81,22 @@ public class PageServlet extends HttpServlet {
 				return;
 			}
 			render(req, res, getServletContext(), "/admin", null);
+			return;
+		}
+		if (path.equals("/projects") && "/new".equals(info)) {
+			// ProjectsController#new: authorize_global (add_project, add_subprojects)
+			UserAccount u = WebSession.currentUser(req);
+			AppContext app = AppContext.of(getServletContext());
+			if (u == null) {
+				res.sendRedirect(req.getContextPath() + "/login?back_url=" + java.net.URLEncoder.encode(req.getRequestURI(),
+						java.nio.charset.StandardCharsets.UTF_8));
+				return;
+			}
+			if (!org.tamacat.tickets.project.ProjectCreateService.creatable(app.access(u))) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			render(req, res, getServletContext(), "/projects/new", null);
 			return;
 		}
 		if (path.equals("/projects") && info != null && !info.equals("/")) {

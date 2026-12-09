@@ -59,6 +59,7 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/users[/{id}]?status=&amp;name=&amp;group_id=    GET POST {user, pref} PUT DELETE   (sudo); PUT /{id}/status {status}
  * /api/admin/groups[/{id}]                           GET POST {group} PUT DELETE (sudo); POST /{id}/users {user_ids}; DELETE /{id}/users/{u}
  * /api/admin/settings                                GET PUT {settings: {...}} (sudo)
+ * /api/admin/projects?status=&amp;name=                  GET (T-302; status default 1, "" any)
  * </pre>
  */
 @WebServlet(urlPatterns = { "/api/admin", "/api/admin/*" })
@@ -86,34 +87,6 @@ public class AdminApi extends ApiServlet {
 
 	private static void json(HttpServletResponse res, Map<String, ?> m) throws IOException {
 		ApiSupport.ok(res, (JsonObject) AdminJson.of(m));
-	}
-
-	/** A JSON body, or an empty object when there is none (DELETE). */
-	private static JsonObject body(HttpServletRequest req) throws IOException {
-		if (req.getContentLengthLong() > 0) {
-			return ApiSupport.readObject(req, 1024 * 1024);
-		}
-		if (req.getContentLengthLong() == 0 || req.getContentType() == null) {
-			return JsonValue.EMPTY_JSON_OBJECT;
-		}
-		// no Content-Length (chunked): an empty body is no body
-		req.setCharacterEncoding("UTF-8");
-		char[] buf = new char[64 * 1024];
-		int n = 0;
-		int r;
-		java.io.Reader in = req.getReader();
-		while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) {
-			n += r;
-		}
-		String text = new String(buf, 0, n);
-		if (text.isBlank()) {
-			return JsonValue.EMPTY_JSON_OBJECT;
-		}
-		try (jakarta.json.JsonReader jr = Json.createReader(new java.io.StringReader(text))) {
-			return jr.readObject();
-		} catch (jakarta.json.JsonException | IllegalStateException e) {
-			throw new BadRequestException("invalid JSON");
-		}
 	}
 
 	private boolean sudo(HttpServletRequest req, HttpServletResponse res, UserAccount user, JsonObject body) throws IOException {
@@ -172,6 +145,14 @@ public class AdminApi extends ApiServlet {
 		case "custom_fields" -> getCustomFields(req, res, seg);
 		case "users" -> getUsers(req, res, seg);
 		case "groups" -> getGroups(req, res, seg);
+		case "projects" -> {
+			if (seg.length != 1) {
+				throw notFound(req);
+			}
+			String status = req.getParameter("status");
+			Integer st = status == null ? Integer.valueOf(1) : status.isBlank() ? null : Attrs.asInteger(status);
+			json(res, Map.of("projects", new Lookups(app().db()).adminProjects(st, req.getParameter("name"))));
+		}
 		case "settings" -> {
 			if (seg.length != 1) {
 				throw notFound(req);
@@ -405,7 +386,7 @@ public class AdminApi extends ApiServlet {
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
-		JsonObject body = body(req);
+		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);
 		}
@@ -489,7 +470,7 @@ public class AdminApi extends ApiServlet {
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
-		JsonObject body = body(req);
+		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);
 		}
@@ -590,7 +571,7 @@ public class AdminApi extends ApiServlet {
 	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
-		JsonObject body = body(req);
+		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);
 		}

@@ -469,8 +469,16 @@ public interface AttachmentStorage {
 - ユーザー：作成（設定の既定のメール通知・言語・個人設定、パスワードの自動生成、メールアドレスの行）、更新（パスワードは入力したときだけ、変更のある列だけ書く、メール変更でログイントークンを削除、通知するプロジェクト、グループ）、ロック・ロック解除（有効でなくなるとログイントークンを削除）、削除（`remove_references_before_destroy` と同じく作成者などを匿名ユーザーに付け替え、Webhook・OAuth・個人設定・メール・グループ所属を削除）。自分自身のロックと削除は画面と API で拒否する。グループ：名前（姓の列）、二要素認証の必須、ユーザーの追加・削除とメンバーの継承（`Memberships`）、組み込みグループは変更なし。
 - 設定：Redmine の `available_settings`（7.0.3 から取り出した `redmine-7.0.3-settings.yml`）に従い `Setting.set_all_from_params` と同じく保存：受信メールの正規表現・送信元メールアドレス・期日のオフセットの検証、リストの空要素の除去、シリアライズ（YAML）、整数の設定、値が変わったときだけ行を追加・更新、二要素認証を無効にすると全員のペアリングを解除。画面は Redmine と同じタブ（全般・表示・認証・API・プロジェクト・ユーザー・チケット・時間管理・ファイル・メール通知・受信メール・リポジトリ）。プロジェクト一覧・作業時間一覧の既定の列と修正用キーワード（ハッシュ）は表示のみ。
 - sudo モード：Redmine の `require_sudo_mode` と同じくロール・ユーザー・グループの作成・更新・削除、グループのユーザーの追加・削除、設定の保存はパスワードの再入力（15 分）が必要。無効なときは 403 `error.sudoRequired` を返し、画面はパスワードを求めて再送する。
-- 対象外：プロジェクトの管理（T-302）、LDAP 認証方式（`auth_source_id` は保持のみ）、セキュリティ通知のメール（T-303 以降）、カスタムフィールドの選択肢の値の付け替え以外の値の編集、プラグイン・Webhook・アプリケーション（OAuth）の管理。正規表現は Ruby ではなく Java の `Pattern` で検査する（違いは `MULTILINE` を付けて `^` `$` を行単位にそろえる）。権限名・設定名の表示は独自の訳（Redmine の訳文は使わない）。
+- 対象外：LDAP 認証方式（`auth_source_id` は保持のみ）、セキュリティ通知のメール（T-303 以降）、カスタムフィールドの選択肢の値の付け替え以外の値の編集、プラグイン・Webhook・アプリケーション（OAuth）の管理。正規表現は Ruby ではなく Java の `Pattern` で検査する（違いは `MULTILINE` を付けて `^` `$` を行単位にそろえる）。権限名・設定名の表示は独自の訳（Redmine の訳文は使わない）。
 - 比較（AdminCompatTest / AdminCustomFieldCompatTest / AdminUserCompatTest / AdminSettingCompatTest）：同じパラメータを Redmine 7.0.3 のモデル（コントローラと同じ手順）と tamacat-tickets で実行し、結果（保存・エラーの項目・拒否）とデータベースの変化（時刻・パスワードのハッシュ・トークンを除く）が一致。
+
+### 5.20 プロジェクトの作成・アーカイブ・閉鎖・削除（T-302）
+`ProjectCreateService`（作成）・`ProjectLifecycleService`（アーカイブ・閉鎖・削除）、`/api/projects`（`ProjectsApi`）と `/api/admin/projects`、画面は `/projects/new`（`project-new` バンドル）、プロジェクトの概要の「操作」メニュー、管理画面の「プロジェクト」（`/admin/projects`）。
+- 作成：`add_project`（サブプロジェクトは親の `add_subprojects`）。既定値は設定から（連番の識別子 `sequential_project_identifiers` は Ruby の `succ`、公開・モジュール・トラッカー）。システム管理者以外の公開・モジュール・継承の可否は新しいメンバーの既定ロール（`new_project_user_role_id`）の権限で決まり、作成者はそのロールでメンバーになる。検証は名前・識別子（必須・一意・100 文字・形式・予約語）・ホームページ・親・カスタムフィールド。入れ子集合への挿入、モジュール（Redmine の `enabled_module_names=` と同じ順、Wiki を有効にすると Wiki も作る）、トラッカー、カスタムフィールドの値、メンバーの継承（Redmine と同じく追加・削除・追加の順で ID を消費）。
+- アーカイブ（システム管理者）：子から順に、プロジェクト外のチケットがサブツリーのバージョンを使っていると拒否（`error.project.cannotArchive`）。状態が変わるときだけ `updated_on` を更新し、足りないカスタムフィールドの値を作る（`save_custom_field_values`）。アーカイブ解除も同じ。閉鎖・再開は `close_project`。
+- 削除：`delete_project`（システム管理者、またはサブプロジェクトのない自分の管理するプロジェクト）。sudo モードと識別子の入力（API キーでは不要）を確かめ、サブツリーを状態 10（削除予定）にしてからバックグラウンドのジョブ（`AppContext` の 1 スレッドの実行器）で Redmine の `before_destroy` の順に連鎖削除（チケット・作業時間・Wiki・ニュース・文書・フォーラム・バージョン・カテゴリ・メンバー・カスタムフィールドの値・添付ファイルなど、1 トランザクション）。親チケットの「子チケットの削除」の履歴はコミット後に書き、ファイルは最後に消す。ジョブは実行時に利用者とプロジェクトを確かめ直す。
+- フロントのサーバーは DELETE の本文を渡さないため、本文のある DELETE は画面が `POST` と `X-HTTP-Method-Override: DELETE` で送り、`ApiServlet` が `doDelete` に回す。
+- 比較（ProjectLifecycleCompatTest）：作成・アーカイブ・閉鎖・削除を Redmine 7.0.3 のモデルと tamacat-tickets で実行し、データベースの変化（時刻を除く）が一致。
 
 ---
 
