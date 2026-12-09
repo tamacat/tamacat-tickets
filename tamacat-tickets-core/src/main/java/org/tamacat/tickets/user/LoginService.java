@@ -122,11 +122,7 @@ public final class LoginService {
 			}
 			return new Result.TwofaRequired(user);
 		}
-		if (twofa != null && twofa.mustActivate(user)) {
-			// Redmine makes the user set it up first; that page comes with P3
-			LOG.info("Login for '{}' refused: two-factor authentication must be set up (in Redmine for now)", l);
-			return new Result.Failure("error.login.twofaSetupRequired");
-		}
+		// a user who must set up two-factor authentication is signed in and sent to that page (T-305)
 		lockout.recordSuccess(user.id(), l, clientIp, now);
 		LOG.info("Successful authentication for '{}' from {}", user.login(), clientIp);
 		return new Result.Success(user);

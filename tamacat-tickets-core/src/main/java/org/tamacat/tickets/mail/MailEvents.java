@@ -53,6 +53,22 @@ public final class MailEvents {
 	public record PasswordUpdated(long userId, long senderId, String remoteIp) implements Event {
 	}
 
+	/**
+	 * A two-factor authentication security notification ({@code Redmine::Twofa::Base}): paired,
+	 * unpaired, new backup codes, a backup code used. {@code senderId} is Redmine's
+	 * {@code User.current}: null when signing in (the anonymous user).
+	 */
+	/** {@code Mailer.deliver_settings_updated}: settings with security notifications changed (by {@code senderId}). */
+	public record SettingsUpdated(Long senderId, java.util.List<String> names, String remoteIp) implements Event {
+	}
+
+	public record Twofa(long userId, Long senderId, String kind, String remoteIp) implements Event {
+		public static final String PAIRED = "paired";
+		public static final String UNPAIRED = "unpaired";
+		public static final String BACKUP_CODES_GENERATED = "backupCodesGenerated";
+		public static final String BACKUP_CODE_USED = "backupCodeUsed";
+	}
+
 	private static final ThreadLocal<List<Event>> CURRENT = new ThreadLocal<>();
 
 	private MailEvents() {

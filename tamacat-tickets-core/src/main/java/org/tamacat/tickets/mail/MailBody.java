@@ -303,7 +303,24 @@ final class MailBody {
 			lines.add(texts.format(lang, "mail.remoteIp", Map.of("ip", remoteIp)));
 		}
 		lines.add(texts.get(lang, "mail.securityNotYou"));
-		return linkMail(subject, texts.get(lang, messageKey), url, lines, s);
+		// {field}: the scheme of twofa_mail_body_security_notification_paired
+		String message = texts.format(lang, messageKey, Map.of("field", texts.get(lang, "mail.twofaTotpName")));
+		return linkMail(subject, message, url, lines, s);
+	}
+
+	/** {@code settings_updated}: the names of the changed settings, then the link. */
+	Parts settingsUpdated(String lang, MailSettings s, List<String> names, String url, String remoteIp) {
+		String subject = "[" + (s.appTitle() == null ? "" : s.appTitle()) + "] " + texts.get(lang, "mail.securitySubject");
+		StringBuilder message = new StringBuilder(texts.get(lang, "mail.settingsUpdated"));
+		for (String n : names) {
+			message.append("\n  * ").append(texts.get(lang, "admin.setting." + n));
+		}
+		List<String> lines = new ArrayList<>();
+		if (remoteIp != null && !remoteIp.isBlank()) {
+			lines.add(texts.format(lang, "mail.remoteIp", Map.of("ip", remoteIp)));
+		}
+		lines.add(texts.get(lang, "mail.securityNotYou"));
+		return linkMail(subject, message.toString(), url, lines, s);
 	}
 
 	// ---- layout ---------------------------------------------------------------------------------

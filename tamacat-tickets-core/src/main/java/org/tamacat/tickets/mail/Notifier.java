@@ -108,6 +108,8 @@ public final class Notifier {
 				s.baseUrl() + "/login", u.login()));
 		case ActivationRequest a -> activationRequest(a.newUserId(), s);
 		case PasswordUpdated p -> passwordUpdated(p, s);
+		case MailEvents.Twofa t -> twofa(t, s);
+		case MailEvents.SettingsUpdated u -> settingsUpdated(u, s);
 		};
 	}
 
@@ -387,8 +389,59 @@ public final class Notifier {
 		Map<String, String> h = new LinkedHashMap<>();
 		r.principal(e.senderId()).ifPresent(x -> h.put("X-Redmine-Sender", x.login()));
 		h.put("X-Redmine-Url", url);
-		return compose("security_notification", u.get(), Optional.empty(), null, h, null, List.of(), null, s, r, null,
-				lang -> body.securityNotification(lang, s, "mail.passwordUpdated", url, e.remoteIp())).stream().toList();
+		return delivered(compose("security_notification", u.get(), Optional.empty(), null, h, null, List.of(), null, s, r, null,
+				lang -> body.securityNotification(lang, s, "mail.passwordUpdated", url, e.remoteIp())), e.userId()).stream().toList();
+	}
+
+	/**
+	 * {@code Mailer.deliver_security_notification} of {@code Redmine::Twofa::Base}: to the user
+	 * (default and notification addresses), sent by {@code User.current} (anonymous when signing in).
+	 */
+	private List<MailMessage> twofa(MailEvents.Twofa e, MailSettings s) {
+		Recipients r = new Recipients(db);
+		Optional<Person> u = r.principal(e.userId());
+		if (u.isEmpty()) {
+			return List.of();
+		}
+		String url = s.baseUrl() + "/my/account";
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Sender", e.senderId() == null ? "" : r.principal(e.senderId()).map(Person::login).orElse(""));
+		h.put("X-Redmine-Url", url);
+		String key = switch (e.kind()) {
+		case MailEvents.Twofa.PAIRED -> "mail.twofaPaired";
+		case MailEvents.Twofa.UNPAIRED -> "mail.twofaUnpaired";
+		case MailEvents.Twofa.BACKUP_CODES_GENERATED -> "mail.twofaBackupCodesGenerated";
+		default -> "mail.twofaBackupCodeUsed";
+		};
+		return delivered(compose("security_notification", u.get(), Optional.empty(), null, h, null, List.of(), null, s, r, null,
+				lang -> body.securityNotification(lang, s, key, url, e.remoteIp())), e.userId()).stream().toList();
+	}
+
+	/**
+	 * A security notification renders the time in the recipient's time zone ({@code format_time}
+	 * with the recipient as {@code User.current}): Redmine saves the recipient's default
+	 * preferences then, when the user has none.
+	 */
+	private Optional<MailMessage> delivered(Optional<MailMessage> m, long recipientId) {
+		if (m.isPresent()) {
+			new org.tamacat.tickets.user.AccountService(db, settings, clock).ensurePreferences(recipientId);
+		}
+		return m;
+	}
+
+	/** {@code Mailer.deliver_settings_updated}: to each active administrator; no {@code X-Redmine-Url}. */
+	private List<MailMessage> settingsUpdated(MailEvents.SettingsUpdated e, MailSettings s) {
+		Recipients r = new Recipients(db);
+		String url = s.baseUrl() + "/settings";
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Sender", e.senderId() == null ? "" : r.principal(e.senderId()).map(Person::login).orElse(""));
+		List<MailMessage> out = new ArrayList<>();
+		for (long id : db.queryList(PreparedSql.of("select id from users where type = 'User' and status = 1 and admin = ? order by id", true),
+				x -> x.getLong(1))) {
+			r.principal(id).flatMap(u -> delivered(compose("security_notification", u, Optional.empty(), null, h, null, List.of(), null, s, r,
+					null, lang -> body.settingsUpdated(lang, s, e.names(), url, e.remoteIp())), id)).ifPresent(out::add);
+		}
+		return out;
 	}
 
 	// ---- the mail -------------------------------------------------------------------------------

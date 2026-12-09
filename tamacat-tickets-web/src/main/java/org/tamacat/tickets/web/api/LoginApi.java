@@ -43,9 +43,12 @@ public class LoginApi extends ApiServlet {
 			case LoginService.Result.Success s -> {
 				UserAccount user = s.user();
 				WebSession.login(req, user.id());
+				boolean mustActivate = app().twofa().mustActivate(user); // start_user_session (T-305)
+				WebSession.setMustActivateTwofa(req, mustActivate);
 				ApiSupport.ok(res, Json.createObjectBuilder()
 						.add("csrfToken", WebSession.csrfToken(req))
 						.add("mustChangePassword", app().passwords().mustChange(user))
+						.add("mustActivateTwofa", mustActivate)
 						.build());
 			}
 			case LoginService.Result.TwofaRequired t -> {
@@ -83,7 +86,8 @@ public class LoginApi extends ApiServlet {
 			ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, "error.twofa.expired");
 			return;
 		}
-		if (app().twofa().verify(userId, ApiSupport.str(body, "code"))) {
+		// a backup code used is notified (sender: the anonymous user, no address: as Redmine)
+		if (app().twofa().verify(userId, ApiSupport.str(body, "code"), null, null)) {
 			WebSession.endTwofa(req);
 			app().login().twofaSucceeded(user, WebSession.clientIp(req));
 			WebSession.login(req, user.id());

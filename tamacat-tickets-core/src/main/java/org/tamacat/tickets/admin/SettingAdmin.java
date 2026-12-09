@@ -120,6 +120,16 @@ public final class SettingAdmin {
 	 * Redmine shows them) and nothing is saved then.
 	 */
 	public void save(Map<String, Object> params) {
+		save(params, null, null);
+	}
+
+	/**
+	 * As {@link #save(Map)}, by an administrator: turning two-factor authentication off sends each
+	 * user who had it the security notification from {@code senderId} (T-305).
+	 */
+	public void save(Map<String, Object> params, Long senderId, String remoteIp) {
+		this.senderId = senderId;
+		this.remoteIp = remoteIp;
 		Map<String, Object> settings = new LinkedHashMap<>(params);
 		if ("0".equals(String.valueOf(settings.get("default_issue_due_date_offset_enabled")))) {
 			settings.put("default_issue_due_date_offset", "");
@@ -127,12 +137,19 @@ public final class SettingAdmin {
 		ValidationException.Collector errors = new ValidationException.Collector();
 		validate(settings, errors);
 		errors.throwIfAny();
+		List<String> changes = new ArrayList<>();
 		for (var e : settings.entrySet()) {
 			Definition d = CATALOG.get(e.getKey());
 			if (d == null) {
 				continue;
 			}
-			set(d, fromParams(d.name(), e.getValue()));
+			if (set(d, fromParams(d.name(), e.getValue())) && d.securityNotifications()) {
+				changes.add(d.name());
+			}
+		}
+		if (!changes.isEmpty()) {
+			// Mailer.deliver_settings_updated: each active administrator (T-305)
+			org.tamacat.tickets.mail.MailEvents.add(new org.tamacat.tickets.mail.MailEvents.SettingsUpdated(senderId, List.copyOf(changes), remoteIp));
 		}
 	}
 
@@ -236,9 +253,12 @@ public final class SettingAdmin {
 		return out;
 	}
 
-	/** Setting[name] = value: the row is written when the value changes (an integer setting only with an integer). */
-	private void set(Definition d, Object value) {
-		db.inTransaction(tx -> {
+	/**
+	 * Setting[name] = value: the row is written when the value changes (an integer setting only
+	 * with an integer). True when the value is not the one before ({@code Setting[name] != previous_value}).
+	 */
+	private boolean set(Definition d, Object value) {
+		return db.inTransaction(tx -> {
 			if (d.name().equals("twofa") && "0".equals(str(value)) && twofaEnabled(tx)) {
 				unpairAll(tx);
 			}
@@ -251,18 +271,29 @@ public final class SettingAdmin {
 				text = value instanceof List<?> l ? rubyInspect(l) : String.valueOf(value);
 			}
 			if ("int".equals(d.format()) && !INTEGER.matcher(text).matches()) {
-				return null; // validates_numericality_of: save returns false
+				return false; // validates_numericality_of: save returns false
 			}
 			Optional<Object[]> row = tx.queryOne(PreparedSql.of("select id, `value` from settings where name = ? order by id desc", d.name()),
 					r -> new Object[] { r.getLong(1), r.getString(2) });
 			Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
 			if (row.isEmpty()) {
 				tx.insertAndGetKey(PreparedSql.of("insert into settings (name, `value`, updated_on) values (?, ?, ?)", d.name(), text, now));
+				return !Objects.equals(defaultText(d), text);
 			} else if (!Objects.equals(row.get()[1], text)) {
 				tx.update(PreparedSql.of("update settings set `value` = ?, updated_on = ? where id = ?", text, now, row.get()[0]));
+				return true;
 			}
-			return null;
+			return false;
 		});
+	}
+
+	/** The default value as the text it would be stored as. */
+	private static String defaultText(Definition d) {
+		Object v = d.defaultValue();
+		if (v == null) {
+			return d.serialized() ? RubyYaml.dump("") : "";
+		}
+		return d.serialized() ? RubyYaml.dump(v instanceof List<?> l ? new ArrayList<Object>(l) : v) : String.valueOf(v);
 	}
 
 	private static String rubyInspect(List<?> l) {
@@ -277,12 +308,16 @@ public final class SettingAdmin {
 		return !"0".equals(v);
 	}
 
-	/** Redmine::Twofa.unpair_all!: the users' second factor (TOTP key and last use) and backup codes go. */
+	/**
+	 * Redmine::Twofa.unpair_all!: the users' second factor (TOTP key and last use) and backup codes
+	 * go, each user with the security notification.
+	 */
 	private void unpairAll(SqlOperations tx) {
-		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
 		for (long id : tx.queryList(PreparedSql.of("select id from users where twofa_scheme is not null order by id"), r -> r.getLong(1))) {
-			tx.update(PreparedSql.of("update users set twofa_scheme = NULL, twofa_totp_key = NULL, twofa_totp_last_used_at = NULL, updated_on = ? where id = ?", now, id));
-			tx.update(PreparedSql.of("delete from tokens where user_id = ? and action = 'twofa_backup_code'", id));
+			new org.tamacat.tickets.user.TwofaService(db, new SettingsRepository(db), clock, null).destroyPairing(tx, id, senderId, remoteIp);
 		}
 	}
+
+	private Long senderId;
+	private String remoteIp;
 }

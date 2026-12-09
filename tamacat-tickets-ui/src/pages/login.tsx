@@ -19,6 +19,8 @@ import { FlashAlert } from '../shell/PublicPage';
 interface LoginResponse {
   csrfToken?: string;
   mustChangePassword?: boolean;
+  /** T-305: two-factor authentication must be set up first */
+  mustActivateTwofa?: boolean;
   twofa?: boolean;
 }
 
@@ -68,7 +70,7 @@ function LoginPage() {
         setBusy(false);
         return;
       }
-      window.location.href = r.mustChangePassword ? url('/my/password') : backUrl();
+      window.location.href = r.mustChangePassword ? url('/my/password') : r.mustActivateTwofa ? url('/my/twofa') : backUrl();
     } catch (e) {
       setError(errorText(e));
       setNotActivated(e instanceof ApiError && e.key === 'error.login.notActivated');

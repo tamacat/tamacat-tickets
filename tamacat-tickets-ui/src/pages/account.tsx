@@ -55,9 +55,11 @@ function AccountPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [flash, push] = useFlash();
 
+  const [twofa, setTwofa] = useState<{ enabled: boolean; active: boolean } | null>(null);
   const load = () => api.get<Account>('/api/my/account').then(setA).catch((e) => push('error', errorText(e)));
   useEffect(() => {
     load();
+    api.get<{ enabled: boolean; active: boolean }>('/api/my/twofa').then(setTwofa).catch(() => setTwofa(null));
   }, []);
 
   /** Runs a change; asks for the password when the server wants it, then runs it again. */
@@ -201,9 +203,14 @@ function AccountPage() {
 
           <Container header={<Header variant="h2">{t('account.security')}</Header>}>
             <SpaceBetween size="m">
-              <Box>
+              <SpaceBetween direction="horizontal" size="xs">
                 <Button href={url('/my/password')}>{t('password.title')}</Button>
-              </Box>
+                {twofa?.enabled && (
+                  <Button href={url('/my/twofa')}>
+                    {t('twofa.title')}: {twofa.active ? t('twofa.active') : t('twofa.notActive')}
+                  </Button>
+                )}
+              </SpaceBetween>
               <SpaceBetween size="xs">
                 <Box variant="awsui-key-label">{t('account.apiKey')}</Box>
                 {apiKey ? <Box variant="code">{apiKey}</Box> : null}

@@ -57,6 +57,7 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/custom_fields[/{id}]                    GET POST {type, custom_field, copy_from} PUT DELETE
  * /api/admin/custom_fields/{id}/enumerations[/{v}]   GET POST {custom_field_enumeration} PUT {custom_field_enumerations} DELETE?reassign_to_id=
  * /api/admin/users[/{id}]?status=&amp;name=&amp;group_id=    GET POST {user, pref} PUT DELETE   (sudo); PUT /{id}/status {status}
+ *                                                    POST /{id}/twofa/deactivate (another user's, T-305)
  * /api/admin/groups[/{id}]                           GET POST {group} PUT DELETE (sudo); POST /{id}/users {user_ids}; DELETE /{id}/users/{u}
  * /api/admin/settings                                GET PUT {settings: {...}} (sudo); GET also has mail {delivery, queued, failed}
  * /api/admin/test_email                              POST: a test mail to the administrator now (T-303)
@@ -379,6 +380,7 @@ public class AdminApi extends ApiServlet {
 			m.put("timeZones", RailsTimeZones.names());
 			m.put("autoWatchOptions", AccountService.AUTO_WATCH_ON);
 			m.put("passwordMinLength", app().settings().passwordMinLength());
+			m.put("twofaEnabled", app().twofa().enabled());
 		} else {
 			throw notFound(req);
 		}
@@ -464,6 +466,19 @@ public class AdminApi extends ApiServlet {
 			if (sudo(req, res, user, body)) {
 				created(res, groups().create(params(body, "group")));
 			}
+		}
+		case "users/4" -> {
+			// POST /users/{id}/twofa/deactivate: Redmine's admin_deactivate (T-305)
+			if (!seg[2].equals("twofa") || !seg[3].equals("deactivate")) {
+				throw notFound(req);
+			}
+			if (!app().twofa().enabled()) {
+				throw new org.tamacat.tickets.common.ForbiddenException();
+			}
+			if (!app().twofa().adminDeactivate(user.id(), id(seg[1]), WebSession.clientIp(req))) {
+				throw notFound(req);
+			}
+			ApiSupport.ok(res, Json.createObjectBuilder().build());
 		}
 		case "groups/3" -> {
 			if (!seg[2].equals("users")) {
@@ -580,7 +595,7 @@ public class AdminApi extends ApiServlet {
 			if (!sudo(req, res, user, body)) {
 				return;
 			}
-			new SettingAdmin(app().db(), app().clock()).save(params(body, "settings"));
+			new SettingAdmin(app().db(), app().clock()).save(params(body, "settings"), user.id(), WebSession.clientIp(req));
 		}
 		default -> throw notFound(req);
 		}

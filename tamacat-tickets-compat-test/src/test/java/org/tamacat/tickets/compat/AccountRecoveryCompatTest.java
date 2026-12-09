@@ -228,7 +228,7 @@ class AccountRecoveryCompatTest {
 	private static final Pattern FROM = Pattern.compile("\\A\\s*(.*?)\\s*<([^<>]+)>\\s*\\z", Pattern.DOTALL);
 
 	/** The same line as {@code tt_amail}. */
-	private static String line(MailMessage m) {
+	static String line(MailMessage m) {
 		List<String> hs = new ArrayList<>();
 		for (String h : HEADERS) {
 			if (m.header(h) != null) {

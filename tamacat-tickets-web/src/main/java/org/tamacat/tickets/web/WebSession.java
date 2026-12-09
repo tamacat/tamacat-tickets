@@ -46,6 +46,26 @@ public final class WebSession {
 	static final String TWOFA_FAILURES = "ttkt.twofa.failures";
 
 	/** The password was right; the user is not signed in until the second step. */
+	/**
+	 * Redmine's {@code session[:must_activate_twofa]}: set at sign-in for a user who must set up
+	 * two-factor authentication (T-305); the user reaches only that page until it is done.
+	 */
+	public static void setMustActivateTwofa(HttpServletRequest req, boolean must) {
+		HttpSession s = req.getSession(true);
+		if (must) {
+			s.setAttribute(MUST_ACTIVATE_TWOFA, Boolean.TRUE);
+		} else {
+			s.removeAttribute(MUST_ACTIVATE_TWOFA);
+		}
+	}
+
+	public static boolean mustActivateTwofa(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		return s != null && Boolean.TRUE.equals(s.getAttribute(MUST_ACTIVATE_TWOFA));
+	}
+
+	private static final String MUST_ACTIVATE_TWOFA = "ttkt.mustActivateTwofa";
+
 	public static void startTwofa(HttpServletRequest req, long userId, java.time.Instant now) {
 		HttpSession s = req.getSession(true);
 		s.setAttribute(TWOFA_USER, userId);

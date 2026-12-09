@@ -28,7 +28,7 @@ import org.tamacat.tickets.web.WebSession;
  * Paths follow Redmine where Redmine has the page (ISSUES.md Q-08), so links in issue texts
  * ({@code /issues/123}) keep working; P1 adds {@code /projects}, {@code /issues} and the rest.
  */
-@WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
+@WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/my/twofa", "/projects", "/projects/*", "/issues", "/issues/*",
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
 		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/account/*" })
@@ -49,6 +49,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/login", new PageDef("login", "login.title")),
 			Map.entry("/my/password", new PageDef("password", "password.title")),
 			Map.entry("/my/account", new PageDef("account", "account.title")),
+			Map.entry("/my/twofa", new PageDef("twofa", "twofa.title")),
 			Map.entry("/projects", new PageDef("projects", "nav.projects")),
 			Map.entry("/projects/*", new PageDef("project", "nav.projects")),
 			Map.entry("/projects/new", new PageDef("project-new", "project.new")),

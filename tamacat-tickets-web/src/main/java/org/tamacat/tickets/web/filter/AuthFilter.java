@@ -32,6 +32,9 @@ public class AuthFilter extends HttpFilter {
 	private static final long serialVersionUID = 1L;
 
 	static final Set<String> PASSWORD_CHANGE_ALLOWED = Set.of("/my/password", "/api/my/password");
+	/** check_twofa_activation: only setting up two-factor authentication (T-305) */
+	static final Set<String> TWOFA_ACTIVATION_ALLOWED = Set.of("/my/twofa", "/api/my/twofa", "/api/my/twofa/activate/init",
+			"/api/my/twofa/activate");
 
 	@Override
 	protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -57,6 +60,14 @@ public class AuthFilter extends HttpFilter {
 		if (AppContext.of(getServletContext()).passwords().mustChange(user) && !PASSWORD_CHANGE_ALLOWED.contains(path)) {
 			deny(req, res, path, HttpServletResponse.SC_FORBIDDEN, "error.passwordChangeRequired", "/my/password");
 			return;
+		}
+		if (WebSession.mustActivateTwofa(req)) {
+			if (!AppContext.of(getServletContext()).twofa().mustActivate(user)) {
+				WebSession.setMustActivateTwofa(req, false); // done (or no longer required)
+			} else if (!TWOFA_ACTIVATION_ALLOWED.contains(path)) {
+				deny(req, res, path, HttpServletResponse.SC_FORBIDDEN, "error.twofaActivationRequired", "/my/twofa");
+				return;
+			}
 		}
 		chain.doFilter(req, res);
 	}

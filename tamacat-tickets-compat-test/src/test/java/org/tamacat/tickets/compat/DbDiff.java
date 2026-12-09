@@ -39,7 +39,8 @@ import java.util.TreeSet;
 final class DbDiff {
 
 	/** table.column whose value is random. */
-	static final Set<String> RANDOM = Set.of("users.salt", "users.hashed_password", "tokens.value");
+	static final Set<String> RANDOM = Set.of("users.salt", "users.hashed_password", "users.twofa_totp_key",
+			"users.twofa_totp_last_used_at", "tokens.value"); // the TOTP period used: the two runs may fall in different periods
 
 	/** table -> row key -> column -> raw value; and table -> column -> SQL type name. */
 	record Snapshot(Map<String, Map<String, Map<String, String>>> tables, Map<String, Map<String, String>> types) {

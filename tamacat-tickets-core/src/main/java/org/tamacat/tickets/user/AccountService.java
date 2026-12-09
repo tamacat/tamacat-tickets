@@ -182,6 +182,16 @@ public final class AccountService {
 		});
 	}
 
+	/**
+	 * The same within a transaction: Redmine creates the row of a user who gets a security
+	 * notification (T-305).
+	 */
+	public void ensurePreferences(SqlOperations tx, long userId) {
+		if (prefs(tx, userId).id == null) {
+			createPreferences(tx, userId);
+		}
+	}
+
 	/** {@code user_preferences.others} of a user (empty when the user has no preferences row). */
 	public Map<Object, Object> preferenceOthers(long userId) {
 		return prefs(db, userId).others;

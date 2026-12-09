@@ -144,6 +144,7 @@ interface UserForm {
   timeZones: string[];
   autoWatchOptions: string[];
   passwordMinLength: number;
+  twofaEnabled?: boolean;
   defaults?: { language: string; mailNotification: string };
 }
 
@@ -238,6 +239,22 @@ export function UserFormPage({ id }: { id: number | null }) {
                       <Input type="password" disabled={generate} value={confirmation} onChange={(e) => setConfirmation(e.detail.value)} />
                     </FormField>
                     <Checkbox checked={u.mustChangePasswd} onChange={(e) => set({ mustChangePasswd: e.detail.checked })}>{label('must_change_passwd')}</Checkbox>
+                    {id != null && d.twofaEnabled && (
+                      <FormField label={t('admin.setting.twofa')}>
+                        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                          <Box>{u.twofaActive ? t('twofa.active') : t('twofa.notActive')}</Box>
+                          {u.twofaActive && (u.id === boot.user?.id
+                            ? <Button href={url('/my/twofa')}>{t('twofa.disable')}</Button>
+                            : <Button disabled={boot.readOnly} onClick={() => {
+                                if (!window.confirm(t('twofa.adminDisableConfirm'))) return;
+                                api.post(`/api/admin/users/${id}/twofa/deactivate`).then(() => {
+                                  set({ twofaActive: false });
+                                  push('success', t('twofa.deactivated'));
+                                }).catch(fail);
+                              }}>{t('twofa.disable')}</Button>)}
+                        </SpaceBetween>
+                      </FormField>
+                    )}
                   </SpaceBetween>
                 </Container>
               </SpaceBetween>

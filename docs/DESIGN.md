@@ -341,12 +341,12 @@ public interface AttachmentStorage {
   - Redmine の sudo モード：変更と API キーは、直近 15 分以内にパスワードを入力していること（サインインも含む）。切れていれば 403 `error.sudoRequired` を返し、画面はパスワードを聞いて同じ操作をやり直す。
   - Redmine 7.0.3 と DB 差分で突き合わせ済み（AccountCompatTest：`others` のバイト単位の一致を含む）。メールの誤りのキーは Redmine では `email_address.address`、API では `mail`。
 
-- **2 段階認証の検証（T-112）**：Redmine で設定済みのユーザーのサインイン 2 段階目（`TwofaService`）。設定・解除・バックアップコードの再発行の画面は P3。
+- **2 段階認証の検証（T-112）**：Redmine で設定済みのユーザーのサインイン 2 段階目（`TwofaService`）。設定・解除・バックアップコードの再発行は 5.23（T-305）。
   - パスワードが正しければ（Redmine と同じくこの時点で `last_login_on` を更新）、セッションに 2 分間有効の「2 段階目待ち」を置き、`POST /api/login/twofa` {"code"} でコードを確かめてからサインインさせる。誤りは 3 回まで、超えたら最初から（Redmine の twofa セッションと同じ）。
   - TOTP：SHA-1・6 桁・30 秒（RFC 6238）、現在と 1 つ前の区間を受け付け（ROTP の `drift_behind: 30`）、`twofa_totp_last_used_at` 以前の区間は再利用として拒む。成功時は `twofa_totp_last_used_at` と `updated_on` を更新。空白は無視。
   - バックアップコード：`tokens`（`twofa_backup_code`、小文字・空白なし）。使ったら消す。ほかのユーザーのコードは受け付けない（Redmine と同じく、その有効ユーザーのトークンの `updated_on` は 1 分以上前なら更新される）。
   - Redmine が `database_cipher_key` で暗号化した鍵（`aes-256-cbc:data--iv`、鍵は SHA-256 の 16 進の先頭 32 文字）は、`TTKT_DATABASE_CIPHER_KEY`（または `_FILE`）に同じ値を設定すれば読める。設定がなければその利用者はサインインできない（エラーを記録）。
-  - 設定 `twofa`（必須・管理者は必須・グループで必須）で 2 段階認証を求められているのに未設定のユーザーは、Redmine では設定画面に進むが、tamacat-tickets はまだその画面がないのでサインインを断る（`error.login.twofaSetupRequired`）。
+  - 設定 `twofa`（必須・管理者は必須・グループで必須）で 2 段階認証を求められているのに未設定のユーザーは、Redmine と同じくサインインさせて設定画面に進める（5.23）。
   - Redmine 7.0.3 と突き合わせ済み（TwofaCompatTest：コードの受理と再利用の拒否、バックアップコード、誤ったコード、パスワード段階、設定による要求、暗号化された鍵）。
 
 ### 5.8 画面（UI）
@@ -500,6 +500,16 @@ public interface AttachmentStorage {
 - 画面の知らせ：Redmine の `flash` と同じく、次に表示する画面への一度きりのメッセージをセッションに置き、ブートストラップで渡す。
 - 対象外（後で）：外部認証（LDAP）でのその場登録、管理者がユーザーを作るときの「アカウント情報を送る」、メールアドレスの追加・変更などのほかのセキュリティ通知。
 - 比較（AccountRecoveryCompatTest）：Redmine 7.0.3 のコントローラと同じ手順のモデル操作と tamacat-tickets で、結果・データベースの変化（トークン値とパスワードのハッシュを除く）・メール（宛先・From・ヘッダー・リンク）が一致。
+
+### 5.23 2 段階認証の設定・解除・バックアップコード（T-305）
+`TwofaService`（`org.tamacat.tickets.user`）、API `/api/my/twofa`（`MyTwofaApi`）と `POST /api/admin/users/{id}/twofa/deactivate`、画面 `/my/twofa`（`twofa` バンドル）。個人設定に状態と画面へのリンク、管理画面のユーザー編集に状態と「無効にする」。方式は Redmine 7.0.3 と同じく認証アプリ（TOTP）だけ。
+- 設定 `twofa` が 0（無効）なら、どの操作も 403（Redmine の `require_active_twofa`）。設定・解除・バックアップコードは sudo モードが必要（有効にする操作は鍵を作るとき）。
+- 有効にする：`activate_init` と同じく、新しい鍵（20 バイトの乱数の Base32、32 文字）を `users.twofa_totp_key` に保存し（`TTKT_DATABASE_CIPHER_KEY` があれば Redmine と同じ形式で暗号化）、QR コード（`otpauth://totp/<host_name>:<login>?secret=…&issuer=<host_name>`、ROTP と同じ URI。画像はブラウザの `qrcode-generator` で作る）とキーを表示。アプリのコード（バックアップコードは不可）で `twofa_scheme = 'totp'` にし、ログイン用トークン（recovery・autologin・session）を消してセッションを作り直す。
+- 無効にする：TOTP かバックアップコードで、鍵・最終使用・方式・バックアップコードを消す。管理者は他人の 2 段階認証をコードなしで無効にできる（自分のものは 403。Redmine の `admin_deactivate`）。設定 `twofa` を 0 にすると全員を無効にする（`unpair_all!`）。
+- バックアップコード：TOTP かバックアップコードで、10 個（16 進 12 文字、`Redmine::Utils.random_hex(6)`）を作り直して一度だけ表示する。前のコードがあればその作成日時を知らせる。
+- 求められている利用者：設定（必須・管理者は必須・グループで必須）で求められているのに未設定なら、サインイン後は `/my/twofa`（と API）しか使えない（Redmine の `check_twofa_activation`。画面は鍵を作った状態で始まる）。設定が終わるか求められなくなれば解除。パスワードの変更が必要な場合はそちらが先。
+- セキュリティ通知のメール（Redmine の `deliver_security_notification`）：有効にした・無効にした・バックアップコードを作った・バックアップコードを使った（サインイン時の送信者は匿名ユーザー）。宛先は本人の既定と通知用のアドレス。Redmine と同じく、送るときに受信者の個人設定の行がなければ既定値で作る（パスワード変更の通知も同じ）。あわせて、セキュリティ通知の対象の設定（`twofa`・`login_required`・`rest_api_enabled` など）を変えたときの管理者へのメール（`deliver_settings_updated`）も送る。
+- 比較（TwofaSetupCompatTest）：Redmine 7.0.3 の `Redmine::Twofa` の操作と tamacat-tickets で、結果・データベースの変化（鍵・コード・最終使用の区間を除く）・メール（宛先・送信者・リンク）が一致。プロビジョニング URI も一致。
 
 ---
 
