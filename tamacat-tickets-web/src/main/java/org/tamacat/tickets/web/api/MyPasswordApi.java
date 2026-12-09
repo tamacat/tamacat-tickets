@@ -50,7 +50,7 @@ public class MyPasswordApi extends ApiServlet {
 		UserAccount user = user(req);
 		JsonObject body = ApiSupport.readObject(req);
 		app().passwords().change(user.id(), ApiSupport.str(body, "password"), ApiSupport.str(body, "newPassword"),
-				ApiSupport.str(body, "newPasswordConfirmation"));
+				ApiSupport.str(body, "newPasswordConfirmation"), WebSession.clientIp(req));
 		WebSession.login(req, user.id());
 		ApiSupport.ok(res, Json.createObjectBuilder().add("csrfToken", WebSession.csrfToken(req)).build());
 	}

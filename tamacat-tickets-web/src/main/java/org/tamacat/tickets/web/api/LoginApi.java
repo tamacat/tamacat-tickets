@@ -53,7 +53,15 @@ public class LoginApi extends ApiServlet {
 				WebSession.startTwofa(req, t.user().id(), app().clock().instant());
 				ApiSupport.ok(res, Json.createObjectBuilder().add("twofa", true).add("csrfToken", WebSession.csrfToken(req)).build());
 			}
-			case LoginService.Result.Failure f -> ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, f.messageKey());
+			case LoginService.Result.Failure f -> {
+				var registered = "error.login.pending".equals(f.messageKey())
+						? app().users().findByLogin(ApiSupport.str(body, "login")) : java.util.Optional.<UserAccount>empty();
+				if (registered.isPresent()) {
+					AccountApi.pending(req, res, registered.get().id(), HttpServletResponse.SC_UNAUTHORIZED); // T-304: account_pending
+				} else {
+					ApiSupport.error(res, HttpServletResponse.SC_UNAUTHORIZED, f.messageKey());
+				}
+			}
 		}
 	}
 

@@ -22,6 +22,9 @@ import org.tamacat.sql.Database;
 import org.tamacat.sql.SqlOperations;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
+import org.tamacat.tickets.mail.MailEvents;
+import org.tamacat.tickets.master.Masters.CustomField;
+import org.tamacat.tickets.master.MasterRepository;
 import org.tamacat.tickets.project.Memberships;
 import org.tamacat.tickets.security.RedminePassword;
 import org.tamacat.tickets.setting.SettingsRepository;
@@ -129,6 +132,8 @@ public final class UserAdmin {
 		String password;
 		String passwordConfirmation;
 		List<Long> notifiedProjectIds;
+		/** The user custom fields' values (a new user): the defaults, then the parameters. */
+		Map<Long, String> custom;
 	}
 
 	/**
@@ -136,14 +141,51 @@ public final class UserAdmin {
 	 * {@code pref} the preferences. The new user's id.
 	 */
 	public long create(Map<String, ?> user, Map<String, Object> pref) {
+		return insert(user, pref, STATUS_ACTIVE, null, settings.raw("default_language").orElse("en"));
+	}
+
+	/** The attributes a user registering himself may set ({@code User} safe attributes for a new user). */
+	private static final java.util.Set<String> SELF_ATTRIBUTES = java.util.Set.of("login", "firstname", "lastname", "mail", "mail_notification",
+			"language", "custom_field_values");
+
+	/**
+	 * {@code AccountController#register}: a new user from the registration form, not an
+	 * administrator; registered (to be activated) or, with automatic activation, active and
+	 * signed in now. The password only when one of the two fields is filled. The new user's id.
+	 */
+	public long register(Map<String, ?> user, Map<String, Object> pref, boolean active) {
+		Map<String, Object> safe = new java.util.LinkedHashMap<>();
+		user.forEach((k, v) -> {
+			if (SELF_ATTRIBUTES.contains(k)) {
+				safe.put(k, v);
+			}
+		});
+		Object pw = user.get("password");
+		Object confirmation = user.get("password_confirmation");
+		if (!(blank(pw) && blank(confirmation))) {
+			safe.put("password", pw);
+			safe.put("password_confirmation", confirmation);
+		}
+		return insert(safe, pref, active ? STATUS_ACTIVE : STATUS_REGISTERED, active ? now() : null, "");
+	}
+
+	private static boolean blank(Object v) {
+		return v == null || String.valueOf(v).isBlank();
+	}
+
+	private long insert(Map<String, ?> user, Map<String, Object> pref, int status, Instant lastLoginOn, String language) {
 		Attrs p = new Attrs(user);
 		return db.inTransaction(tx -> {
 			State s = new State();
-			s.language = settings.raw("default_language").orElse("en");
+			s.language = language;
 			s.mailNotification = settings.raw("default_notification_option").orElse("only_assigned");
 			s.admin = false;
-			s.status = STATUS_ACTIVE;
+			s.status = status;
 			s.mustChangePasswd = false;
+			s.custom = new java.util.LinkedHashMap<>();
+			for (CustomField cf : userFields()) {
+				s.custom.put(cf.id(), cf.defaultValue());
+			}
 			assign(tx, s, p, true, null);
 			if (s.authSourceId == null) {
 				s.password = p.has("password") ? p.string("password") : null;
@@ -159,15 +201,20 @@ public final class UserAdmin {
 				s.mailNotification = settings.raw("default_notification_option").orElse("only_assigned");
 			}
 			long id = tx.insertAndGetKey(PreparedSql.of("insert into users (login, hashed_password, firstname, lastname, admin, status, language,"
-					+ " auth_source_id, created_on, updated_on, type, mail_notification, salt, must_change_passwd, passwd_changed_on)"
-					+ " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'User', ?, ?, ?, ?)", s.login == null ? "" : s.login,
+					+ " auth_source_id, created_on, updated_on, type, mail_notification, salt, must_change_passwd, passwd_changed_on, last_login_on)"
+					+ " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'User', ?, ?, ?, ?, ?)", s.login == null ? "" : s.login,
 					hashed == null ? "" : hashed.hashedPassword(), s.firstname == null ? "" : s.firstname, s.lastname == null ? "" : s.lastname,
 					Boolean.TRUE.equals(s.admin), s.status, nullable(s.language), nullableLong(s.authSourceId), now, now, s.mailNotification,
 					hashed == null ? BindValue.ofNull(Types.VARCHAR) : hashed.salt(), Boolean.TRUE.equals(s.mustChangePasswd),
-					hashed == null ? BindValue.ofNull(Types.TIMESTAMP) : now));
+					hashed == null ? BindValue.ofNull(Types.TIMESTAMP) : now, lastLoginOn == null ? BindValue.ofNull(Types.TIMESTAMP) : lastLoginOn));
 			tx.insertAndGetKey(PreparedSql.of("insert into email_addresses (user_id, address, is_default, notify, created_on, updated_on)"
 					+ " values (?, ?, 1, 1, ?, ?)", id, s.mail, now, now));
 			accounts.createPreferences(tx, id, pref);
+			// after_save :save_custom_field_values
+			for (Map.Entry<Long, String> e : s.custom.entrySet()) {
+				tx.insertAndGetKey(PreparedSql.of("insert into custom_values (customized_type, customized_id, custom_field_id, `value`)"
+						+ " values (?, ?, ?, ?)", "Principal", id, e.getKey(), nullable(e.getValue())));
+			}
 			return id;
 		});
 	}
@@ -253,6 +300,9 @@ public final class UserAdmin {
 			if (hashed != null || s.status.intValue() != old.status() && s.status != STATUS_ACTIVE) {
 				deleteLoginTokens(tx, id);
 			}
+			if (old.status() == STATUS_REGISTERED && s.status == STATUS_ACTIVE) {
+				MailEvents.add(new MailEvents.AccountActivated(id)); // UsersController#update: was_activated
+			}
 			if (pref != null) {
 				accounts.savePrefs(tx, id, pref);
 			}
@@ -293,6 +343,17 @@ public final class UserAdmin {
 						}
 					}
 					s.notifiedProjectIds = ids;
+				}
+				case "custom_field_values" -> {
+					if (s.custom != null && v instanceof Map<?, ?> m) {
+						for (Long cf : s.custom.keySet()) {
+							if (m.containsKey(String.valueOf(cf))) {
+								Object x = m.get(String.valueOf(cf));
+								s.custom.put(cf, x == null ? "" : x instanceof List<?> lst ? (lst.isEmpty() ? "" : String.valueOf(lst.get(0)))
+										: String.valueOf(x));
+							}
+						}
+					}
 				}
 				default -> {
 					// not an attribute of the form (group_ids are written before)
@@ -360,7 +421,23 @@ public final class UserAdmin {
 				c.add("email_address.address", err);
 			}
 		}
+		if (s.custom != null) {
+			for (CustomField cf : userFields()) {
+				String v = s.custom.get(cf.id());
+				boolean empty = v == null || v.isBlank();
+				if (empty && cf.isRequired()) {
+					c.add("custom_field_values." + cf.id(), "error.blank");
+				} else if (!empty && "list".equals(cf.fieldFormat()) && !cf.possibleValues().contains(v)) {
+					c.add("custom_field_values." + cf.id(), "error.inclusion");
+				}
+			}
+		}
 		c.throwIfAny();
+	}
+
+	/** The user custom fields, in their order. */
+	public List<CustomField> userFields() {
+		return new MasterRepository(db).customFields("UserCustomField");
 	}
 
 	/** User#random_password: one of each class, then from all; without look-alike characters. */
@@ -449,6 +526,9 @@ public final class UserAdmin {
 			tx.update(PreparedSql.of("update users set status = ?, updated_on = ? where id = ?", status, now(), id));
 			if (status != STATUS_ACTIVE) {
 				deleteLoginTokens(tx, id);
+			}
+			if (u.status() == STATUS_REGISTERED && status == STATUS_ACTIVE) {
+				MailEvents.add(new MailEvents.AccountActivated(id)); // the "Activate" link: an update of the status
 			}
 			return null;
 		});

@@ -32,6 +32,8 @@ export function useFlash(): [Flash[], (type: Flash['type'], content: ReactNode) 
       sessionStorage.removeItem(NEXT_FLASH);
       push('success', text);
     }
+    // a message the server left for this page (Redmine's flash, e.g. after the automatic registration)
+    if (boot.flash) push(boot.flash.type === 'error' ? 'error' : 'success', boot.flash.text);
   }, []);
   return [items, push];
 }

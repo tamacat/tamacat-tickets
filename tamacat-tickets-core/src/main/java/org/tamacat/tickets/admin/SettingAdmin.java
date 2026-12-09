@@ -24,6 +24,7 @@ import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
 import org.tamacat.sql.SqlOperations;
 import org.tamacat.tickets.common.ValidationException;
+import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.yaml.RubySymbol;
 import org.tamacat.tickets.yaml.RubyYaml;
 import org.tamacat.tickets.yaml.UnsupportedYamlException;
@@ -74,6 +75,14 @@ public final class SettingAdmin {
 		} catch (IOException e) {
 			throw new IllegalStateException(e);
 		}
+	}
+
+	/** {@code Setting.<name>}: the stored value, else Redmine's default ("" when none). */
+	public static String value(SettingsRepository settings, String name) {
+		return settings.raw(name).orElseGet(() -> {
+			Definition d = catalog().get(name);
+			return d == null || d.defaultValue() == null ? "" : String.valueOf(d.defaultValue());
+		});
 	}
 
 	public static Map<String, Definition> catalog() {

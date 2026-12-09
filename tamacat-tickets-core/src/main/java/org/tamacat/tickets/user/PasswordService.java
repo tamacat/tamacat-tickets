@@ -79,6 +79,11 @@ public final class PasswordService {
 	}
 
 	public void change(long userId, String current, String newPassword, String confirmation) {
+		change(userId, current, newPassword, confirmation, null);
+	}
+
+	/** {@code MyController#password}: also mails the security notification (T-304), with the remote address. */
+	public void change(long userId, String current, String newPassword, String confirmation, String remoteIp) {
 		redmine.requireWritable();
 		UserAccount user = users.findById(userId).orElseThrow(() -> new NotFoundException("user " + userId));
 		if (!user.changePasswordAllowed()) {
@@ -104,6 +109,7 @@ public final class PasswordService {
 			users.updatePassword(tx, userId, next.salt(), next.hashedPassword(), clock.instant());
 			return null;
 		});
+		org.tamacat.tickets.mail.MailEvents.add(new org.tamacat.tickets.mail.MailEvents.PasswordUpdated(userId, userId, remoteIp));
 		LOG.info("Password changed for '{}'", user.login());
 	}
 

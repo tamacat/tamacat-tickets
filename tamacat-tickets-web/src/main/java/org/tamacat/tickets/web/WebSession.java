@@ -82,6 +82,64 @@ public final class WebSession {
 			s.removeAttribute(TWOFA_FAILURES);
 		}
 	}
+	static final String FLASH = "ttkt.flash";
+	static final String RECOVERY_TOKEN = "ttkt.recoveryToken";
+	static final String REGISTERED_USER = "ttkt.registeredUserId";
+
+	/**
+	 * A message for the next page shown (Redmine's {@code flash}): {@code notice} or
+	 * {@code error}, the message key and its {name} parameters.
+	 */
+	public record Flash(String type, String key, java.util.Map<String, String> params) implements java.io.Serializable {
+		private static final long serialVersionUID = 1L;
+	}
+
+	public static void flash(HttpServletRequest req, String type, String key, java.util.Map<String, String> params) {
+		req.getSession(true).setAttribute(FLASH, new Flash(type, key, new java.util.HashMap<>(params)));
+	}
+
+	/** The flash message, removed from the session (shown once), or null. */
+	public static Flash takeFlash(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		if (s == null || !(s.getAttribute(FLASH) instanceof Flash f)) {
+			return null;
+		}
+		s.removeAttribute(FLASH);
+		return f;
+	}
+
+	/** {@code session[:password_recovery_token]}: kept out of the URL once the page is open. */
+	public static void setRecoveryToken(HttpServletRequest req, String token) {
+		if (token == null) {
+			HttpSession s = req.getSession(false);
+			if (s != null) {
+				s.removeAttribute(RECOVERY_TOKEN);
+			}
+		} else {
+			req.getSession(true).setAttribute(RECOVERY_TOKEN, token);
+		}
+	}
+
+	public static String recoveryToken(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		return s != null && s.getAttribute(RECOVERY_TOKEN) instanceof String t ? t : null;
+	}
+
+	/** {@code session[:registered_user_id]}: the not yet activated user who may ask for a new activation mail. */
+	public static void setRegisteredUser(HttpServletRequest req, long userId) {
+		req.getSession(true).setAttribute(REGISTERED_USER, userId);
+	}
+
+	/** The registered user, removed from the session ({@code session.delete}), or null. */
+	public static Long takeRegisteredUser(HttpServletRequest req) {
+		HttpSession s = req.getSession(false);
+		if (s == null || !(s.getAttribute(REGISTERED_USER) instanceof Long id)) {
+			return null;
+		}
+		s.removeAttribute(REGISTERED_USER);
+		return id;
+	}
+
 	/** Request attribute: the {@link UserAccount} set by AuthFilter. */
 	public static final String CURRENT_USER = "ttkt.currentUser";
 	/** Request attribute: the UI language set by LocaleFilter. */

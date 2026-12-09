@@ -24,9 +24,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
+import org.tamacat.tickets.mail.MailEvents.AccountActivated;
+import org.tamacat.tickets.mail.MailEvents.ActivationRequest;
 import org.tamacat.tickets.mail.MailEvents.Event;
 import org.tamacat.tickets.mail.MailEvents.IssueAdded;
 import org.tamacat.tickets.mail.MailEvents.JournalAdded;
+import org.tamacat.tickets.mail.MailEvents.LostPassword;
+import org.tamacat.tickets.mail.MailEvents.PasswordUpdated;
+import org.tamacat.tickets.mail.MailEvents.Register;
 import org.tamacat.tickets.mail.MailEvents.WikiContentAdded;
 import org.tamacat.tickets.mail.MailEvents.WikiContentUpdated;
 import org.tamacat.tickets.mail.Recipients.IssueInfo;
@@ -94,6 +99,15 @@ public final class Notifier {
 		case JournalAdded j -> issueEdit(j.journalId(), s);
 		case WikiContentAdded w -> s.notified("wiki_content_added") ? wikiContent(w.contentId(), null, false, s) : List.of();
 		case WikiContentUpdated w -> s.notified("wiki_content_updated") ? wikiContent(w.contentId(), w.oldText(), true, s) : List.of();
+		// the account mails are always sent (not in notified_events)
+		case LostPassword l -> toOne("lost_password", l.userId(), l.recipient(), s, (lang, u) -> body.lostPassword(lang, s,
+				s.baseUrl() + "/account/lost_password?token=" + l.token(), u.login()));
+		case Register g -> toOne("register", g.userId(), null, s, (lang, u) -> body.register(lang, s, s.baseUrl() + "/account/activate?token="
+				+ g.token()));
+		case AccountActivated a -> toOne("account_activated", a.userId(), null, s, (lang, u) -> body.accountActivated(lang, s,
+				s.baseUrl() + "/login", u.login()));
+		case ActivationRequest a -> activationRequest(a.newUserId(), s);
+		case PasswordUpdated p -> passwordUpdated(p, s);
 		};
 	}
 
@@ -138,7 +152,7 @@ public final class Notifier {
 		List<MailMessage> out = new ArrayList<>();
 		for (Person u : users.values()) {
 			String token = token("issue", i.id(), i.createdOn(), u.id(), s);
-			compose("issue_add", u, author, i.projectIdentifier(), issueHeaders(i, r), token, List.of(token), subject, s, r,
+			compose("issue_add", u, author, i.projectIdentifier(), issueHeaders(i, r), token, List.of(token), subject, s, r, null,
 					lang -> body.issueAdd(i.id(), u, author.map(Person::name).orElse(""), lang, s, r)).ifPresent(out::add);
 		}
 		return out;
@@ -219,7 +233,7 @@ public final class Notifier {
 				continue;
 			}
 			compose("issue_edit", u, author, i.projectIdentifier(), issueHeaders(i, r), token("journal", j.id(), j.createdOn(), u.id(), s),
-					List.of(token("issue", i.id(), i.createdOn(), u.id(), s)), subject, s, r,
+					List.of(token("issue", i.id(), i.createdOn(), u.id(), s)), subject, s, r, null,
 					lang -> body.issueEdit(i.id(), j.id(), j.privateNotes(), j.notes(), u, author.map(Person::name).orElse(""), lang, s, r))
 					.ifPresent(out::add);
 		}
@@ -303,7 +317,7 @@ public final class Notifier {
 		List<MailMessage> out = new ArrayList<>();
 		for (Person u : users.values()) {
 			compose(event, u, author, c.projectIdentifier(), h, token("wiki_content", c.id(), c.updatedOn(), u.id(), s), List.of(),
-					null, s, r, lang -> body.wikiContent(c, updated, u, author.map(Person::name).orElse(""), lang, s))
+					null, s, r, null, lang -> body.wikiContent(c, updated, u, author.map(Person::name).orElse(""), lang, s))
 					.ifPresent(out::add);
 		}
 		return out;
@@ -319,8 +333,62 @@ public final class Notifier {
 		if (u.isEmpty()) {
 			return Optional.empty();
 		}
-		return compose("test_email", u.get(), Optional.empty(), null, Map.of(), null, List.of(), "tamacat-tickets test", s, r,
+		return compose("test_email", u.get(), Optional.empty(), null, Map.of(), null, List.of(), "tamacat-tickets test", s, r, null,
 				lang -> body.testEmail(lang, s));
+	}
+
+	// ---- accounts (T-304) -----------------------------------------------------------------------
+
+	/** {@code mail :to => user.mail} (or the given address): one mail, no author. */
+	private List<MailMessage> toOne(String event, long userId, String address, MailSettings s,
+			java.util.function.BiFunction<String, Person, MailBody.Parts> parts) {
+		Recipients r = new Recipients(db);
+		Optional<Person> u = r.principal(userId);
+		if (u.isEmpty()) {
+			return List.of();
+		}
+		String to = address != null && !address.isBlank() ? address : r.mail(userId).orElse(null);
+		if (to == null) {
+			return List.of();
+		}
+		return compose(event, u.get(), Optional.empty(), null, Map.of(), null, List.of(), null, s, r, List.of(to),
+				lang -> parts.apply(lang, u.get())).stream().toList();
+	}
+
+	/** {@code deliver_account_activation_request}: one mail to each active administrator. */
+	private List<MailMessage> activationRequest(long newUserId, MailSettings s) {
+		Recipients r = new Recipients(db);
+		Optional<Person> nu = r.principal(newUserId);
+		if (nu.isEmpty()) {
+			return List.of();
+		}
+		String url = s.baseUrl() + "/users?sort_key=created_on&sort_order=desc&status=2"; // url_for: the parameters sorted
+		List<MailMessage> out = new ArrayList<>();
+		for (long admin : db.queryList(PreparedSql.of("select id from users where type = 'User' and status = 1 and admin = ? order by id", true),
+				x -> x.getLong(1))) {
+			r.principal(admin).flatMap(a -> compose("account_activation_request", a, Optional.empty(), null, Map.of(), null, List.of(), null, s,
+					r, null, lang -> body.activationRequest(lang, s, url, nu.get(), r.mail(newUserId).orElse(null)))).ifPresent(out::add);
+		}
+		return out;
+	}
+
+	/** {@code deliver_password_updated}: a security notification, not to the default administrator. */
+	private List<MailMessage> passwordUpdated(PasswordUpdated e, MailSettings s) {
+		Recipients r = new Recipients(db);
+		Optional<Person> u = r.principal(e.userId());
+		if (u.isEmpty()) {
+			return List.of();
+		}
+		boolean admin = db.queryOne(PreparedSql.of("select admin from users where id = ?", e.userId()), x -> x.getBoolean(1)).orElse(false);
+		if (admin && "admin".equals(u.get().login()) && "admin@dummy.invalid".equals(r.mail(e.userId()).orElse(null))) {
+			return List.of();
+		}
+		String url = s.baseUrl() + "/my/password";
+		Map<String, String> h = new LinkedHashMap<>();
+		r.principal(e.senderId()).ifPresent(x -> h.put("X-Redmine-Sender", x.login()));
+		h.put("X-Redmine-Url", url);
+		return compose("security_notification", u.get(), Optional.empty(), null, h, null, List.of(), null, s, r, null,
+				lang -> body.securityNotification(lang, s, "mail.passwordUpdated", url, e.remoteIp())).stream().toList();
 	}
 
 	// ---- the mail -------------------------------------------------------------------------------
@@ -328,8 +396,8 @@ public final class Notifier {
 	/** Redmine's {@code Mailer#mail}: From, the common header fields, {@code no_self_notified}, the tokens. */
 	private Optional<MailMessage> compose(String event, Person user, Optional<Person> author, String projectIdentifier,
 			Map<String, String> redmineHeaders, String messageId, List<String> references, String subject, MailSettings s, Recipients r,
-			java.util.function.Function<String, MailBody.Parts> parts) {
-		List<String> to = new ArrayList<>(r.addresses(user.id()));
+			List<String> toOverride, java.util.function.Function<String, MailBody.Parts> parts) {
+		List<String> to = new ArrayList<>(toOverride != null ? toOverride : r.addresses(user.id()));
 		boolean authorLogged = author.isPresent() && author.get().user();
 		if (authorLogged && r.pref(author.get().id(), "no_self_notified", defaultNoSelfNotified())) {
 			to.removeAll(db.queryList(PreparedSql.of("select address from email_addresses where user_id = ?", author.get().id()),

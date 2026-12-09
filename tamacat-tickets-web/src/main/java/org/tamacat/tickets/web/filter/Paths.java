@@ -13,7 +13,8 @@ final class Paths {
 
 	/** Reachable without signing in (logout and the language change only touch the session). */
 	static final Set<String> PUBLIC = Set.of("/login", "/api/login", "/api/login/twofa", "/api/logout", "/api/session/locale", "/health",
-			"/favicon.ico");
+			"/favicon.ico", "/account/lost_password", "/account/register", "/account/activate", "/api/account/lost_password",
+			"/api/account/recovery", "/api/account/register", "/api/account/activation_email");
 
 	/** Methods that do not change state. */
 	static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");

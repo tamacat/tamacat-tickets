@@ -253,6 +253,59 @@ final class MailBody {
 				layoutHtml("<p>" + esc(msg) + "<br />\n<a href=\"" + esc(url) + "\">" + esc(url) + "</a></p>\n", s));
 	}
 
+	// ---- accounts (T-304) -----------------------------------------------------------------------
+
+	/** A message, a link and more lines: the account mails. */
+	private Parts linkMail(String subject, String message, String url, List<String> lines, MailSettings s) {
+		StringBuilder t = new StringBuilder(message).append('\n').append(url).append('\n');
+		StringBuilder h = new StringBuilder("<p>").append(esc(message)).append("<br />\n<a href=\"").append(esc(url)).append("\">")
+				.append(esc(url)).append("</a></p>\n");
+		if (!lines.isEmpty()) {
+			t.append('\n');
+			h.append("<p>");
+			for (int i = 0; i < lines.size(); i++) {
+				t.append(lines.get(i)).append('\n');
+				h.append(i == 0 ? "" : "<br />\n").append(esc(lines.get(i)));
+			}
+			h.append("</p>\n");
+		}
+		return new Parts(subject, layoutText(t.toString(), s), layoutHtml(h.toString(), s));
+	}
+
+	private Map<String, String> app(MailSettings s) {
+		return Map.of("app", s.appTitle() == null ? "" : s.appTitle());
+	}
+
+	Parts lostPassword(String lang, MailSettings s, String url, String login) {
+		return linkMail(texts.format(lang, "mail.lostPasswordSubject", app(s)), texts.get(lang, "mail.lostPassword"), url,
+				List.of(texts.format(lang, "mail.login", Map.of("login", login))), s);
+	}
+
+	Parts register(String lang, MailSettings s, String url) {
+		return linkMail(texts.format(lang, "mail.registerSubject", app(s)), texts.get(lang, "mail.register"), url, List.of(), s);
+	}
+
+	Parts activationRequest(String lang, MailSettings s, String url, Person user, String mail) {
+		return linkMail(texts.format(lang, "mail.activationRequestSubject", app(s)), texts.format(lang, "mail.activationRequest",
+				Map.of("user", user.name() + " (" + user.login() + (mail == null ? "" : ", " + mail) + ")")), url, List.of(), s);
+	}
+
+	Parts accountActivated(String lang, MailSettings s, String url, String login) {
+		return linkMail(texts.format(lang, "mail.accountActivatedSubject", app(s)), texts.get(lang, "mail.accountActivated"), url,
+				List.of(texts.format(lang, "mail.login", Map.of("login", login))), s);
+	}
+
+	/** {@code security_notification}: the message, the remote address, the page to check it. */
+	Parts securityNotification(String lang, MailSettings s, String messageKey, String url, String remoteIp) {
+		String subject = "[" + (s.appTitle() == null ? "" : s.appTitle()) + "] " + texts.get(lang, "mail.securitySubject");
+		List<String> lines = new ArrayList<>();
+		if (remoteIp != null && !remoteIp.isBlank()) {
+			lines.add(texts.format(lang, "mail.remoteIp", Map.of("ip", remoteIp)));
+		}
+		lines.add(texts.get(lang, "mail.securityNotYou"));
+		return linkMail(subject, texts.get(lang, messageKey), url, lines, s);
+	}
+
 	// ---- layout ---------------------------------------------------------------------------------
 
 	/** The {@code mailer.text} layout: the header, the body, "-- " and the footer. */

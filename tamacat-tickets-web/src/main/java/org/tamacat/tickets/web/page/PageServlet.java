@@ -31,7 +31,7 @@ import org.tamacat.tickets.web.WebSession;
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/projects", "/projects/*", "/issues", "/issues/*",
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
-		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings" })
+		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/account/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -63,13 +63,19 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
 			Map.entry("/search", new PageDef("search", "search.title")),
 			Map.entry("/attachments/*", new PageDef("attachment", "attachment.title")),
-			Map.entry("/admin", new PageDef("admin", "admin.title")));
+			Map.entry("/admin", new PageDef("admin", "admin.title")),
+			Map.entry("/account/lost_password", new PageDef("lost-password", "account.lostPassword")),
+			Map.entry("/account/register", new PageDef("register", "account.register")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		String path = req.getServletPath();
 		String info = req.getPathInfo();
 		String pageTitle = null;
+		if (path.equals("/account")) {
+			account(req, res, info);
+			return;
+		}
 		if (ADMIN_PATHS.contains(path)) {
 			UserAccount u = WebSession.currentUser(req);
 			if (u == null || !u.admin()) {
@@ -301,6 +307,51 @@ public class PageServlet extends HttpServlet {
 	}
 
 	/**
+	 * T-304, Redmine's {@code AccountController} for signed-out users: the password recovery and
+	 * registration pages, and the activation link of the registration mail.
+	 */
+	private void account(HttpServletRequest req, HttpServletResponse res, String info) throws ServletException, IOException {
+		AppContext app = AppContext.of(getServletContext());
+		String home = req.getContextPath() + "/";
+		switch (String.valueOf(info)) {
+			case "/lost_password" -> {
+				if (!app.recovery().enabled()) {
+					res.sendRedirect(home);
+					return;
+				}
+				String token = req.getParameter("token");
+				if (token != null && !token.isEmpty()) {
+					// the token goes from the URL into the session (it is not kept in the history or sent as Referer)
+					WebSession.setRecoveryToken(req, token);
+					res.sendRedirect(req.getContextPath() + "/account/lost_password");
+					return;
+				}
+				render(req, res, getServletContext(), "/account/lost_password", null);
+			}
+			case "/register" -> {
+				if (app.registration().mode() == org.tamacat.tickets.user.RegistrationService.Mode.DISABLED) {
+					res.sendRedirect(home);
+					return;
+				}
+				render(req, res, getServletContext(), "/account/register", null);
+			}
+			case "/activate" -> {
+				if (!app.redmine().writable()) {
+					res.sendRedirect(home);
+					return;
+				}
+				if (app.registration().activate(req.getParameter("token"))) {
+					WebSession.flash(req, "notice", "account.activated", Map.of());
+					res.sendRedirect(req.getContextPath() + "/login");
+				} else {
+					res.sendRedirect(home);
+				}
+			}
+			default -> res.sendError(HttpServletResponse.SC_NOT_FOUND);
+		}
+	}
+
+	/**
 	 * Sends the shell of a page ({@link #PAGES} by its path, e.g. "/attachments/*") with the
 	 * bootstrap object; {@code pageTitle} null means the page's own title.
 	 */
@@ -322,6 +373,19 @@ public class PageServlet extends HttpServlet {
 				.add("version", app.version())
 				.add("readOnly", !app.redmine().writable())
 				.add("messages", msg);
+		WebSession.Flash flash = WebSession.takeFlash(req);
+		if (flash != null) {
+			String text = messages.getOrDefault(flash.key(), flash.key());
+			for (Map.Entry<String, String> e : flash.params().entrySet()) {
+				text = text.replace("{" + e.getKey() + "}", e.getValue());
+			}
+			boot.add("flash", Json.createObjectBuilder().add("type", flash.type()).add("text", text));
+		}
+		if (user == null) {
+			// the sign-in page's links (lost_password, self_registration)
+			boot.add("account", Json.createObjectBuilder().add("lostPassword", app.recovery().enabled())
+					.add("register", app.registration().mode() != org.tamacat.tickets.user.RegistrationService.Mode.DISABLED));
+		}
 		if (user != null) {
 			boot.add("user", Json.createObjectBuilder()
 					.add("id", user.id())

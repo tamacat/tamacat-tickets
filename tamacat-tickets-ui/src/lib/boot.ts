@@ -18,6 +18,10 @@ export interface Boot {
   readOnly: boolean;
   messages: Record<string, string>;
   user?: BootUser;
+  /** a message left by the previous request (Redmine's flash): "notice" or "error" */
+  flash?: { type: 'notice' | 'error'; text: string };
+  /** signed out: the sign-in page's links (lost_password, self_registration) */
+  account?: { lostPassword: boolean; register: boolean };
 }
 
 function read(): Boot {

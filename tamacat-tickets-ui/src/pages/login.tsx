@@ -14,6 +14,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import { api, ApiError, errorText, setCsrfToken } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
+import { FlashAlert } from '../shell/PublicPage';
 
 interface LoginResponse {
   csrfToken?: string;
@@ -44,6 +45,8 @@ function LoginPage() {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // T-304: a registered user may ask for a new activation mail
+  const [notActivated, setNotActivated] = useState(false);
   const [busy, setBusy] = useState(false);
   // the second step (T-112): the code of the authenticator app or a backup code
   const [twofa, setTwofa] = useState(false);
@@ -52,6 +55,7 @@ function LoginPage() {
   const submit = async () => {
     setBusy(true);
     setError(null);
+    setNotActivated(false);
     try {
       const r = twofa
         ? await api.post<LoginResponse>('/api/login/twofa', { code })
@@ -67,10 +71,23 @@ function LoginPage() {
       window.location.href = r.mustChangePassword ? url('/my/password') : backUrl();
     } catch (e) {
       setError(errorText(e));
+      setNotActivated(e instanceof ApiError && e.key === 'error.login.notActivated');
       setPassword('');
       setCode('');
       // an expired second step or too many wrong codes: sign in again
       if (twofa && e instanceof ApiError && e.key !== 'error.twofa.invalid') setTwofa(false);
+      setBusy(false);
+    }
+  };
+
+  const resendActivation = async () => {
+    setBusy(true);
+    try {
+      await api.post('/api/account/activation_email');
+      window.location.reload(); // the message comes as the page's flash
+    } catch (e) {
+      setError(errorText(e));
+      setNotActivated(false);
       setBusy(false);
     }
   };
@@ -96,13 +113,23 @@ function LoginPage() {
               header={<Header variant="h2">{t('login.title')}</Header>}
               footer={
                 <SpaceBetween direction="horizontal" size="s">
+                  {boot.account?.lostPassword && <Link href={url('/account/lost_password')}>{t('account.lostPasswordLink')}</Link>}
+                  {boot.account?.register && <Link href={url('/account/register')}>{t('account.registerLink')}</Link>}
                   <Link onFollow={() => void changeLocale('en')} variant={boot.locale === 'en' ? 'secondary' : 'primary'}>English</Link>
                   <Link onFollow={() => void changeLocale('ja')} variant={boot.locale === 'ja' ? 'secondary' : 'primary'}>日本語</Link>
                 </SpaceBetween>
               }
             >
               <SpaceBetween size="l">
-                {error && <Alert type="error">{error}</Alert>}
+                {!error && <FlashAlert />}
+                {error && (
+                  <Alert
+                    type="error"
+                    action={notActivated ? <Button onClick={() => void resendActivation()}>{t('account.resendActivation')}</Button> : undefined}
+                  >
+                    {error}
+                  </Alert>
+                )}
                 {twofa ? (
                   <FormField label={t('twofa.code')} description={t('twofa.description')}>
                     <Input value={code} onChange={(e) => setCode(e.detail.value)} autoComplete="one-time-code" inputMode="numeric" autoFocus />

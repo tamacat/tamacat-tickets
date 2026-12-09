@@ -488,8 +488,18 @@ public interface AttachmentStorage {
 - キュー：`ttkt_mail_queue`（拡張テーブル、V002）。`MailWorker`（1 スレッド、`mail.queue.interval` 既定 15 秒）が 20 通ずつ送り、失敗は 1 分・5 分・30 分・2 時間後に再送し 5 回で `failed`。送信済みは 7 日、失敗は 30 日で消す。拡張テーブルが使えないときはメモリのキュー。
 - 設定：`TTKT_MAIL_DELIVERY`（`smtp` / `log` / `none`。既定は `TTKT_MAIL_SMTP_HOST` があれば `smtp`、なければ `none` でキューにも入れない）、`TTKT_MAIL_SMTP_HOST` / `_PORT`（既定 25、`ssl` は 465）/ `_USERNAME` / `_PASSWORD`（`_FILE` 可）/ `_SECURITY`（`auto` / `starttls` / `ssl` / `none`）/ `_DOMAIN` / `_TIMEOUT`。`log` は送らずにログに書く（開発・検証用）。
 - 画面：管理画面の設定「メール通知」に送信方法の注意（`none` / `log`）、キューの件数、テストメールの送信（`POST /api/admin/test_email`、自分のアドレスへキューを通さず送る）。
-- 対象外（後で）：ニュース・文書・フォーラム・ファイルの追加の通知、セキュリティ通知、パスワード再設定・登録のメール、受信メール、`emails_header` / `emails_footer` 以外のメールのテンプレート。
+- 対象外（後で）：ニュース・文書・フォーラム・ファイルの追加の通知、パスワード変更以外のセキュリティ通知（パスワード再設定・登録・有効化のメールとパスワード変更の通知は 5.22）、受信メール、`emails_header` / `emails_footer` 以外のメールのテンプレート。
 - 比較（MailCompatTest）：Redmine 7.0.3 の `ActionMailer` のテスト配信で捕まえたメールと `Notifier` の結果を、宛先・件名・From・Message-ID / References・ヘッダーで比較（チケットの作成・注記とステータス・グループへの担当替え・非公開注記・一部のロールだけが見えるカスタムフィールド・説明のメンション・優先度の高いチケット・関連・Wiki の作成と更新、すべての `mail_notification`、ロックされた利用者、通知用の追加アドレス）。
+
+### 5.22 パスワード再設定・自己登録・アカウントの有効化（T-304）
+`PasswordRecoveryService`・`RegistrationService`・`AccountTokens`（`org.tamacat.tickets.user`）、`/api/account/*`（`AccountApi`、サインインしていなくても使える）、画面は Redmine と同じパス（`/account/lost_password`・`/account/register`・`/account/activate`）の `lost-password` / `register` バンドル。サインイン画面に「パスワードを忘れた場合」「登録する」のリンク（設定 `lost_password` / `self_registration` に従う）。
+- トークン：Redmine の `Token` と同じ（`recovery` / `register`、利用者と種類ごとに 1 つ、有効期限 1 日、16 進 40 文字、定数時間で比較）。メールのリンクも Redmine と同じ URL なので、共存中にどちらが送ったリンクでもどちらでも開ける。
+- パスワード再設定（`lost_password`）：どのメールアドレスでも（大文字小文字を区別しない）利用者を探し、入力されたアドレスに送る。知らないアドレスでも同じ応答（アドレスの収集を防ぐ）。未有効化・ロック中・外部認証の利用者は断る。リンクのトークンはセッションに移して URL から消す（Redmine と同じ）。新しいパスワードは Redmine の検証に従い、変更を強制されている利用者は今と同じパスワードにできない。保存するとトークン・ログイン中のセッション・自動ログインのキーを消し、セキュリティ通知のメールを送る（自分でのパスワード変更 `/my/password` も同じ）。
+- 自己登録（`register`）：`self_registration` が `1`（メールのリンクで有効化）・`2`（管理者が有効化、既定。有効な管理者全員にメール）・`3`（すぐ有効、サインイン）。利用者が設定できる項目は Redmine の `safe_attributes` と同じ（ログイン ID・氏名・メール・言語・通知・カスタムフィールド。管理者・状態は無視）。言語は指定がなければ空（管理者の作成は既定の言語）。パスワードは 2 つとも空なら設定しない。ユーザーのカスタムフィールドは既定値で値を作り、必須・選択肢を検証する（管理者の作成も同じに直した）。
+- 有効化：メールのリンク（`/account/activate`）、未有効化の利用者がサインインに失敗したときの「有効化のメールをもう一度送る」（`activation_email`、セッションの利用者だけ）、管理者による有効化（状態を登録済みから有効にすると利用者にメール）。
+- 画面の知らせ：Redmine の `flash` と同じく、次に表示する画面への一度きりのメッセージをセッションに置き、ブートストラップで渡す。
+- 対象外（後で）：外部認証（LDAP）でのその場登録、管理者がユーザーを作るときの「アカウント情報を送る」、メールアドレスの追加・変更などのほかのセキュリティ通知。
+- 比較（AccountRecoveryCompatTest）：Redmine 7.0.3 のコントローラと同じ手順のモデル操作と tamacat-tickets で、結果・データベースの変化（トークン値とパスワードのハッシュを除く）・メール（宛先・From・ヘッダー・リンク）が一致。
 
 ---
 

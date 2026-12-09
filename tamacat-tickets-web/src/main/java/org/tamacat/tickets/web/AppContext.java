@@ -123,6 +123,16 @@ public final class AppContext implements AutoCloseable {
 		return passwords;
 	}
 
+	/** Password recovery (T-304). */
+	public org.tamacat.tickets.user.PasswordRecoveryService recovery() {
+		return new org.tamacat.tickets.user.PasswordRecoveryService(redmine.database(), users, passwords, settings, clock);
+	}
+
+	/** Self-registration and activation (T-304). */
+	public org.tamacat.tickets.user.RegistrationService registration() {
+		return new org.tamacat.tickets.user.RegistrationService(redmine.database(), settings, clock);
+	}
+
 	/** Attachments in the configured storage (T-108). */
 	public org.tamacat.tickets.attachment.AttachmentService attachments() {
 		return attachments;
