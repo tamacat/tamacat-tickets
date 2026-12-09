@@ -37,6 +37,9 @@ public final class AppContext implements AutoCloseable {
 	private final org.tamacat.tickets.mail.MailSender mailSender;
 	private final org.tamacat.tickets.mail.Notifier notifier;
 	private final org.tamacat.tickets.mail.MailWorker mailWorker;
+	/** The audit log (T-307): in the extension table, or in memory when it cannot be written. */
+	private final org.tamacat.tickets.audit.AuditLog audit;
+	private final java.time.Instant startedAt;
 	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
 	private final java.util.concurrent.ExecutorService jobs = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "ttkt-jobs");
@@ -50,6 +53,11 @@ public final class AppContext implements AutoCloseable {
 		this.users = new UserRepository(redmine.database());
 		this.settings = new SettingsRepository(redmine.database());
 		this.clock = Objects.requireNonNull(clock, "clock");
+		this.startedAt = clock.instant();
+		this.audit = redmine.extensions() == RedmineDatabase.Extensions.READY
+				? new org.tamacat.tickets.audit.AuditLog.Db(redmine.database(), clock,
+						java.time.Duration.ofDays(config.getInt("audit.retention-days", (int) org.tamacat.tickets.audit.AuditLog.DEFAULT_RETENTION.toDays())))
+				: new org.tamacat.tickets.audit.AuditLog.Memory(clock, 1000);
 		// lockout in the extension tables when they can be written, otherwise in memory
 		LockoutStore lockout = redmine.extensions() == RedmineDatabase.Extensions.READY
 				? new LockoutStore.Db(redmine.database()) : new LockoutStore.Memory();
@@ -172,6 +180,13 @@ public final class AppContext implements AutoCloseable {
 		});
 	}
 
+	/** Has the queued mails sent now (a mail queued again by the administrator); nothing when mail delivery is off. */
+	public void sendQueuedMails() {
+		if (!mailSender.delivery().equals("none")) {
+			mailWorker.trigger();
+		}
+	}
+
 	/** Runs a job in the background; failures are logged. */
 	public void background(String name, Runnable job) {
 		jobs.execute(() -> {
@@ -181,6 +196,16 @@ public final class AppContext implements AutoCloseable {
 				org.slf4j.LoggerFactory.getLogger(AppContext.class).error("Background job {} failed", name, e);
 			}
 		});
+	}
+
+	/** The audit log (T-307). */
+	public org.tamacat.tickets.audit.AuditLog audit() {
+		return audit;
+	}
+
+	/** When the application started. */
+	public java.time.Instant startedAt() {
+		return startedAt;
 	}
 
 	public Clock clock() {

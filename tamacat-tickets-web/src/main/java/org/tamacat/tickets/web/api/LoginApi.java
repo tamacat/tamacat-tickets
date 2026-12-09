@@ -43,6 +43,8 @@ public class LoginApi extends ApiServlet {
 			case LoginService.Result.Success s -> {
 				UserAccount user = s.user();
 				WebSession.login(req, user.id());
+				org.tamacat.tickets.audit.AuditEvents.add(new org.tamacat.tickets.audit.AuditLog.Event(org.tamacat.tickets.audit.AuditLog.AUTH, "login", "user", String.valueOf(user.id()), null),
+						org.tamacat.tickets.audit.AuditLog.Result.SUCCESS, user.id(), user.login());
 				boolean mustActivate = app().twofa().mustActivate(user); // start_user_session (T-305)
 				WebSession.setMustActivateTwofa(req, mustActivate);
 				ApiSupport.ok(res, Json.createObjectBuilder()
@@ -54,9 +56,15 @@ public class LoginApi extends ApiServlet {
 			case LoginService.Result.TwofaRequired t -> {
 				// Redmine's twofa session: 2 minutes, 3 tries; signed in only after the code
 				WebSession.startTwofa(req, t.user().id(), app().clock().instant());
+				// the password was right: the second step is audited as "login.twofa"
+				org.tamacat.tickets.audit.AuditEvents.add(new org.tamacat.tickets.audit.AuditLog.Event(org.tamacat.tickets.audit.AuditLog.AUTH, "login", "user", String.valueOf(t.user().id()),
+						java.util.Map.of("twofa", "required")), org.tamacat.tickets.audit.AuditLog.Result.SUCCESS, t.user().id(), t.user().login());
 				ApiSupport.ok(res, Json.createObjectBuilder().add("twofa", true).add("csrfToken", WebSession.csrfToken(req)).build());
 			}
 			case LoginService.Result.Failure f -> {
+				// the login given, not the password; the reason (wrong password, locked, ...) in the detail
+				org.tamacat.tickets.audit.AuditEvents.add(new org.tamacat.tickets.audit.AuditLog.Event(org.tamacat.tickets.audit.AuditLog.AUTH, "login", null, null,
+						java.util.Map.of("reason", f.messageKey())), org.tamacat.tickets.audit.AuditLog.Result.FAILURE, null, ApiSupport.str(body, "login"));
 				var registered = "error.login.pending".equals(f.messageKey())
 						? app().users().findByLogin(ApiSupport.str(body, "login")) : java.util.Optional.<UserAccount>empty();
 				if (registered.isPresent()) {
@@ -87,7 +95,10 @@ public class LoginApi extends ApiServlet {
 			return;
 		}
 		// a backup code used is notified (sender: the anonymous user, no address: as Redmine)
-		if (app().twofa().verify(userId, ApiSupport.str(body, "code"), null, null)) {
+		boolean verified = app().twofa().verify(userId, ApiSupport.str(body, "code"), null, null);
+		org.tamacat.tickets.audit.AuditEvents.add(new org.tamacat.tickets.audit.AuditLog.Event(org.tamacat.tickets.audit.AuditLog.AUTH, "login.twofa", "user", String.valueOf(userId), null),
+				verified ? org.tamacat.tickets.audit.AuditLog.Result.SUCCESS : org.tamacat.tickets.audit.AuditLog.Result.FAILURE, user.id(), user.login());
+		if (verified) {
 			WebSession.endTwofa(req);
 			app().login().twofaSucceeded(user, WebSession.clientIp(req));
 			WebSession.login(req, user.id());

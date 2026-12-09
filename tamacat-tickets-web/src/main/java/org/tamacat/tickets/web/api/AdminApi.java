@@ -62,6 +62,12 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/settings                                GET PUT {settings: {...}} (sudo); GET also has mail {delivery, queued, failed}
  * /api/admin/test_email                              POST: a test mail to the administrator now (T-303)
  * /api/admin/projects?status=&amp;name=                  GET (T-302; status default 1, "" any)
+ * /api/admin/audit?login=&amp;action=&amp;category=&amp;result=&amp;from=&amp;to=&amp;offset=&amp;limit=   GET the audit log, newest first (T-307)
+ * /api/admin/info                                    GET the status: versions, schema, checks, storage, mail queue, audit log (T-307)
+ * /api/admin/mail_queue/{id}/retry                   POST a failed mail queued again; DELETE /api/admin/mail_queue/{id}
+ * </pre>
+ * Every change (POST, PUT, DELETE) is recorded in the audit log ({@link #auditedChanges()}).
+ * <pre>
  * </pre>
  */
 @WebServlet(urlPatterns = { "/api/admin", "/api/admin/*" })
@@ -73,6 +79,34 @@ public class AdminApi extends ApiServlet {
 		UserAccount user = user(req);
 		Attrs.requireAdmin(user);
 		return user;
+	}
+
+	@Override
+	protected String auditedChanges() {
+		return org.tamacat.tickets.audit.AuditLog.ADMIN;
+	}
+
+	/** An ISO-8601 instant parameter, or null. */
+	private static java.time.Instant instant(String s) {
+		if (s == null || s.isBlank()) {
+			return null;
+		}
+		try {
+			return java.time.Instant.parse(s);
+		} catch (java.time.format.DateTimeParseException e) {
+			throw new BadRequestException("bad time: " + s);
+		}
+	}
+
+	private static int intParam(String s, int defaultValue) {
+		if (s == null || s.isBlank()) {
+			return defaultValue;
+		}
+		try {
+			return Integer.parseInt(s.strip());
+		} catch (NumberFormatException e) {
+			throw new BadRequestException("bad number: " + s);
+		}
 	}
 
 	private static NotFoundException notFound(HttpServletRequest req) {
@@ -154,6 +188,26 @@ public class AdminApi extends ApiServlet {
 			String status = req.getParameter("status");
 			Integer st = status == null ? Integer.valueOf(1) : status.isBlank() ? null : Attrs.asInteger(status);
 			json(res, Map.of("projects", new Lookups(app().db()).adminProjects(st, req.getParameter("name"))));
+		}
+		case "audit" -> {
+			if (seg.length != 1) {
+				throw notFound(req);
+			}
+			org.tamacat.tickets.audit.AuditLog.Page page = app().audit().search(new org.tamacat.tickets.audit.AuditLog.Query(
+					req.getParameter("login"), req.getParameter("category"), req.getParameter("action"), req.getParameter("result"),
+					instant(req.getParameter("from")), instant(req.getParameter("to")), intParam(req.getParameter("offset"), 0),
+					intParam(req.getParameter("limit"), 50)));
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("persistent", app().audit().persistent());
+			m.put("total", page.total());
+			m.put("entries", page.entries());
+			json(res, m);
+		}
+		case "info" -> {
+			if (seg.length != 1) {
+				throw notFound(req);
+			}
+			json(res, new AdminInfo(app()).info());
 		}
 		case "settings" -> {
 			if (seg.length != 1) {
@@ -457,6 +511,13 @@ public class AdminApi extends ApiServlet {
 					params(body, "custom_field_enumeration")));
 		}
 		case "test_email/1" -> testEmail(res, user);
+		case "mail_queue/3" -> {
+			if (!seg[2].equals("retry") || !app().notifier().queue().retry(id(seg[1]), app().clock().instant())) {
+				throw notFound(req);
+			}
+			app().sendQueuedMails();
+			ok(res);
+		}
 		case "users/1" -> {
 			if (sudo(req, res, user, body)) {
 				created(res, users().create(params(body, "user"), params(body, "pref")));
@@ -624,6 +685,11 @@ public class AdminApi extends ApiServlet {
 		}
 		case "enumerations/2" -> new EnumerationAdmin(app().db()).delete(id(seg[1]), reassign);
 		case "custom_fields/2" -> new CustomFieldAdmin(app().db(), app().settings()).delete(id(seg[1]));
+		case "mail_queue/2" -> {
+			if (!app().notifier().queue().delete(id(seg[1]))) {
+				throw notFound(req);
+			}
+		}
 		case "custom_fields/4" -> {
 			if (!seg[2].equals("enumerations")) {
 				throw notFound(req);

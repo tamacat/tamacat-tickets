@@ -72,6 +72,8 @@ public class MyTwofaApi extends ApiServlet {
 		String path = req.getPathInfo() == null ? "" : req.getPathInfo();
 		String ip = WebSession.clientIp(req);
 		String password = body.containsKey("password") && !body.isNull("password") ? body.getString("password") : null;
+		// "twofa.activate.init", "twofa.activate", "twofa.deactivate", "twofa.backup_codes": the result is the request's
+		org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH, "twofa" + path.replace('/', '.'), "user", user.id(), null);
 		switch (path) {
 		case "/activate/init" -> {
 			TwofaService t = twofa();

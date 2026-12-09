@@ -9,9 +9,11 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
+import { AuditLogPage } from '../admin/audit';
 import { AdminShell, useAdminFlash } from '../admin/common';
 import { CustomFieldEnumerationsPage, CustomFieldFormPage, CustomFieldsPage } from '../admin/custom-fields';
 import { EnumerationFormPage, EnumerationsPage } from '../admin/enumerations';
+import { InfoPage } from '../admin/info';
 import { AdminProjectsPage } from '../admin/projects';
 import { RoleFormPage, RolePermissionsPage, RolesPage } from '../admin/roles';
 import { SettingsPage } from '../admin/settings';
@@ -31,6 +33,8 @@ const MENU: [string, string, IconProps.Name][] = [
   ['/custom_fields', 'admin.customFields', 'edit'],
   ['/enumerations', 'admin.enumerations', 'menu'],
   ['/settings', 'admin.settings', 'settings'],
+  ['/admin/audit', 'admin.audit.title', 'file'],
+  ['/admin/info', 'admin.info.title', 'status-info'],
 ];
 
 /** Administration (Redmine: /admin). */
@@ -77,7 +81,8 @@ function route(path: string) {
       return form(<CustomFieldsPage />, (id) => <CustomFieldFormPage id={id} />);
     case 'enumerations': return form(<EnumerationsPage />, (id) => <EnumerationFormPage id={id} />);
     case 'settings': return <SettingsPage />;
-    case 'admin': return seg[1] === 'projects' ? <AdminProjectsPage /> : <AdminIndex />;
+    case 'admin':
+      return seg[1] === 'projects' ? <AdminProjectsPage /> : seg[1] === 'audit' ? <AuditLogPage /> : seg[1] === 'info' ? <InfoPage /> : <AdminIndex />;
     default: return <AdminIndex />;
   }
 }

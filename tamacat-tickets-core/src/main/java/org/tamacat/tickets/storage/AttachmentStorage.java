@@ -34,6 +34,15 @@ public interface AttachmentStorage {
 
 	boolean exists(String diskDirectory, String diskFilename);
 
+	/** Where the files are and whether they can be written, for the administrator's status page (T-307). */
+	record Status(String location, boolean writable, String error) {
+	}
+
+	/** The status of the storage (a write test where it is cheap). */
+	default Status status() {
+		return new Status(id(), true, null);
+	}
+
 	/** A URL the client may download from directly, when the storage offers one. */
 	default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String downloadName, Duration ttl) {
 		return Optional.empty();

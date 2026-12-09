@@ -49,6 +49,7 @@ public class MyPasswordApi extends ApiServlet {
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = user(req);
 		JsonObject body = ApiSupport.readObject(req);
+		org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH, "password.change", "user", user.id(), null);
 		app().passwords().change(user.id(), ApiSupport.str(body, "password"), ApiSupport.str(body, "newPassword"),
 				ApiSupport.str(body, "newPasswordConfirmation"), WebSession.clientIp(req));
 		WebSession.login(req, user.id());

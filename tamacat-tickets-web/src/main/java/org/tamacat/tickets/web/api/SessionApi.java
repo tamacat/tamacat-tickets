@@ -34,6 +34,9 @@ public class SessionApi extends ApiServlet {
 			res.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
 			return;
 		}
+		if (WebSession.currentUser(req) != null) {
+			org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH, "logout", "user", WebSession.currentUser(req).id(), null);
+		}
 		WebSession.logout(req);
 		ApiSupport.ok(res, Json.createObjectBuilder().build());
 	}

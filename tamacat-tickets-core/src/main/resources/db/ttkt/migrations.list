@@ -2,3 +2,4 @@
 # Never edit an applied script; add a new one. Scripts may touch ttkt_* tables only.
 V001__login_lockout.sql
 V002__mail_queue.sql
+V003__audit_log.sql

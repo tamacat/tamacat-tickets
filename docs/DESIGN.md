@@ -513,6 +513,15 @@ public interface AttachmentStorage {
 - セキュリティ通知のメール（Redmine の `deliver_security_notification`）：有効にした・無効にした・バックアップコードを作った・バックアップコードを使った（サインイン時の送信者は匿名ユーザー）。宛先は本人の既定と通知用のアドレス。Redmine と同じく、送るときに受信者の個人設定の行がなければ既定値で作る（パスワード変更の通知も同じ）。あわせて、セキュリティ通知の対象の設定（`twofa`・`login_required`・`rest_api_enabled` など）を変えたときの管理者へのメール（`deliver_settings_updated`）も送る。
 - 比較（TwofaSetupCompatTest）：Redmine 7.0.3 の `Redmine::Twofa` の操作と tamacat-tickets で、結果・データベースの変化（鍵・コード・最終使用の区間を除く）・メール（宛先・送信者・リンク）が一致。プロビジョニング URI も一致。
 
+### 5.24 監査ログと管理者向けの情報画面（T-307）
+tamacat-tickets だけの機能（Redmine は監査ログを持たない）。`AuditLog` / `AuditEvents`（`org.tamacat.tickets.audit`）、API `GET /api/admin/audit`・`GET /api/admin/info`・`POST /api/admin/mail_queue/{id}/retry`・`DELETE /api/admin/mail_queue/{id}`、画面 `/admin/audit`・`/admin/info`（管理画面のメニューに「監査ログ」「情報」）。
+- 保存先：`ttkt_audit_log`（拡張テーブル、V003。日時・ユーザー ID・ログイン ID・IP アドレス・種類・操作・対象・結果・詳細の JSON）。拡張テーブルに書けないとき（純互換モード・参照専用モード）は、起動後の最新 1000 件をメモリに持ち、画面に注意を出す。どちらの場合もログ（`Audit` ロガー）にも出す。保存期間は `audit.retention-days`（`TTKT_AUDIT_RETENTION_DAYS`、既定 365 日）で、記録のついでに 1 日 1 回古いものを消す。書き込みに失敗しても要求は失敗させない（ログに出す）。
+- 記録の仕組み：要求ごとに `AuditEvents` に集め（`MailEvents` と同じ）、`ApiServlet` が要求の最後に結果を付けて記録する。結果は HTTP の状態で決める（400 未満は成功、401・403 は拒否、ほかは失敗）。イベントが自分の結果を持つ場合（サインインの失敗など）はそれを使う。sudo モードのパスワードを求めただけの応答（403 `error.sudoRequired`）は記録しない（パスワード付きでやり直したときに記録される）。
+- 管理（`admin`）：`/api/admin/*` の変更（GET・HEAD 以外）はすべて、操作を「メソッド＋パス」（例：`DELETE admin/users/5`）、対象を最初のパス要素と数字の ID、詳細に状態コードとして記録する。本文は記録しない（パスワードなどを含むため）。プロジェクトのアーカイブ・アーカイブ解除・削除（`project.archive` / `project.unarchive` / `project.delete`、識別子付き）も記録する。
+- 認証（`auth`）：サインイン（`login`。失敗は入力されたログイン ID と理由のメッセージキー、2 段階認証が必要な場合はその旨）、2 段階認証の 2 段目（`login.twofa`）、サインアウト（`logout`）、パスワードの変更（`password.change`）、パスワード再設定の申し込みと再設定（`password.lost` / `password.reset`。メールアドレスやトークンは記録しない）、自己登録（`account.register`）、2 段階認証の設定・解除・バックアップコード（`twofa.activate.init` / `twofa.activate` / `twofa.deactivate` / `twofa.backup_codes`）、API キーの表示と再生成（`api_key.show` / `api_key.reset`）、sudo モードのパスワード誤り（`sudo`）。
+- 監査ログの画面：新しい順に 50 件ずつ。ログイン ID（前方一致）・操作（部分一致）・種類・結果・期間（ブラウザのタイムゾーンの日付）で絞り込む。
+- 情報の画面（Redmine の `/admin/info` に相当し、項目を足したもの）：バージョン（tamacat-tickets・Redmine・Java・データベース）、起動日時、チェック（Redmine と同じ「デフォルトの管理者アカウントが変更済み」「添付ファイルのディレクトリに書き込み可能」、加えてスキーマが通常、拡張テーブルが利用可能、メール送信の設定済み）、スキーマ検査（モード、不足・余分・無視したマイグレーション、拡張テーブルの状態と適用済みの版）、添付ファイルの保存先（方式・場所・書き込みの可否と添付の件数・合計サイズ。ローカルでは一時ファイルを作って消して確かめる）、メールキュー（送信方法、件数、送信待ちと失敗の最新 20 通。失敗したメールは「再送信」で試行回数を 0 に戻して送信待ちにし、送信待ち・失敗のメールは削除できる）、監査ログの保存先と保存期間。データベースの URL・パスワード・鍵は出さない。
+
 ---
 
 ## 6. セキュリティ
@@ -523,7 +532,7 @@ tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 - 利用者が書いた HTML（本文・Wiki）は必ずサニタイズして表示する。添付ファイルのインライン表示は、画像・PDF・テキストなど許可した種類だけ、`Content-Disposition` と `X-Content-Type-Options: nosniff` を付け、HTML / SVG は常にダウンロード扱いにする。
 - SQL は bind 専用（tamacat-dao 改良版）。クエリのフィルター（列名・演算子）は許可リストで SQL に変換する。
 - 秘密情報：`database_cipher_key`（Redmine と共通の値が必要）、DB パスワード、S3 の認証情報は `*_FILE`（コンテナのシークレット）で受け取る。ログに出さない。
-- 監査ログ：管理操作・認証イベントを `ttkt_audit_log` に記録する（拡張）。
+- 監査ログ：管理操作・認証イベントを `ttkt_audit_log` に記録する（拡張。T-307、5.24）。
 - サプライチェーン：`mvn package` で CycloneDX の SBOM を 2 つ出力する（Java のライブラリ：`target/bom.json`、画面に同梱する npm パッケージ：`tamacat-tickets-ui/target/bom.json`。テスト用・開発用は含めない）。CI で成果物として保存する。
 - SCA（依存の脆弱性）：CI で 2 つの SBOM を Trivy で調べ、修正版のある MEDIUM 以上の脆弱性があれば失敗にする（`trivy-action` はコミット SHA で固定）。ほかに `npm audit --omit=dev`、プルリクエストの `dependency-review-action`、Dependabot（Maven・npm・Docker・GitHub Actions）。CI は毎週も動かし、依存を変えていなくても新しい脆弱性に気づけるようにする。手元では `trivy sbom target/bom.json` で同じ確認ができる。
 - SAST：GitHub CodeQL（`security-extended`）で Java と TypeScript を push・プルリクエスト・毎週に解析し、結果はリポジトリの Security タブ（Code scanning）に出る。

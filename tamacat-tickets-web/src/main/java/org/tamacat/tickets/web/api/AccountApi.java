@@ -59,6 +59,16 @@ public class AccountApi extends ApiServlet {
 
 	@Override
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		// nothing from the body (mail addresses, passwords, tokens) is audited; the result is the request's
+		String action = switch (String.valueOf(req.getPathInfo())) {
+			case "/lost_password" -> "password.lost";
+			case "/recovery" -> "password.reset";
+			case "/register" -> "account.register";
+			default -> null;
+		};
+		if (action != null) {
+			org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH, action, null, null, null);
+		}
 		switch (String.valueOf(req.getPathInfo())) {
 			case "/lost_password" -> lostPassword(req, res);
 			case "/recovery" -> reset(req, res);

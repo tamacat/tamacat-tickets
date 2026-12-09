@@ -59,6 +59,20 @@ public interface MailQueue {
 
 	Stats stats();
 
+	/** A mail of the queue as the administrator's status page lists it (T-307). */
+	record Item(long id, String event, String subject, int recipients, String status, int attempts, Instant createdAt,
+			Instant nextAttemptAt, Instant sentAt, String lastError) {
+	}
+
+	/** The newest mails with the status, newest first. */
+	List<Item> list(String status, int max);
+
+	/** A failed mail queued again (attempts from zero); false when there is no failed mail with the id. */
+	boolean retry(long id, Instant now);
+
+	/** Removes a mail that is not being sent (queued or failed); false when there is none. */
+	boolean delete(long id);
+
 	/** The delay before the next attempt after {@code attempts} failures. */
 	static Duration retryDelay(int attempts) {
 		return switch (attempts) {
@@ -140,6 +154,27 @@ public interface MailQueue {
 		}
 
 		@Override
+		public List<Item> list(String status, int max) {
+			return db.queryList(PreparedSql.of("select id, event, subject, recipients, status, attempts, created_at, next_attempt_at, sent_at,"
+					+ " last_error from ttkt_mail_queue where status = ? order by id desc limit " + Math.max(1, max), status),
+					r -> new Item(r.getLong("id"), r.getString("event"), r.getString("subject"),
+							(int) Arrays.stream(r.getString("recipients").split("\n")).filter(x -> !x.isBlank()).count(), r.getString("status"),
+							r.getInt("attempts"), r.getInstant("created_at"), QUEUED.equals(status) ? r.getInstant("next_attempt_at") : null,
+							r.getInstant("sent_at"), r.getString("last_error")));
+		}
+
+		@Override
+		public boolean retry(long id, Instant now) {
+			return db.update(PreparedSql.of("update ttkt_mail_queue set status = ?, attempts = 0, next_attempt_at = ? where id = ? and status = ?",
+					QUEUED, now, id, FAILED)) > 0;
+		}
+
+		@Override
+		public boolean delete(long id) {
+			return db.update(PreparedSql.of("delete from ttkt_mail_queue where id = ? and status <> ?", id, SENT)) > 0;
+		}
+
+		@Override
 		public Stats stats() {
 			Map<String, Long> n = new LinkedHashMap<>();
 			db.queryList(PreparedSql.of("select status, count(*) from ttkt_mail_queue group by status"), r -> {
@@ -152,7 +187,7 @@ public interface MailQueue {
 
 	/** In memory: when the extension tables cannot be used. */
 	final class Memory implements MailQueue {
-		private static final class Item {
+		private static final class Queued {
 			final long id;
 			final MailMessage message;
 			final Instant createdAt;
@@ -160,8 +195,9 @@ public interface MailQueue {
 			int attempts;
 			Instant next;
 			Instant sentAt;
+			String lastError;
 
-			Item(long id, MailMessage message, Instant now) {
+			Queued(long id, MailMessage message, Instant now) {
 				this.id = id;
 				this.message = message;
 				this.createdAt = now;
@@ -169,30 +205,30 @@ public interface MailQueue {
 			}
 		}
 
-		private final List<Item> items = new ArrayList<>();
+		private final List<Queued> items = new ArrayList<>();
 		private long nextId = 1;
 
 		@Override
 		public synchronized void enqueue(List<MailMessage> messages, Instant now) {
 			for (MailMessage m : messages) {
-				items.add(new Item(nextId++, m, now));
+				items.add(new Queued(nextId++, m, now));
 			}
 		}
 
 		@Override
 		public synchronized List<Entry> due(Instant now, int max) {
 			return items.stream().filter(i -> i.status.equals(QUEUED) && !i.next.isAfter(now))
-					.sorted(Comparator.comparing((Item i) -> i.next).thenComparingLong(i -> i.id)).limit(Math.max(1, max))
+					.sorted(Comparator.comparing((Queued i) -> i.next).thenComparingLong(i -> i.id)).limit(Math.max(1, max))
 					.map(i -> new Entry(i.id, i.message, i.attempts)).toList();
 		}
 
-		private Item find(long id) {
+		private Queued find(long id) {
 			return items.stream().filter(i -> i.id == id).findFirst().orElse(null);
 		}
 
 		@Override
 		public synchronized void sent(long id, Instant now) {
-			Item i = find(id);
+			Queued i = find(id);
 			if (i != null) {
 				i.status = SENT;
 				i.sentAt = now;
@@ -201,9 +237,10 @@ public interface MailQueue {
 
 		@Override
 		public synchronized void failed(long id, String error, Instant now) {
-			Item i = find(id);
+			Queued i = find(id);
 			if (i != null) {
 				i.attempts++;
+				i.lastError = truncate(error, 1000);
 				if (i.attempts >= MAX_ATTEMPTS) {
 					i.status = FAILED;
 				} else {
@@ -222,6 +259,31 @@ public interface MailQueue {
 		public synchronized Stats stats() {
 			return new Stats(items.stream().filter(i -> i.status.equals(QUEUED)).count(), items.stream().filter(i -> i.status.equals(SENT)).count(),
 					items.stream().filter(i -> i.status.equals(FAILED)).count());
+		}
+
+		@Override
+		public synchronized List<Item> list(String status, int max) {
+			return items.reversed().stream().filter(i -> i.status.equals(status)).limit(Math.max(1, max))
+					.map(i -> new Item(i.id, i.message.event(), i.message.subject(), i.message.to().size(), i.status, i.attempts, i.createdAt,
+							i.status.equals(QUEUED) ? i.next : null, i.sentAt, i.lastError))
+					.toList();
+		}
+
+		@Override
+		public synchronized boolean retry(long id, Instant now) {
+			Queued i = find(id);
+			if (i == null || !i.status.equals(FAILED)) {
+				return false;
+			}
+			i.status = QUEUED;
+			i.attempts = 0;
+			i.next = now;
+			return true;
+		}
+
+		@Override
+		public synchronized boolean delete(long id) {
+			return items.removeIf(i -> i.id == id && !i.status.equals(SENT));
 		}
 	}
 }

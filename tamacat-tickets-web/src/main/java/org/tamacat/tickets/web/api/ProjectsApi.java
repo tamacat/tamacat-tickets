@@ -172,6 +172,10 @@ public class ProjectsApi extends ApiServlet {
 		if (seg.length == 2 && List.of("archive", "unarchive", "close", "reopen").contains(seg[1])) {
 			Project p = new ProjectRepository(app().db()).find(seg[0]).orElseThrow(() -> new NotFoundException(req.getPathInfo()));
 			ProjectLifecycleService life = app().projectLifecycle();
+			if (seg[1].equals("archive") || seg[1].equals("unarchive")) { // administrators' changes
+				org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.ADMIN, "project." + seg[1], "project", p.id(),
+						java.util.Map.of("identifier", p.identifier()));
+			}
 			switch (seg[1]) {
 			case "archive" -> life.archive(p.id(), user);
 			case "unarchive" -> life.unarchive(p.id(), user);
@@ -218,6 +222,8 @@ public class ProjectsApi extends ApiServlet {
 		if (!sudo(req, res, user, ApiSupport.str(body, "password"))) {
 			return;
 		}
+		org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.ADMIN, "project.delete", "project", p.id(),
+				java.util.Map.of("identifier", p.identifier()));
 		life.schedule(p.id(), user, ApiSupport.str(body, "confirm"), false);
 		app().background("destroy project " + p.id(), () -> app().projectLifecycle().perform(p.id(), user));
 		ApiSupport.ok(res, Json.createObjectBuilder().add("ok", true).add("admin", user.admin()).build());

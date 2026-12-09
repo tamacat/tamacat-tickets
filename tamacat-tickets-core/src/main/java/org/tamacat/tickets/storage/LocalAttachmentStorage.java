@@ -119,6 +119,19 @@ public final class LocalAttachmentStorage implements AttachmentStorage {
 		Files.deleteIfExists(resolve(diskDirectory, diskFilename));
 	}
 
+	/** Redmine's "attachments directory is writable" check: a temporary file created and removed. */
+	@Override
+	public Status status() {
+		try {
+			Files.createDirectories(root);
+			Path probe = Files.createTempFile(root, ".ttkt-probe", ".tmp");
+			Files.delete(probe);
+			return new Status(root.toString(), true, null);
+		} catch (IOException | SecurityException e) {
+			return new Status(root.toString(), false, e.getClass().getSimpleName() + ": " + e.getMessage());
+		}
+	}
+
 	@Override
 	public boolean exists(String diskDirectory, String diskFilename) {
 		try {

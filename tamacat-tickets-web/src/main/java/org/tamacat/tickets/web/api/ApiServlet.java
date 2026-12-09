@@ -5,6 +5,8 @@
 package org.tamacat.tickets.web.api;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -14,6 +16,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.tamacat.dao.exception.InvalidParameterException;
+import org.tamacat.tickets.audit.AuditEvents;
+import org.tamacat.tickets.audit.AuditLog;
 import org.tamacat.tickets.common.ConflictException;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
@@ -44,6 +48,8 @@ public abstract class ApiServlet extends HttpServlet {
 	@Override
 	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		org.tamacat.tickets.mail.MailEvents.begin(); // the notifications of what this request writes (T-303)
+		UserAccount before = WebSession.currentUser(req);
+		AuditEvents.begin(); // the audit events of this request (T-307)
 		try {
 			if ("POST".equals(req.getMethod()) && "DELETE".equalsIgnoreCase(req.getHeader("X-HTTP-Method-Override"))) {
 				doDelete(req, res); // a DELETE with a body: the front server drops DELETE bodies
@@ -75,6 +81,55 @@ public abstract class ApiServlet extends HttpServlet {
 			}
 		} finally {
 			org.tamacat.tickets.mail.MailEvents.end(); // a failed request sends nothing
+			audit(req, res, before, AuditEvents.end());
+		}
+	}
+
+	/** Request attribute: nothing is audited (the request only asked for the password of sudo mode). */
+	private static final String AUDIT_SKIP = "ttkt.audit.skip";
+
+	/**
+	 * The category of audit event that each change (any method but GET and HEAD) of this servlet
+	 * is recorded as, besides the events its code adds; null (the default): only those.
+	 */
+	protected String auditedChanges() {
+		return null;
+	}
+
+	/**
+	 * Records the request's audit events with the result its status gives: below 400 success,
+	 * 401 and 403 denied, otherwise failure, unless an event has its own. The actor is the user
+	 * (or the login given) an event names, else the user signed in before the request.
+	 */
+	private void audit(HttpServletRequest req, HttpServletResponse res, UserAccount before, List<AuditEvents.Pending> events) {
+		if (req.getAttribute(AUDIT_SKIP) != null) {
+			return;
+		}
+		List<AuditEvents.Pending> all = new ArrayList<>(events);
+		String category = auditedChanges();
+		String method = req.getMethod();
+		if (category != null && !method.equals("GET") && !method.equals("HEAD")
+				&& all.stream().noneMatch(p -> p.event().category().equals(category))) {
+			String[] seg = segments(req);
+			String path = req.getServletPath().substring("/api/".length()) + (req.getPathInfo() == null ? "" : req.getPathInfo());
+			String targetId = java.util.Arrays.stream(seg).filter(x -> x.matches("\\d{1,18}")).findFirst().orElse(null);
+			String override = req.getHeader("X-HTTP-Method-Override");
+			String m = "POST".equals(method) && override != null ? override.toUpperCase(java.util.Locale.ROOT) : method;
+			all.add(new AuditEvents.Pending(new AuditLog.Event(category, m + " " + path, seg.length > 0 ? seg[0] : null, targetId,
+					AuditLog.detail("status", res.getStatus())), null, null, null));
+		}
+		if (all.isEmpty()) {
+			return;
+		}
+		int status = res.getStatus();
+		AuditLog.Result fromStatus = status < 400 ? AuditLog.Result.SUCCESS
+				: status == 401 || status == 403 ? AuditLog.Result.DENIED : AuditLog.Result.FAILURE;
+		UserAccount actor = before != null ? before : WebSession.currentUser(req);
+		String ip = WebSession.clientIp(req);
+		for (AuditEvents.Pending p : all) {
+			AuditLog.Actor a = p.login() != null ? new AuditLog.Actor(p.userId(), p.login(), ip)
+					: actor != null ? new AuditLog.Actor(actor.id(), actor.login(), ip) : new AuditLog.Actor(null, null, ip);
+			app().audit().record(a, p.event(), p.result() != null ? p.result() : fromStatus);
 		}
 	}
 
@@ -116,6 +171,8 @@ public abstract class ApiServlet extends HttpServlet {
 		java.time.Instant now = app().clock().instant();
 		if (password != null && !password.isEmpty()) {
 			if (!app().passwords().verify(user.id(), password)) {
+				AuditEvents.add(new AuditLog.Event(AuditLog.AUTH, "sudo", "user", String.valueOf(user.id()), null), AuditLog.Result.FAILURE,
+						user.id(), user.login());
 				throw ValidationException.of("password", "error.password.wrong");
 			}
 			WebSession.sudo(req, now);
@@ -126,6 +183,7 @@ public abstract class ApiServlet extends HttpServlet {
 			return true;
 		}
 		ApiSupport.error(res, HttpServletResponse.SC_FORBIDDEN, "error.sudoRequired");
+		req.setAttribute(AUDIT_SKIP, Boolean.TRUE); // the change is audited when it is made again with the password
 		return false;
 	}
 }

@@ -101,6 +101,8 @@ public class MyAccountApi extends ApiServlet {
 		if (!sudo(req, res, user, body)) {
 			return;
 		}
+		org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH,
+				path.endsWith("/reset") ? "api_key.reset" : "api_key.show", "user", user.id(), null);
 		String key = switch (path) {
 		case "/api/my/api_key" -> service().apiKey(user.id());
 		case "/api/my/api_key/reset" -> service().resetApiKey(user.id());
