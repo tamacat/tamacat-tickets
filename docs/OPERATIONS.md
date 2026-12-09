@@ -1,0 +1,171 @@
+# 運用ガイド：Redmine からの切り替えと戻し（tamacat-tickets）
+
+Redmine 7.0.3 を使っている環境で、tamacat-tickets に切り替える手順と、Redmine に戻す手順。
+tamacat-tickets は Redmine と同じ DB・同じ添付ファイルのディレクトリをそのまま使い、Redmine のテーブルの形を変えない。そのため、切り替えも戻しも「どちらのアプリを動かすか」を変えるだけで、データの変換はない。
+
+- 設計：[DESIGN.md](DESIGN.md)（4 互換性の方針、7 運用）、互換仕様：[COMPATIBILITY.md](COMPATIBILITY.md)
+- 設定の一覧とコンテナでの動かし方：ルートの [README.md](../README.md)、[docker/README.md](../docker/README.md)
+
+---
+
+## 1. 前提と全体の流れ
+
+| 段階 | Redmine | tamacat-tickets | 戻せるか |
+|---|---|---|---|
+| 0. 準備 | 動作中 | ― | ― |
+| 1. 試用（共存） | 動作中 | 同じ DB で並行して動かす | tamacat-tickets を止めるだけ |
+| 2. 切り替え | 停止（または管理者だけ） | 利用者の入口にする | Redmine を起動し、入口を戻す |
+| 3. 戻し | 再開 | 停止 | ― |
+
+- 対象は **Redmine 7.0.3**（`schema_migrations` が 7.0.3 と一致）の DB。MySQL 8.4 / 8.0 で確認している。古い Redmine の DB は先に Redmine を 7.0.3 に上げる（tamacat-tickets は `UNSUPPORTED` で起動しない）。
+- 新しい Redmine やプラグインのマイグレーションがある DB では、tamacat-tickets は参照専用で動く（書き込みはできない）。このときは切り替えられない（試用の閲覧だけ）。
+- 共存中・切り替え後のどちらでも、Redmine 7.0.3 で同じ DB を開いて読み書きできる（P1〜P3 の正解比較テストで、同じ操作で同じ行が変わることを確認している）。
+
+## 2. 切り替える前に確かめること
+
+### 2.1 tamacat-tickets にまだないもの
+
+次の機能を日常的に使っている場合は、切り替えずに共存を続けるか、Redmine を「その機能だけの入口」として残す。データは DB に残り、Redmine に戻せばそのまま使える。
+
+| 機能 | 状態 | 代わり |
+|---|---|---|
+| LDAP 認証（`auth_sources` のユーザー） | サインインできない（T-404） | Redmine に残す |
+| REST API（`/issues.json` など）・Atom フィード | なし（T-401・T-405） | API の利用者がいれば Redmine を残す |
+| ニュース・フォーラム・文書・ファイル・カレンダー・ガントチャート・リポジトリ・インポート | なし（P5 以降） | Redmine で閲覧・編集 |
+| メールの受信（`redmine:email:receive_*`） | なし | Redmine の rake タスクを残す |
+| 期日のリマインダー（`redmine:send_reminders`） | なし | Redmine のコンテナから cron で実行する（4.3） |
+| プラグイン | 動かない。プラグインのマイグレーションがあると参照専用 | `TTKT_SCHEMA_IGNORED_PLUGINS` で無視する（そのプラグインのデータは扱わない） |
+| ニュース・文書・フォーラムの通知メール | なし | ― |
+
+画面の見た目と本文の書式（Textile・CommonMark）、マクロ、テーマ、メールの本文の文言は Redmine と同じではない（DESIGN.md 5.5、5.21）。
+
+### 2.2 スキーマを検査する
+
+本番の DB に対して読み取りだけの検査をする。結果が `NORMAL` なら切り替えられる。
+
+```
+TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_FILE=/run/secrets/db \
+  mvn -pl tamacat-tickets-core exec:java -Dexec.mainClass=org.tamacat.tickets.store.schema.SchemaCheckCommand
+```
+
+`READ_ONLY` ならプラグインのマイグレーションの一覧が出る。そのプラグインを使っていなければ Redmine でアンインストール（`rake redmine:plugins:migrate NAME=… VERSION=0`）するか、`TTKT_SCHEMA_IGNORED_PLUGINS` に書く。
+
+### 2.3 Redmine から引き継ぐ値
+
+| Redmine | tamacat-tickets | 注意 |
+|---|---|---|
+| `config/database.yml` | `TTKT_DB_URL` / `TTKT_DB_USER` / `TTKT_DB_PASSWORD(_FILE)` | 同じ DB・同じユーザー。tamacat-tickets は `ttkt_*` テーブルを作るため、そのユーザーに `CREATE` の権限が要る（なければ `TTKT_EXTENSIONS_ENABLED=false`） |
+| `files/`（`attachments_storage_path`） | `TTKT_ATTACHMENT_LOCAL_PATH` | **同じディレクトリ**を指す（コンテナなら同じボリューム）。両方のプロセスのユーザーが読み書きできるようにする（DESIGN.md 7） |
+| `configuration.yml` の `database_cipher_key` | `TTKT_DATABASE_CIPHER_KEY(_FILE)` | Redmine で設定しているなら**必ず同じ値**。違うと 2 段階認証のユーザーがサインインできず、tamacat-tickets で設定した鍵を Redmine が読めない |
+| `configuration.yml` の `email_delivery` | `TTKT_MAIL_DELIVERY` / `TTKT_MAIL_SMTP_*` | README.md「設定」、DESIGN.md 5.21 |
+| 管理画面の設定（`settings` テーブル） | そのまま使う | ホスト名・プロトコル（メールのリンク）、`mail_from`、通知の対象など |
+| `tmp/thumbnails` | `TTKT_THUMBNAIL_PATH` | 作り直せるキャッシュ。共有しなくてよい |
+
+秘密情報は環境変数より `*_FILE`（コンテナのシークレット）で渡す。
+
+### 2.4 バックアップ
+
+切り替えの前に、DB と添付ファイルのディレクトリの両方を同じ時点で取る（Redmine の通常のバックアップと同じ）。
+
+```
+mysqldump --single-transaction --routines --default-character-set=utf8mb4 redmine > redmine-YYYYMMDD.sql
+tar czf files-YYYYMMDD.tar.gz -C /path/to/redmine files
+```
+
+## 3. 試用（Redmine と共存させる）
+
+Redmine を止めずに、tamacat-tickets を同じ DB で並べて動かす。利用者は両方を使える。
+
+1. tamacat-tickets を起動する（`TTKT_DB_INIT` は**設定しない**。テーブルのある DB には何もしないが、念のため）。
+   ```
+   docker run -d --name tickets -p 8080:8080 \
+     -e TTKT_DB_URL=jdbc:mysql://db:3306/redmine -e TTKT_DB_USER=redmine -e TTKT_DB_PASSWORD_FILE=/run/secrets/db_password \
+     -e TTKT_ATTACHMENT_LOCAL_PATH=/app/files -v redmine-files:/app/files \
+     -e TTKT_DATABASE_CIPHER_KEY_FILE=/run/secrets/cipher_key \
+     tamacat-tickets
+   ```
+   Windows の Git Bash から `podman` / `docker` を動かすときは `MSYS_NO_PATHCONV=1` を付ける。付けないと `/app/files` のような値が `C:/Program Files/Git/app/files` に書き換えられる。
+2. 起動ログに `tamacat-tickets started (context path '/tickets', NORMAL, extensions READY)` が出ることを確かめる。`GET /tickets/health` が `{"status":"UP","readOnly":false}`。
+3. 管理者でサインインし、「管理 → 情報」で次を確かめる（T-307）。
+   - チェックがすべて「はい」（デフォルトの管理者アカウントの変更、添付ファイルのディレクトリへの書き込み、スキーマ、拡張テーブル、メール送信）。
+   - 添付ファイルの保存先の場所が Redmine と同じディレクトリで、件数が `attachments` の行数と合っていること。
+   - メール送信が `smtp`（共存中にテストメールを送る：管理 → 設定 → メール通知）。
+4. 利用者に試してもらう。共存中の注意：
+   - **サインインは別々**（Cookie が `TTKTSESSION` と `_redmine_session`）。パスワードは同じ。
+   - 通知メールは、操作した側のアプリが送る。同じ変更で 2 通届くことはない。
+   - 同じチケットを両方で同時に編集すると、後から保存したほうが `lock_version` の衝突になる（Redmine 同士と同じ）。
+   - 設定の変更は両方に効く。Redmine は設定をキャッシュするため、tamacat-tickets で変えた設定が Redmine に反映されるまで少しかかることがある。
+   - tamacat-tickets の拡張テーブル（`ttkt_*`）は Redmine から見えない。Redmine の `rake db:migrate` は何もしない（確認済み）。
+
+## 4. 切り替える
+
+### 4.1 手順
+
+1. 利用者に切り替えの日時を知らせる（Redmine で作業中の編集は保存してもらう）。
+2. Redmine を止める（停止の直前にバックアップを取る。2.4）。メールの受信やリマインダーなど Redmine にしかない仕事を残す場合は、Redmine のコンテナは止めずに、入口（リバースプロキシ）から外すだけにする。
+3. 入口を tamacat-tickets に向ける。
+   - 同じ URL にする場合は、`tickets.war` を `ROOT.war` として置く（`/issues/123`・`/projects/foo/wiki/Bar` など Redmine の主な画面の URL は同じ形で開ける。古いメールやブックマークのリンクが生きる）。
+   - パスを分ける場合は、Redmine の URL を tamacat-tickets にリダイレクトする（`/issues/123` → `/tickets/issues/123`）。
+   - 管理画面の設定「ホスト名とパス」を新しい URL にする（通知メールのリンクに使われる）。
+   - リバースプロキシの公開ポートと tamacat-httpd の待ち受けポートは同じ番号にする（README.md「動かす」）。
+4. HTTPS で公開する。`TTKT_SESSION_COOKIE_SECURE` は既定（`true`）のままにする。
+5. 管理画面の「情報」と「監査ログ」で、サインインとメール送信が動いていることを確かめる。
+
+### 4.2 切り替えた後に見るもの
+
+- 「管理 → 情報」のメールキュー：失敗したメールがあれば SMTP の設定を直し、「再送信」する。
+- 「管理 → 監査ログ」：サインインの失敗や管理操作の記録（保存期間 `TTKT_AUDIT_RETENTION_DAYS`、既定 365 日）。
+- ログ：`tamacat-logging.properties`（`Audit` ロガーに監査ログ、遅いクエリは `db.slow-query` 秒以上）。
+
+### 4.3 Redmine の定期タスクを残す場合
+
+期日のリマインダーやメールの受信は Redmine の rake タスクで動く。Redmine の Web は止めても、同じ DB を指す Redmine のコンテナ（またはインストール）から cron で実行できる。
+
+```
+docker exec redmine sh -c 'SECRET_KEY_BASE=$(cat /run/secrets/redmine_secret_key_base) bin/rake redmine:send_reminders days=7'
+```
+
+このメールのリンクは設定の「ホスト名とパス」を使うため、tamacat-tickets の URL を指す（同じ URL の形で開けるのはチケットの画面）。
+
+## 5. Redmine に戻す
+
+tamacat-tickets で行った変更は Redmine 7.0.3 と同じ形で DB と添付ファイルのディレクトリに書かれている。そのため、戻すときにデータを変換する作業はない。
+
+### 5.1 手順
+
+1. tamacat-tickets の「管理 → 情報」で、メールキューの送信待ちが 0 になるのを待つ（送信待ちのメールは Redmine では送られない。急ぐときは失敗・送信待ちの件名を控えておく）。
+2. tamacat-tickets を止める（直前にプロジェクトを削除した場合は、一覧から消えたことを確かめてから。削除はバックグラウンドで行う）。
+3. 戻す直前のバックアップを取る（2.4）。
+4. Redmine 7.0.3 を起動する（または入口を Redmine に戻す）。`rake db:migrate` は未実行のマイグレーションなしで終わる（`ttkt_*` テーブルは Redmine から無視される）。
+5. 設定の「ホスト名とパス」を Redmine の URL に戻す（同じ URL にしていたなら不要）。
+6. 利用者は Redmine にサインインし直す（tamacat-tickets のセッションは引き継がれない）。
+
+### 5.2 戻した後に残るもの
+
+| もの | 扱い |
+|---|---|
+| `ttkt_*` テーブル（スキーマの版・ロックアウト・メールキュー・監査ログ） | 残しておいてよい（Redmine は使わない）。もう一度 tamacat-tickets に切り替えるときにそのまま使う。消すなら下の SQL |
+| tamacat-tickets で設定した 2 段階認証・バックアップコード | Redmine と同じ列・同じ形式。`database_cipher_key` が同じなら Redmine でそのまま使える |
+| tamacat-tickets で作った API キー・パスワード再設定のトークン | Redmine の `tokens` と同じ形式で、そのまま使える |
+| 添付ファイル・サムネイル | 添付は同じディレクトリ。サムネイルは Redmine が作り直す |
+| Textile で書いた本文 | 変換していない（表示だけ tamacat-tickets が HTML にする）。Redmine でも同じ本文として表示される |
+
+拡張テーブルを消すとき（tamacat-tickets を使わなくなったとき）：
+
+```sql
+drop table if exists ttkt_audit_log, ttkt_mail_queue, ttkt_login_attempts, ttkt_login_failures, ttkt_schema_version;
+```
+
+もう一度 tamacat-tickets を起動すると作り直される（監査ログ・キューの中身は戻らない）。
+
+### 5.3 バックアップから戻す場合
+
+DB や添付ファイルが壊れた場合だけ、2.4 のバックアップから DB と `files/` を**同じ時点のもの**に戻す。バックアップの後に行った変更（どちらのアプリで行ったものも）は失われる。
+
+## 6. 確かめたこと（2026-12-10）
+
+開発環境（MySQL 8.4、Redmine 7.0.3 の `redmine70-demo` と tamacat-tickets の `ttkt-dev` が同じ DB `compat_demo` と添付のボリュームを共有）で：
+
+- 拡張テーブル V001〜V003 が適用された DB で、Redmine 7.0.3 のマイグレーションは未実行なし（`needs_migration? = false`）。
+- 既存の添付 4 件を、Redmine の `files/` と同じボリュームから tamacat-tickets で取り出せる。
+- 互換テスト（`tamacat-tickets-compat-test`）で、チケット・注記・添付・Wiki・作業時間・クエリ・一括操作・プロジェクト・管理・メール・アカウント・2 段階認証の操作が Redmine 7.0.3 と同じ行を変えること。

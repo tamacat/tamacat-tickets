@@ -6,7 +6,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 > tamacat-tickets is an independent project and is not affiliated with or endorsed by the Redmine project.
 
 - 設計・互換仕様・計画: [docs/](docs/README.md)
-- 現在の段階: P0（基盤）。[ROADMAP](docs/ROADMAP.md)
+- 現在の段階: P3（管理と通知）。[ROADMAP](docs/ROADMAP.md)
 
 ## モジュール
 
@@ -109,7 +109,8 @@ docker compose -f docker/compose.yml up -d --build      # http://127.0.0.1:8080/
 - `TTKT_SESSION_COOKIE_SECURE=false` は HTTP で試すときだけ（既定は Secure）。セッションの Cookie は `TTKTSESSION`（Redmine とは別にサインインする）。
 - サインインは Redmine のユーザーとパスワードで行う。新しく作った DB の `admin` は初回にパスワードの変更を求められる（`/my/password`）。
 - ロックアウト（拡張）：`TTKT_SECURITY_MAX_LOGIN_FAILURES`（5）、`TTKT_SECURITY_LOCK_SECONDS`（900）、`TTKT_SECURITY_MAX_LOGIN_FAILURES_PER_IP`（20）、`TTKT_SECURITY_IP_WINDOW_SECONDS`（900）。0 で無効。
-- LDAP のユーザーと 2 段階認証を設定済みのユーザーは、まだ tamacat-tickets にサインインできない（Redmine を使う）。
+- LDAP のユーザーは、まだ tamacat-tickets にサインインできない（Redmine を使う）。2 段階認証のユーザーは、Redmine の `database_cipher_key` と同じ `TTKT_DATABASE_CIPHER_KEY` が要る。
+- Redmine からの切り替えと戻しの手順は [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 - 公開ポートと待ち受けポート（`server.properties` の `Port`）は同じ番号にする（tamacat-httpd 1.7 の制約）。
 
 ## Redmine との正解比較テスト
