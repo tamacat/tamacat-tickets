@@ -257,7 +257,7 @@ public class IssuesApi extends ApiServlet {
 
 	// ---- parameters (Redmine's names) ------------------------------------------------------
 
-	private static boolean hasFilterParams(HttpServletRequest req) {
+	public static boolean hasFilterParams(HttpServletRequest req) {
 		if (req.getParameter("set_filter") != null || req.getParameterValues("f[]") != null) {
 			return true;
 		}
@@ -270,7 +270,7 @@ public class IssuesApi extends ApiServlet {
 	}
 
 	/** {@code f[] / op[field] / v[field][]}, or the short form {@code field=value}. */
-	static List<Filter> parseFilters(HttpServletRequest req) {
+	public static List<Filter> parseFilters(HttpServletRequest req) {
 		List<Filter> filters = new ArrayList<>();
 		String[] fields = req.getParameterValues("f[]");
 		if (fields != null) {
@@ -305,7 +305,7 @@ public class IssuesApi extends ApiServlet {
 	}
 
 	/** {@code sort=priority:desc,id} (Redmine's sort parameter). */
-	static List<Sort> parseSort(String param) {
+	public static List<Sort> parseSort(String param) {
 		List<Sort> sort = new ArrayList<>();
 		if (param == null || param.isBlank()) {
 			return sort;

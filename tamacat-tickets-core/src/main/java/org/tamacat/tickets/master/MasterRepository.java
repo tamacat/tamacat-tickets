@@ -187,15 +187,19 @@ public final class MasterRepository {
 				customFieldId), r -> r.getLong(1)));
 	}
 
+	/** The custom field classes whose {@code visible_by?} also accepts the field's roles in the project. */
+	private static final Set<String> ROLE_VISIBLE_TYPES = Set.of("IssueCustomField", "ProjectCustomField", "TimeEntryCustomField",
+			"VersionCustomField");
+
 	/**
-	 * Redmine's {@code IssueCustomField#visible_by?(project, user)}: visible to all, or the user is
+	 * Redmine's {@code IssueCustomField#visible_by?(project, user)} (also Project, TimeEntry and Version custom fields): visible to all, or the user is
 	 * an administrator, or has one of the field's roles in the project.
 	 */
 	public boolean visibleBy(CustomField cf, long projectId, AccessControl access) {
 		if (cf.visible() || access.admin()) {
 			return true;
 		}
-		if (!"IssueCustomField".equals(cf.type())) {
+		if (!ROLE_VISIBLE_TYPES.contains(cf.type())) {
 			return false;
 		}
 		Set<Long> roleIds = customFieldRoleIds(cf.id());

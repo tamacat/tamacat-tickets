@@ -343,4 +343,4 @@ journal_details
 | C-09 | クエリのフィルター演算子の SQL（日付演算子、カスタムフィールド、関連） | P2 ✅（T-205。QueryCompatTest、DESIGN.md 5.12。`any_searchable` は T-207 ✅、ActivitySearchCompatTest） |
 | C-10 | 通知メールの宛先決定規則（`mail_notification`、ウォッチャー、`no_self_notified`） | P3 |
 | C-11 | Textile の HTML 出力 | P3 ✅（T-306。RedCloth3 の移植、TextileCompatTest、DESIGN.md 5.5） |
-| C-12 | REST API の主要エンドポイントの応答 | P4 |
+| C-12 | REST API の主要エンドポイントの応答 | P4：読み取り（GET）✅（T-401。`docker/restcompat/compare.py`、DESIGN.md 5.9）、作成・更新・削除は T-401 の後半 |

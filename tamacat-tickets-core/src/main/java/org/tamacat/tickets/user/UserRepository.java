@@ -46,6 +46,18 @@ public final class UserRepository {
 				.or(() -> candidates.stream().filter(u -> u.login().equalsIgnoreCase(login)).findFirst());
 	}
 
+	/**
+	 * Redmine's {@code User.find_by_api_key} ({@code Token.find_active_user('api', key)}): the
+	 * active user whose API key this is. A key other than letters and digits finds nobody.
+	 */
+	public Optional<UserAccount> findByApiKey(String key) {
+		if (key == null || !key.matches("[a-zA-Z0-9]+")) {
+			return Optional.empty();
+		}
+		return db.queryOne(PreparedSql.of("select user_id from tokens where action = ? and `value` = ? order by id", "api", key),
+				r -> r.getLong(1)).flatMap(this::findById).filter(UserAccount::active);
+	}
+
 	/** {@code SELECT ... FOR UPDATE}-free read of the stored password, for checking it. */
 	public Optional<StoredPassword> password(long id) {
 		return db.queryOne(PreparedSql.of("select salt, hashed_password from users where id = ? and type = ?", id, "User"),

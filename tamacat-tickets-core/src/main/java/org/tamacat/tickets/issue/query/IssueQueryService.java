@@ -146,11 +146,16 @@ public final class IssueQueryService {
 
 	/** The page of issues and the total count. */
 	public Result run(IssueQuery query, AccessControl access, QueryContext ctx) {
+		return run(query, access, ctx, (long) (query.page() - 1) * query.perPage(), query.perPage());
+	}
+
+	/** The issues from {@code offset} (any number, as the REST API's offset / limit) and the total count. */
+	public Result run(IssueQuery query, AccessControl access, QueryContext ctx, long offset, int limit) {
 		touchPreferences(ctx);
 		SqlFragment where = where(query, access, ctx);
 		long total = db.queryOne(where.toSql("select count(*)" + FROM + " where"), r -> r.getLong(1)).orElse(0L);
 		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query, ctx))
-				.append("limit ? offset ?", query.perPage(), (long) (query.page() - 1) * query.perPage());
+				.append("limit ? offset ?", limit, offset);
 		List<Row> rows = db.queryList(sql, IssueQueryService::row);
 		return new Result(rows, total, query.page(), query.perPage());
 	}

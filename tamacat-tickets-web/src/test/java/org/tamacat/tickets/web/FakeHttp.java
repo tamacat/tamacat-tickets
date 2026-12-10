@@ -92,6 +92,7 @@ public final class FakeHttp {
 		final String path;
 		final Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 		final Map<String, Object> attributes = new HashMap<>();
+		final Map<String, String[]> params = new java.util.LinkedHashMap<>();
 		Session session;
 		Locale locale = Locale.ENGLISH;
 
@@ -102,6 +103,11 @@ public final class FakeHttp {
 
 		public Request header(String name, String value) {
 			headers.put(name, value);
+			return this;
+		}
+
+		public Request param(String name, String... values) {
+			params.put(name, values);
 			return this;
 		}
 
@@ -129,6 +135,12 @@ public final class FakeHttp {
 				case "getAttribute" -> attributes.get((String) a[0]);
 				case "setAttribute" -> attributes.put((String) a[0], a[1]);
 				case "getRemoteAddr" -> "192.0.2.1";
+				case "getParameter" -> params.containsKey((String) a[0]) ? params.get((String) a[0])[0] : null;
+				case "getParameterValues" -> params.get((String) a[0]);
+				case "getParameterMap" -> params;
+				case "getScheme" -> "http";
+				case "getServerName" -> "localhost";
+				case "getServerPort" -> 8080;
 				case "getLocale" -> locale;
 				case "isSecure" -> false;
 				case "getSession" -> {

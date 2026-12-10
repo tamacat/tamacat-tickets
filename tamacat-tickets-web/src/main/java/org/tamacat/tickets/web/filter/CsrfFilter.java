@@ -23,7 +23,8 @@ import org.tamacat.tickets.web.api.ApiSupport;
  * the login page gets a token in its anonymous session). The session cookie is SameSite=Lax,
  * which keeps it off cross-site POSTs as a second line of defense.
  * <p>
- * The Redmine-compatible REST API (P4) will be exempt only when it authenticates with an API key.
+ * The Redmine-compatible REST API ({@code .json}, RestFilter) comes before this filter: it never
+ * uses the session cookie (API key or HTTP Basic only), as Redmine, so it needs no token.
  */
 public class CsrfFilter extends HttpFilter {
 

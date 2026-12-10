@@ -280,6 +280,15 @@ public final class TimeEntryService {
 	/** The entries of one page, the count and the total hours. */
 	public Result query(Long projectId, List<IssueQuery.Filter> filters, List<IssueQuery.Sort> sort, int page, int perPage,
 			AccessControl access, QueryContext ctx) {
+		int per = Math.max(1, perPage);
+		int p = Math.max(1, page);
+		Result r = query(projectId, filters, sort, (long) (p - 1) * per, per, access, ctx);
+		return new Result(r.entries(), r.total(), r.totalHours(), p, per);
+	}
+
+	/** The entries from {@code offset} (the REST API's offset / limit), the count and the total hours. */
+	public Result query(Long projectId, List<IssueQuery.Filter> filters, List<IssueQuery.Sort> sort, long offset, int limit,
+			AccessControl access, QueryContext ctx) {
 		SqlFragment where = where(projectId, filters, access, ctx);
 		String join = issueJoin(access);
 		List<Object> args = new ArrayList<>(access.issueVisibleCondition().args());
@@ -289,11 +298,9 @@ public final class TimeEntryService {
 		double hours = db.queryOne(PreparedSql.of("select sum(time_entries.hours)" + FROM + join + " where " + where.sql(), args.toArray()),
 				r -> r.getDouble(1)).orElse(0.0);
 		String order = orderBy(sort.isEmpty() ? DEFAULT_SORT : sort);
-		int per = Math.max(1, perPage);
-		int p = Math.max(1, page);
 		List<Long> ids = db.queryList(PreparedSql.of("select time_entries.id" + FROM + join + sortJoins(order) + " where " + where.sql()
-				+ " order by " + order + " limit " + per + " offset " + (long) (p - 1) * per, args.toArray()), r -> r.getLong(1));
-		return new Result(entries(ids, access), total, Math.round(hours * 100) / 100.0, p, per);
+				+ " order by " + order + " limit " + Math.max(1, limit) + " offset " + Math.max(0, offset), args.toArray()), r -> r.getLong(1));
+		return new Result(entries(ids, access), total, Math.round(hours * 100) / 100.0, 1, limit);
 	}
 
 	/** All the ids in order (tests, reports). */

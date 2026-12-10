@@ -550,7 +550,7 @@ public final class IssueDetailService {
 	}
 
 	/** The user's {@code comments_sorting} preference is "desc". */
-	private boolean commentsInReverseOrder(UserAccount user) {
+	public boolean commentsInReverseOrder(UserAccount user) {
 		if (user == null) {
 			return false;
 		}

@@ -374,10 +374,22 @@ public interface AttachmentStorage {
 - i18n：英語・日本語。文言は `messages*.properties` に自前で用意する（Redmine の翻訳ファイルは複製しない）。ただし**ステータス名・トラッカー名などは DB の値をそのまま表示する**。
 - 表示設定（テーマ・密度・ダークモード）は tamacat-monitor と同じ。
 
-### 5.9 Redmine 互換 REST API（Phase 4）
-- `/issues.json`、`/issues/:id.json`、`/projects.json`、`/projects/:id.json`、`/users/current.json`、`/time_entries.json`、`/projects/:id/wiki/:title.json`、`/uploads.json`、`/attachments/:id.json`、`/issue_statuses.json`、`/trackers.json`、`/enumerations/issue_priorities.json`、`/custom_fields.json`、`/projects/:id/memberships.json`、`/projects/:id/versions.json` から始める。
-- レスポンスの JSON は Redmine 7.0.3 と同じ構造・キー順・日時形式（`2026-11-27T13:49:53Z`）にし、正解比較テストで確認する（COMPATIBILITY.md 9）。XML は対象外（要望があれば検討）。
-- `Setting.rest_api_enabled` が有効なときだけ受け付ける。
+### 5.9 Redmine 互換 REST API（T-401）
+`org.tamacat.tickets.web.rest`（`RestFilter`、`RestApi` のルート表、リソースごとのクラス）。Redmine と同じ URL に `.json` を付けた要求に答える。
+- 受け付け：パスが API のリソース（`/issues.json`、`/projects/demo/issues.json` など）に一致するときだけ `RestFilter` が答え、ほかは画面と画面用 API に回す（`/attachments/download/1/x.json` はダウンロードのまま）。リソースにない HTTP メソッドは、Redmine と同じく認証の前に 404。XML（`.xml`）は対象外（要望があれば検討）。
+- 認証（Redmine の `find_current_user` の API の場合）：Cookie セッションは使わない。API キー（`key` パラメーターか `X-Redmine-API-Key`。`tokens` の `api` で、有効な利用者だけ）、または HTTP Basic（ログインとパスワード、またはログインに API キー）。管理者は `X-Redmine-Switch-User` で別の利用者として操作できる（有効な利用者でなければ 412）。Basic のパスワードはサインインと同じ `LoginService` で確かめる（ロックアウトと `last_login_on` の更新を含む）。2 段階認証の利用者は 401、パスワードの変更が必要な利用者は 403。
+- 応答：`rest_api_enabled` が無効なら 403。利用者が決まらなければ 401（キーを渡していないときは `WWW-Authenticate: Basic realm="Redmine API"`）。見つからない 404 と権限がない 403 は、Redmine の `head` と同じく本文なし。`Cache-Control: no-store`。JSONP は `jsonp_enabled` のときだけ。
+- 匿名アクセス（`login_required` が無効なときの公開プロジェクト）は画面と同じく対象外で、資格情報のない要求は常に 401。
+- JSON：Redmine のビュー（`*.api.rsb`）と同じキーと順序。日時は UTC の `xmlschema(0)`（`2026-11-27T13:49:53Z`）、時間は Ruby の Float の書き方（`1.5`、`2.0`）。FLOAT 列の合計は DB の値をそのまま使う（`sum(:hours)` と同じ丸め）。`offset` / `limit`（1〜100、既定 25）/ `page`、`total_count` / `offset` / `limit`（`nometa` か `X-Redmine-Nometa` で省く）、`include`。
+- 読み取り（GET）のリソース：
+  - チケット：一覧（`/issues.json`、`/projects/:id/issues.json`。画面と同じフィルター・`sort`・`query_id`）と詳細（`include`：children、attachments、relations、changesets、journals、watchers、allowed_statuses）。予定工数・作業時間の合計は Redmine と同じく見えるものだけを足す。
+  - プロジェクト：一覧（既定は有効なもの、`status` で変更）と詳細（`include`：trackers、issue_categories、enabled_modules、time_entry_activities、issue_custom_fields）。
+  - 利用者：`/users/current.json`、`/users/:id.json`（`Principal.visible`、`include`：memberships、groups）。`api_key` は本人と管理者にだけ返し、キーがなければ作る（Redmine の `User#api_key` と同じ）。
+  - マスタ：`issue_statuses`、`trackers`、`enumerations/issue_priorities`・`time_entry_activities`・`document_categories`、`custom_fields`（管理者）、`roles`、`roles/:id`。
+  - メンバー（`/projects/:id/memberships.json`、`/memberships/:id.json`）、バージョン（`/projects/:id/versions.json`、`/versions/:id.json`）、カテゴリ（`/projects/:id/issue_categories.json`、`/issue_categories/:id.json`）、作業時間（`/time_entries.json`、`/projects/:id/time_entries.json`、`/time_entries/:id.json`）、Wiki（`/projects/:id/wiki/index.json`、`/projects/:id/wiki/:title[/:version].json`）、添付ファイル（`/attachments/:id.json`）。
+- Redmine が並べ替えず DB の実行計画で順が決まる一覧（利用者の memberships、ウォッチャー、共有バージョン）は、検証環境の Redmine と同じ順（プロジェクトの id、id の順）にしている。
+- 作成・更新・削除（チケット、アップロード、作業時間、Wiki など）は T-401 の後半で追加する。
+- 比較：`docker/restcompat/compare.py` で、同じ DB を使う Redmine 7.0.3 と応答を比べる。約 90 の URL × 4 人（管理者と、権限の違うメンバー 3 人）と認証の 10 通りで、ステータスと JSON（キーの順序まで）が一致（371 / 371）。
 
 ### 5.10 作業時間（T-203）
 `org.tamacat.tickets.timelog`（`TimeEntryService` / `TimeReport`）、`/api/time_entries`、画面は Redmine と同じ URL（`/time_entries`、`/projects/{id}/time_entries[/new|/report]`、`/issues/{id}/time_entries/new`、`/time_entries/{id}/edit`）。
@@ -527,7 +539,7 @@ tamacat-tickets だけの機能（Redmine は監査ログを持たない）。`A
 ## 6. セキュリティ
 tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 
-- CSRF：状態を変える画面 API は `X-CSRF-Token` 必須。REST API は API キー認証のときだけ CSRF を免除する（Cookie セッションでの REST 呼び出しは CSRF 必須）。
+- CSRF：状態を変える画面 API は `X-CSRF-Token` 必須。REST API（`.json`）は Redmine と同じく Cookie セッションを使わず、API キーか Basic 認証だけで利用者を決めるので、CSRF トークンを求めない（5.9）。
 - レスポンスヘッダ：CSP（`script-src 'self'; style-src 'self'`）、X-Frame-Options DENY、X-Content-Type-Options、Referrer-Policy、Permissions-Policy、HSTS。
 - 利用者が書いた HTML（本文・Wiki）は必ずサニタイズして表示する。添付ファイルのインライン表示は、画像・PDF・テキストなど許可した種類だけ、`Content-Disposition` と `X-Content-Type-Options: nosniff` を付け、HTML / SVG は常にダウンロード扱いにする。
 - SQL は bind 専用（tamacat-dao 改良版）。クエリのフィルター（列名・演算子）は許可リストで SQL に変換する。

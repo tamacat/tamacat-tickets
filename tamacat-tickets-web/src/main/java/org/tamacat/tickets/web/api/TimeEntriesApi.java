@@ -87,7 +87,7 @@ public class TimeEntriesApi extends ApiServlet {
 	}
 
 	/** Filters from f[] / op[] / v[][] or the short forms. */
-	private static List<Filter> filters(HttpServletRequest req) {
+	public static List<Filter> filters(HttpServletRequest req) {
 		List<Filter> filters = new ArrayList<>();
 		String[] fields = req.getParameterValues("f[]");
 		if (fields != null) {
@@ -131,7 +131,7 @@ public class TimeEntriesApi extends ApiServlet {
 		return filters;
 	}
 
-	private static List<Sort> sort(String param) {
+	public static List<Sort> sort(String param) {
 		List<Sort> sort = new ArrayList<>();
 		if (param == null || param.isBlank()) {
 			return TimeEntryService.DEFAULT_SORT;

@@ -96,3 +96,16 @@ podman exec redmine sh -c 'SECRET_KEY_BASE=$(cat /run/secrets/redmine_secret_key
 ## 確認した内容（2026-11-28）
 
 空の MySQL 8.4 から起動し、`TTKT_DB_INIT=ja` で DB が作られ、拡張テーブルのマイグレーションが適用され、`/health` が UP。その後に起動した Redmine 7.0.3 は未実行のマイグレーションなしと判断し、`admin_password.txt` の `admin` のパスワードを Redmine と tamacat-tickets の両方が受け付けた。
+
+## REST API の比較（T-401）
+
+同じ DB を使う tamacat-tickets と Redmine 7.0.3 に同じ要求を送り、REST API の応答（ステータスと、キーの順序まで含めた JSON）を比べる。`content_url` などのホスト部分だけは置き換えて比べる。
+
+```bash
+python3 docker/restcompat/compare.py --tickets http://127.0.0.1:8080/tickets --redmine http://127.0.0.1:3000 \
+  --key admin=<管理者の API キー> --key carol=<一般利用者の API キー> --carol-password '<carol のパスワード>'
+```
+
+- `--key` は何人でも指定できる。利用者ごとに、組み込みの約 90 の URL を比べる。
+- `--carol-password` を渡すと、HTTP Basic の確認も行う。
+- `--url` で URL を絞り、`--show` で違った応答の両方を表示する。違いがあれば終了コード 1。
