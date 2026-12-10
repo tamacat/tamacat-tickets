@@ -58,6 +58,7 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/custom_fields/{id}/enumerations[/{v}]   GET POST {custom_field_enumeration} PUT {custom_field_enumerations} DELETE?reassign_to_id=
  * /api/admin/users[/{id}]?status=&amp;name=&amp;group_id=    GET POST {user, pref} PUT DELETE   (sudo); PUT /{id}/status {status}
  *                                                    POST /{id}/twofa/deactivate (another user's, T-305)
+ *                                                    POST /{id}/passkeys/delete {password} all passkeys of the user (sudo, T-403)
  * /api/admin/groups[/{id}]                           GET POST {group} PUT DELETE (sudo); POST /{id}/users {user_ids}; DELETE /{id}/users/{u}
  * /api/admin/settings                                GET PUT {settings: {...}} (sudo); GET also has mail {delivery, queued, failed}
  * /api/admin/test_email                              POST: a test mail to the administrator now (T-303)
@@ -425,6 +426,7 @@ public class AdminApi extends ApiServlet {
 				long id = id(seg[1]);
 				m.put("user", users().find(id));
 				m.put("pref", new AccountService(app().db(), app().settings(), app().clock()).load(id));
+				m.put("passkeys", app().passkeys().count(id));
 			} else {
 				// UsersController#new: the language and notification option of the settings
 				Map<String, Object> values = new SettingAdmin(app().db(), app().clock()).values();
@@ -435,6 +437,7 @@ public class AdminApi extends ApiServlet {
 			m.put("autoWatchOptions", AccountService.AUTO_WATCH_ON);
 			m.put("passwordMinLength", app().settings().passwordMinLength());
 			m.put("twofaEnabled", app().twofa().enabled());
+			m.put("passkeysEnabled", app().passkeys().enabled());
 		} else {
 			throw notFound(req);
 		}
@@ -529,6 +532,21 @@ public class AdminApi extends ApiServlet {
 			}
 		}
 		case "users/4" -> {
+			if (seg[2].equals("passkeys") && seg[3].equals("delete")) {
+				// a user who lost the passkeys signs in with the password again (T-403)
+				long target = id(seg[1]);
+				users().find(target);
+				if (!app().passkeys().enabled()) {
+					throw new org.tamacat.tickets.common.ConflictException("error.passkey.disabled");
+				}
+				if (sudo(req, res, user, body)) {
+					int n = app().passkeys().deleteAll(target);
+					org.tamacat.tickets.audit.AuditEvents.add(org.tamacat.tickets.audit.AuditLog.AUTH, "passkey.reset", "user", target,
+							java.util.Map.of("deleted", n));
+					ApiSupport.ok(res, Json.createObjectBuilder().add("deleted", n).build());
+				}
+				return;
+			}
 			// POST /users/{id}/twofa/deactivate: Redmine's admin_deactivate (T-305)
 			if (!seg[2].equals("twofa") || !seg[3].equals("deactivate")) {
 				throw notFound(req);
@@ -704,6 +722,7 @@ public class AdminApi extends ApiServlet {
 				return;
 			}
 			users().delete(id(seg[1]));
+			app().passkeys().deleteAll(id(seg[1])); // extension rows Redmine does not know (T-403)
 		}
 		case "groups/2" -> {
 			if (!sudo(req, res, user, body)) {

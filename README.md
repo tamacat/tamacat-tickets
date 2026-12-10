@@ -108,6 +108,7 @@ docker compose -f docker/compose.yml up -d --build      # http://127.0.0.1:8080/
 - `TTKT_DB_INIT=ja`（または `en`）：DB が空のときだけ、起動時に Redmine 7.0.3 のテーブルと初期データを作る。
 - `TTKT_SESSION_COOKIE_SECURE=false` は HTTP で試すときだけ（既定は Secure）。セッションの Cookie は `TTKTSESSION`（Redmine とは別にサインインする）。
 - `TTKT_SESSION_SECRET`（または `TTKT_SESSION_SECRET_FILE`、32 文字以上）：セッションのトークンの署名に使う。設定しないと再起動でサインインし直しになる。複数台で動かすときは全台で同じ値にする（スティッキーセッションは不要。[docs/OPERATIONS.md](docs/OPERATIONS.md) 8 章）。無操作の期限 `TTKT_SESSION_TIMEOUT_MINUTES`（30）、サインインからの上限 `TTKT_SESSION_ABSOLUTE_TIMEOUT_HOURS`（12）。
+- パスキー（拡張）：`TTKT_WEBAUTHN_RP_ID`（URL のホスト名）を設定すると使える。オリジンが `https://<ホスト名>` でなければ `TTKT_WEBAUTHN_ORIGINS` も（例 `https://tickets.example.com:8443`）。個人設定で登録し、パスキーだけでサインインするか、パスワードの後の 2 段階目に使う。
 - サインインは Redmine のユーザーとパスワードで行う。新しく作った DB の `admin` は初回にパスワードの変更を求められる（`/my/password`）。
 - ロックアウト（拡張）：`TTKT_SECURITY_MAX_LOGIN_FAILURES`（5）、`TTKT_SECURITY_LOCK_SECONDS`（900）、`TTKT_SECURITY_MAX_LOGIN_FAILURES_PER_IP`（20）、`TTKT_SECURITY_IP_WINDOW_SECONDS`（900）。0 で無効。
 - LDAP のユーザーは、まだ tamacat-tickets にサインインできない（Redmine を使う）。2 段階認証のユーザーは、Redmine の `database_cipher_key` と同じ `TTKT_DATABASE_CIPHER_KEY` が要る。

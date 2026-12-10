@@ -385,7 +385,8 @@ public class PageServlet extends HttpServlet {
 		if (user == null) {
 			// the sign-in page's links (lost_password, self_registration)
 			boot.add("account", Json.createObjectBuilder().add("lostPassword", app.recovery().enabled())
-					.add("register", app.registration().mode() != org.tamacat.tickets.user.RegistrationService.Mode.DISABLED));
+					.add("register", app.registration().mode() != org.tamacat.tickets.user.RegistrationService.Mode.DISABLED)
+					.add("passkey", app.passkeys().enabled())); // T-403
 		}
 		if (user != null) {
 			boot.add("user", Json.createObjectBuilder()

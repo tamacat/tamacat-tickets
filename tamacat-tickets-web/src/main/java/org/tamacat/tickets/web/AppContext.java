@@ -40,6 +40,8 @@ public final class AppContext implements AutoCloseable {
 	/** The audit log (T-307): in the extension table, or in memory when it cannot be written. */
 	private final org.tamacat.tickets.audit.AuditLog audit;
 	private final java.time.Instant startedAt;
+	/** Passkeys (T-403): off without webauthn.rp-id or the extension tables. */
+	private final org.tamacat.tickets.user.PasskeyService passkeys;
 	/** Stateless sessions (T-407): signed cookies any node can verify. */
 	private final org.tamacat.tickets.web.session.SessionTokens sessions;
 	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
@@ -72,6 +74,9 @@ public final class AppContext implements AutoCloseable {
 		this.sessions = new org.tamacat.tickets.web.session.SessionTokens(sessionSecret(config), sessionKeys,
 				java.time.Duration.ofMinutes(config.getInt("session.timeout-minutes", 30)),
 				java.time.Duration.ofHours(config.getInt("session.absolute-timeout-hours", 12)), config.getBoolean("session.cookie-secure", true));
+		this.passkeys = new org.tamacat.tickets.user.PasskeyService(
+				redmine.extensions() == RedmineDatabase.Extensions.READY ? redmine.database() : null, webAuthn(config), users, lockout,
+				LoginPolicy.fromConfig(config), clock);
 		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa);
 		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
@@ -110,6 +115,33 @@ public final class AppContext implements AutoCloseable {
 		byte[] key = new byte[32];
 		new java.security.SecureRandom().nextBytes(key);
 		return key;
+	}
+
+	/**
+	 * Passkeys (T-403) are on when {@code webauthn.rp-id} ({@code TTKT_WEBAUTHN_RP_ID}) is set: the
+	 * host name of the tamacat-tickets URL (e.g. {@code tickets.example.com}; {@code localhost} for
+	 * development). {@code webauthn.origins} lists the accepted origins, comma-separated (default
+	 * {@code https://<rp-id>}); {@code webauthn.rp-name} is shown by the authenticator.
+	 */
+	static org.tamacat.tickets.security.webauthn.WebAuthn webAuthn(AppConfig config) {
+		String id = config.get("webauthn.rp-id", "").strip();
+		if (id.isEmpty()) {
+			return null;
+		}
+		java.util.Set<String> origins = new java.util.LinkedHashSet<>();
+		for (String o : config.get("webauthn.origins", "https://" + id).split(",")) {
+			if (!o.isBlank()) {
+				origins.add(o.strip().replaceAll("/+$", ""));
+			}
+		}
+		org.slf4j.LoggerFactory.getLogger(AppContext.class).info("Passkeys: RP ID {}, origins {}", id, origins);
+		return new org.tamacat.tickets.security.webauthn.WebAuthn(
+				new org.tamacat.tickets.security.webauthn.WebAuthn.RelyingParty(id, config.get("webauthn.rp-name", "tamacat-tickets"), origins));
+	}
+
+	/** Passkeys (T-403). */
+	public org.tamacat.tickets.user.PasskeyService passkeys() {
+		return passkeys;
 	}
 
 	/** Stateless sessions (T-407). */

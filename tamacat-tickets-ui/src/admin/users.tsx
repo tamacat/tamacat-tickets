@@ -145,6 +145,9 @@ interface UserForm {
   autoWatchOptions: string[];
   passwordMinLength: number;
   twofaEnabled?: boolean;
+  /** T-403: the user's passkeys (0 when passkeys are off) */
+  passkeys?: number;
+  passkeysEnabled?: boolean;
   defaults?: { language: string; mailNotification: string };
 }
 
@@ -252,6 +255,22 @@ export function UserFormPage({ id }: { id: number | null }) {
                                   push('success', t('twofa.deactivated'));
                                 }).catch(fail);
                               }}>{t('twofa.disable')}</Button>)}
+                        </SpaceBetween>
+                      </FormField>
+                    )}
+                    {id != null && d.passkeysEnabled && (
+                      <FormField label={t('passkey.title')}>
+                        <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                          <Box>{t('passkey.count', { count: d.passkeys ?? 0 })}</Box>
+                          {(d.passkeys ?? 0) > 0 && u.id !== boot.user?.id && (
+                            <Button disabled={boot.readOnly} onClick={() => {
+                              if (!window.confirm(t('passkey.adminDeleteConfirm'))) return;
+                              withSudo((pw) => api.post(`/api/admin/users/${id}/passkeys/delete`, { password: pw ?? null }).then(() => {
+                                setD({ ...d, passkeys: 0 });
+                                push('success', t('passkey.adminDeleted'));
+                              }));
+                            }}>{t('passkey.adminDelete')}</Button>
+                          )}
                         </SpaceBetween>
                       </FormField>
                     )}

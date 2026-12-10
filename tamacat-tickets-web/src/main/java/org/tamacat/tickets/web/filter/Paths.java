@@ -12,7 +12,8 @@ import jakarta.servlet.http.HttpServletRequest;
 final class Paths {
 
 	/** Reachable without signing in (logout and the language change only touch the session). */
-	static final Set<String> PUBLIC = Set.of("/login", "/api/login", "/api/login/twofa", "/api/logout", "/api/session/locale", "/health",
+	static final Set<String> PUBLIC = Set.of("/login", "/api/login", "/api/login/twofa", "/api/login/passkey", "/api/login/passkey/options",
+			"/api/login/twofa/passkey", "/api/login/twofa/passkey/options", "/api/logout", "/api/session/locale", "/health",
 			"/favicon.ico", "/account/lost_password", "/account/register", "/account/activate", "/api/account/lost_password",
 			"/api/account/recovery", "/api/account/register", "/api/account/activation_email");
 

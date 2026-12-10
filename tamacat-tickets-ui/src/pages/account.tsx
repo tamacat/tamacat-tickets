@@ -19,6 +19,7 @@ import { api, ApiError, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { formatTime } from '../lib/issues';
 import { mount } from '../lib/mount';
+import { PasskeysSection } from '../lib/passkeys';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Account {
@@ -223,6 +224,7 @@ function AccountPage() {
                   </Button>
                 </SpaceBetween>
               </SpaceBetween>
+              <PasskeysSection withSudo={withSudo} push={(type, text) => push(type, text)} />
             </SpaceBetween>
           </Container>
         </SpaceBetween>

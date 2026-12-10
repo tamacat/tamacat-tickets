@@ -15,6 +15,7 @@ import { api, ApiError, errorText, setCsrfToken } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { FlashAlert } from '../shell/PublicPage';
+import { getPasskey, passkeysSupported } from '../lib/webauthn';
 
 interface LoginResponse {
   csrfToken?: string;
@@ -22,6 +23,9 @@ interface LoginResponse {
   /** T-305: two-factor authentication must be set up first */
   mustActivateTwofa?: boolean;
   twofa?: boolean;
+  /** T-403: which second steps the user has */
+  totp?: boolean;
+  passkey?: boolean;
 }
 
 /**
@@ -53,6 +57,33 @@ function LoginPage() {
   // the second step (T-112): the code of the authenticator app or a backup code
   const [twofa, setTwofa] = useState(false);
   const [code, setCode] = useState('');
+  // T-403: the second step may be a passkey; or the sign-in a passkey alone
+  const [methods, setMethods] = useState<{ totp: boolean; passkey: boolean }>({ totp: true, passkey: false });
+  const passkeys = !!boot.account?.passkey && passkeysSupported();
+
+  const signedIn = (r: LoginResponse) => {
+    if (r.csrfToken) setCsrfToken(r.csrfToken);
+    window.location.href = r.mustChangePassword ? url('/my/password') : r.mustActivateTwofa ? url('/my/twofa') : backUrl();
+  };
+
+  /** A passkey alone (no login), or the passkey as the second step. */
+  const withPasskey = async (second: boolean) => {
+    setBusy(true);
+    setError(null);
+    setNotActivated(false);
+    try {
+      const base = second ? '/api/login/twofa/passkey' : '/api/login/passkey';
+      const options = await api.post<unknown>(base + '/options');
+      const credential = await getPasskey(options);
+      signedIn(await api.post<LoginResponse>(base, credential));
+    } catch (e) {
+      setError(errorText(e));
+      setNotActivated(e instanceof ApiError && e.key === 'error.login.notActivated');
+      // an expired second step or too many tries: sign in again
+      if (second && e instanceof ApiError && e.key !== 'error.passkey.failed' && e.key !== 'error.passkey.cancelled') setTwofa(false);
+      setBusy(false);
+    }
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -62,15 +93,16 @@ function LoginPage() {
       const r = twofa
         ? await api.post<LoginResponse>('/api/login/twofa', { code })
         : await api.post<LoginResponse>('/api/login', { login, password });
-      if (r.csrfToken) setCsrfToken(r.csrfToken);
       if (r.twofa) {
+        if (r.csrfToken) setCsrfToken(r.csrfToken);
         setTwofa(true);
+        setMethods({ totp: r.totp ?? true, passkey: !!r.passkey && passkeysSupported() });
         setCode('');
         setPassword('');
         setBusy(false);
         return;
       }
-      window.location.href = r.mustChangePassword ? url('/my/password') : r.mustActivateTwofa ? url('/my/twofa') : backUrl();
+      signedIn(r);
     } catch (e) {
       setError(errorText(e));
       setNotActivated(e instanceof ApiError && e.key === 'error.login.notActivated');
@@ -106,9 +138,29 @@ function LoginPage() {
           <Form
             header={<Header variant="h1">{t('app.title')}</Header>}
             actions={
-              <Button variant="primary" formAction="submit" loading={busy}>
-                {t('login.submit')}
-              </Button>
+              <SpaceBetween direction="horizontal" size="xs">
+                {!twofa && passkeys && (
+                  <Button formAction="none" iconName="key" disabled={busy} onClick={() => void withPasskey(false)}>
+                    {t('passkey.signIn')}
+                  </Button>
+                )}
+                {twofa && methods.passkey && (
+                  <Button
+                    formAction="none"
+                    iconName="key"
+                    variant={methods.totp ? 'normal' : 'primary'}
+                    disabled={busy}
+                    onClick={() => void withPasskey(true)}
+                  >
+                    {t('passkey.useForSecondStep')}
+                  </Button>
+                )}
+                {(!twofa || methods.totp) && (
+                  <Button variant="primary" formAction="submit" loading={busy}>
+                    {t('login.submit')}
+                  </Button>
+                )}
+              </SpaceBetween>
             }
           >
             <Container
@@ -132,8 +184,10 @@ function LoginPage() {
                     {error}
                   </Alert>
                 )}
-                {twofa ? (
-                  <FormField label={t('twofa.code')} description={t('twofa.description')}>
+                {twofa && !methods.totp ? (
+                  <Box>{t('passkey.secondStepHelp')}</Box>
+                ) : twofa ? (
+                  <FormField label={t('twofa.code')} description={methods.passkey ? t('passkey.codeOrPasskey') : t('twofa.description')}>
                     <Input value={code} onChange={(e) => setCode(e.detail.value)} autoComplete="one-time-code" inputMode="numeric" autoFocus />
                   </FormField>
                 ) : (

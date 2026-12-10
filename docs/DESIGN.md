@@ -338,13 +338,22 @@ public interface AttachmentStorage {
 | ログイン ID | 大文字小文字を区別しない（Redmine 7.0 は `LOWER(login)` の索引を追加済み） |
 | ロックアウト | Redmine には無い。アカウントごと（既定 5 回失敗で 15 分）と接続元ごと（15 分に 20 回）。`ttkt_login_failures` / `ttkt_login_attempts`（7 日保持）に記録し、拡張テーブルを使えないとき（純互換・参照専用）はメモリで数える。設定 `security.*`（T-009） |
 | 2 段階認証（TOTP） | Redmine 互換：`users.twofa_scheme = 'totp'`、`twofa_totp_key` は `database_cipher_key` 由来の鍵で `aes-256-cbc:<base64>--<base64iv>` 形式に暗号化、`twofa_totp_last_used_at` より後のコードだけ受け付ける。バックアップコードは `tokens.action = 'twofa_backup_code'`（10 個）。`twofa_required`（ユーザー / グループ / 全体設定）を尊重する |
-| パスキー | 拡張（`ttkt_user_passkeys`）。tamacat-monitor の `security.webauthn`（自前の CBOR / COSE 検証）を流用。パスキーだけのサインインと 2 段階目の両方 |
+| パスキー | 拡張（`ttkt_passkey_users`・`ttkt_user_passkeys`、V005）。tamacat-monitor の `security.webauthn`（自前の CBOR / COSE 検証、ES256・EdDSA・RS256、attestation は `none`）を流用（T-403）。詳細は下記 |
 | API キー | `tokens.action = 'api'`（40 桁の 16 進）。`X-Redmine-API-Key` ヘッダ、`key` パラメータ、Basic 認証（ユーザー名に API キー）を受け付ける |
 | 自動ログイン | `tokens.action = 'autologin'`、有効日数は `Setting.autologin` |
 | パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
 | セッション | **サーバーに状態を持たない署名付きトークン**（T-407、tamacat-monitor と同じ方式）。どのノードでも同じトークンを検証できるので、ロードバランサーはスティッキーセッションなしの単純な振り分けでよい（全ノードで `TTKT_SESSION_SECRET` と DB を共有する）。Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。サインインのたびに新しいトークンと CSRF トークン（固定化対策）。トークンにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける）。詳細は下記 |
 | 未対応の利用者 | `auth_source_id` のあるユーザー（LDAP、T-404）と、TOTP 以外の 2 段階認証方式のユーザーは、パスワードが正しくてもサインインさせない（迂回しない） |
 | LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
+
+- **パスキー（T-403）**：Redmine には無い機能。Redmine では同じユーザーがこれまでどおりパスワード（と Redmine の 2 段階認証）でサインインする。
+  - 有効にする：`TTKT_WEBAUTHN_RP_ID`（tamacat-tickets の URL のホスト名。例 `tickets.example.com`）。受け付けるオリジンは `TTKT_WEBAUTHN_ORIGINS`（カンマ区切り、既定 `https://<RP ID>`）、認証器に出る名前は `TTKT_WEBAUTHN_RP_NAME`。RP ID がないか拡張テーブルがない（純互換モード・読み取り専用モード）ときは使えない。
+  - **パスキーだけのサインイン**：ログイン ID なし（discoverable credential）、ユーザー検証（指紋・顔・PIN）必須なので、それだけで多要素。Redmine の 2 段階認証を設定したユーザーもコードは聞かない。失敗は接続元ごとの制限に数える（アカウントのロックには数えない。どのユーザーか分からないため）。アカウントの状態（未有効化・ロック）は署名を確かめた後でだけ伝える。`last_login_on` を更新する。
+  - **2 段階目**：パスワードの後、Redmine の 2 段階認証（TOTP）があるかパスキーを持っていれば 2 段階目を求める。TOTP とパスキーのどちらでもよい（ユーザー検証は不要）。2 分・3 回は TOTP と共通。パスキーを登録すると、Redmine の 2 段階認証がなくてもパスワードだけではサインインできなくなる。REST API の Basic 認証は変わらない（2 段階目は画面のサインインだけ）。
+  - 管理（個人設定）：一覧・追加（sudo モード）・名前の変更・削除（sudo モード）。1 人 20 個まで。チャレンジは `TTKTFLOW` に置き、使うと消す（5 分）。
+  - 管理者：ユーザーの編集画面で「パスキーをすべて削除」（端末をなくしたとき。sudo モード）。ユーザーの削除でパスキーも消す（Redmine 側で消したユーザーのパスキーは残るが使えない）。
+  - 監査ログ：`login`（`method: passkey`）、`login.twofa`（`method: passkey`）、`passkey.add` / `.rename` / `.delete` / `.reset`。
+  - 確かめたこと：Python のソフトウェア認証器（ES256）で、登録・チャレンジの再利用の拒否・2 段階目・パスキーだけのサインイン・ユーザー検証なし／別オリジン／別ブラウザーでの再送の拒否・削除・管理者による削除（26 項目）。画面はサインインと個人設定の表示まで（実際の認証器は未確認）。
 
 - **ステートレスなセッション（T-407）**：サーバーのメモリーにも DB にもセッションを持たない（コンテナの `HttpSession` は使わず、JSP も `session="false"`）。tamacat-monitor の T-108 と同じ方式。
   - `TTKTSESSION`：JWT（HS256 のみ。ヘッダーが固定値と一致しないトークンは拒否し、`alg: none` などを受け付けない）。中身はユーザー ID・サインイン時刻・発行時刻・期限・CSRF トークン・sudo モードの時刻・選んだ言語・サインイン時の 2 段階認証の方式・2 段階認証の設定が必要か。
