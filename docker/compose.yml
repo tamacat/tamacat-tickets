@@ -53,6 +53,12 @@ services:
       TTKT_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       # plain HTTP in development only; keep the default (true) behind TLS
       TTKT_SESSION_COOKIE_SECURE: "false"
+      # behind a load balancer / reverse proxy: its addresses (comma-separated, CIDR allowed), so that the
+      # audit log and the per-address sign-in limit use the client address from its X-Forwarded-For
+      # TTKT_SECURITY_TRUSTED_PROXIES: 10.0.0.0/8
+      # passkeys: the host name of the URL (not an IP address: open http://localhost:8080/tickets/)
+      # TTKT_WEBAUTHN_RP_ID: localhost
+      # TTKT_WEBAUTHN_ORIGINS: http://localhost:8080
       # attachments: the same volume as Redmine's files/ (Redmine runs as UID 999, tickets as 65532:
       # the files must be readable and writable by both, e.g. group-writable with a shared GID)
       TTKT_ATTACHMENT_LOCAL_PATH: /app/files

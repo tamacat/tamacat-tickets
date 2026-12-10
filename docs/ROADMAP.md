@@ -116,6 +116,7 @@
 | T-405 | Atom フィード（`feeds` トークン） | |
 | T-406 | PostgreSQL 対応（方言・正解比較） | 要望があれば |
 | T-407 ✅ | ステートレスなセッション（署名付きトークン、JWT HS256）：スティッキーセッションなしの負荷分散、再起動してもサインインが続く。tamacat-monitor T-108 と同じ方式 | DESIGN.md 5.7、OPERATIONS.md 8 |
+| T-408 ✅ | ロードバランサーの後ろでの接続元（`TTKT_SECURITY_TRUSTED_PROXIES`、CIDR 可、tamacat-httpd の `RewriteXFFHeaderFilter`）。tamacat-monitor T-109 と同じ | OPERATIONS.md 8、SECURITY.md |
 
 ---
 

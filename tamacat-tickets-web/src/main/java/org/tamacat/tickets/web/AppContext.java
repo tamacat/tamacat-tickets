@@ -42,6 +42,8 @@ public final class AppContext implements AutoCloseable {
 	private final java.time.Instant startedAt;
 	/** Passkeys (T-403): off without webauthn.rp-id or the extension tables. */
 	private final org.tamacat.tickets.user.PasskeyService passkeys;
+	/** The client address behind trusted proxies (security.trusted-proxies). */
+	private final ClientAddress clientAddress;
 	/** Stateless sessions (T-407): signed cookies any node can verify. */
 	private final org.tamacat.tickets.web.session.SessionTokens sessions;
 	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
@@ -71,6 +73,11 @@ public final class AppContext implements AutoCloseable {
 		// the per-user session keys in the extension table; without it, derived from the password hash
 		org.tamacat.tickets.user.SessionKeys sessionKeys = redmine.extensions() == RedmineDatabase.Extensions.READY
 				? new org.tamacat.tickets.user.SessionKeys.Db(redmine.database(), clock) : new org.tamacat.tickets.user.SessionKeys.Derived(users);
+		this.clientAddress = ClientAddress.of(config.get("security.trusted-proxies", ""));
+		if (clientAddress.hasTrustedProxies()) {
+			org.slf4j.LoggerFactory.getLogger(AppContext.class).info("Trusted proxies: {} (client address from {})",
+					config.get("security.trusted-proxies", ""), ClientAddress.CHAIN_HEADER);
+		}
 		this.sessions = new org.tamacat.tickets.web.session.SessionTokens(sessionSecret(config), sessionKeys,
 				java.time.Duration.ofMinutes(config.getInt("session.timeout-minutes", 30)),
 				java.time.Duration.ofHours(config.getInt("session.absolute-timeout-hours", 12)), config.getBoolean("session.cookie-secure", true));
@@ -137,6 +144,11 @@ public final class AppContext implements AutoCloseable {
 		org.slf4j.LoggerFactory.getLogger(AppContext.class).info("Passkeys: RP ID {}, origins {}", id, origins);
 		return new org.tamacat.tickets.security.webauthn.WebAuthn(
 				new org.tamacat.tickets.security.webauthn.WebAuthn.RelyingParty(id, config.get("webauthn.rp-name", "tamacat-tickets"), origins));
+	}
+
+	/** The client address for the audit log and the per-address sign-in limit. */
+	public ClientAddress clientAddress() {
+		return clientAddress;
 	}
 
 	/** Passkeys (T-403). */

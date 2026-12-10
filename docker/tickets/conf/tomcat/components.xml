@@ -1,11 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <beans>
   <bean id="AccessLogFilter" class="org.tamacat.httpd.filter.AccessLogFilter" />
+  <!--
+    The handler replaces X-Forwarded-For with the address that connected to tamacat-httpd. This filter
+    keeps the X-Forwarded-For chain it received in X-Reverse-Forwarded-For, which the application uses
+    only when that address is a trusted proxy (TTKT_SECURITY_TRUSTED_PROXIES; see ClientAddress).
+  -->
+  <bean id="ForwardedForChainFilter" class="org.tamacat.httpd.filter.RewriteXFFHeaderFilter">
+    <property name="processingMode">
+      <value>append</value>
+    </property>
+    <property name="convertMode">
+      <value>all</value>
+    </property>
+  </bean>
 
   <!-- Embedded Tomcat, reachable only from tamacat-httpd in the same process (127.0.0.1:8081) -->
   <bean id="TomcatHandler" class="org.tamacat.httpd.tomcat.TomcatHandler">
     <property name="httpFilter">
       <ref bean="AccessLogFilter" />
+    </property>
+    <property name="httpFilter">
+      <ref bean="ForwardedForChainFilter" />
     </property>
     <property name="hostname">
       <value>127.0.0.1</value>

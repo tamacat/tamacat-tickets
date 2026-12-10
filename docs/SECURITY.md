@@ -40,7 +40,7 @@
 | SQL | すべてバインド変数。並べ替え・グループ化・フィルターの列と演算子は許可リスト（不正な `sort` は既定に戻る）。LIKE はエスケープ |
 | エラー応答 | 例外はメッセージキーに変換し、スタックトレース・SQL を返さない。Tomcat のエラーページにもバージョンを出さない。`WEB-INF` やパス横断は 404 / 400 |
 | パスワード再設定 | 未登録のアドレスでも同じ応答。トークンは `SecureRandom` の 40 桁の 16 進で 1 日有効、使うと消す |
-| 接続元 | `X-Forwarded-For` はループバックからの接続のときだけ、末尾（プロキシが追加した値）を使う |
+| 接続元 | tamacat-httpd が `X-Forwarded-For` を接続してきたアドレスに置き換えるため、既定では利用者は偽れない（`X-Forwarded-For`・`X-Reverse-Forwarded-For` を送っても変わらないことを確認）。ロードバランサーの後ろでは `TTKT_SECURITY_TRUSTED_PROXIES` を設定すると、接続してきたのがそのアドレスのときだけ、受け取った `X-Forwarded-For` を右から見て信頼するプロキシでない最初のアドレスを使う（左の値は偽れるので使わない。「偽の値, 実の値」で実の値になることを確認）。tamacat-monitor の `ClientAddress` と同じ |
 | 秘密情報 | `database_cipher_key`・DB・SMTP のパスワードは `*_FILE` で渡せる。2 段階認証の鍵は Redmine と同じ形式で暗号化。情報画面（T-307）にも URL・パスワード・鍵を出さない |
 | 依存ライブラリ | Trivy で 2 つの SBOM（Java 24、npm 43 コンポーネント）を調べ 0 件。`npm audit --omit=dev` も 0 件 |
 
@@ -53,7 +53,7 @@
 ## 運用上の注意
 
 - 本番では HTTPS を終端し、`TTKT_SESSION_COOKIE_SECURE=true`（既定）のままにする。
-- リバースプロキシを置く場合は同じホスト（ループバック）から接続し、`X-Forwarded-For` に接続元を追加させる。
+- ロードバランサー・リバースプロキシを置く場合は、そのアドレスを `TTKT_SECURITY_TRUSTED_PROXIES` に設定し、`X-Forwarded-For` に接続元を**必ず**追加させる。追加しないと、信頼するプロキシ経由の要求で利用者が `X-Reverse-Forwarded-For` を送り、接続元（接続元ごとのサインイン制限・監査ログ）を偽れる（tamacat-httpd 1.7 の `RewriteXFFHeaderFilter` は `X-Forwarded-For` が空のときこのヘッダーを消さない。確認済み）。
 - 管理者アカウントでは 2 段階認証を使う（設定「2 段階認証」で管理者に必須にできる）。
 - 「管理 → 監査ログ」でサインインの失敗と管理操作を定期的に確認する。
 - Redmine と共存する間は、Redmine 側のセキュリティ更新も続ける（同じ DB を使うため）。
