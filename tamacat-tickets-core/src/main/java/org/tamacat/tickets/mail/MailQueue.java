@@ -46,8 +46,14 @@ public interface MailQueue {
 
 	void enqueue(List<MailMessage> messages, Instant now);
 
-	/** Mails due at {@code now}, oldest first. */
+	/**
+	 * Mails due at {@code now}, oldest first, claimed for this sender: another node (T-407) does not
+	 * get them until {@link #CLAIM} has passed (when this one stopped before {@link #sent} or {@link #failed}).
+	 */
 	List<Entry> due(Instant now, int max);
+
+	/** How long a claimed mail is left to its sender. */
+	Duration CLAIM = Duration.ofMinutes(10);
 
 	void sent(long id, Instant now);
 
@@ -113,9 +119,23 @@ public interface MailQueue {
 
 		@Override
 		public List<Entry> due(Instant now, int max) {
-			return db.queryList(PreparedSql.of("select id, event, user_id, recipients, sender, subject, headers, body_text, body_html, attempts"
-					+ " from ttkt_mail_queue where status = ? and next_attempt_at <= ? order by next_attempt_at, id limit " + Math.max(1, max),
-					QUEUED, now), r -> {
+			List<Entry> claimed = new java.util.ArrayList<>();
+			for (Due d : db.queryList(PreparedSql.of("select id, event, user_id, recipients, sender, subject, headers, body_text, body_html, attempts,"
+					+ " next_attempt_at from ttkt_mail_queue where status = ? and next_attempt_at <= ? order by next_attempt_at, id limit "
+					+ Math.max(1, max), QUEUED, now), r -> new Due(entry(r), r.getInstant("next_attempt_at")))) {
+				// claimed only when no other node moved next_attempt_at since it was read
+				if (db.update(PreparedSql.of("update ttkt_mail_queue set next_attempt_at = ? where id = ? and status = ? and next_attempt_at = ?",
+						now.plus(CLAIM), d.entry().id(), QUEUED, d.at())) == 1) {
+					claimed.add(d.entry());
+				}
+			}
+			return claimed;
+		}
+
+		private record Due(Entry entry, Instant at) {
+		}
+
+		private static Entry entry(org.tamacat.sql.Row r) throws java.sql.SQLException {
 						Map<String, String> headers = new LinkedHashMap<>();
 						for (String line : r.getString("headers").split("\n")) {
 							int i = line.indexOf(": ");
@@ -127,7 +147,6 @@ public interface MailQueue {
 						List<String> to = Arrays.stream(r.getString("recipients").split("\n")).filter(s -> !s.isBlank()).toList();
 						return new Entry(r.getLong("id"), new MailMessage(r.getString("event"), userId, to, r.getString("sender"),
 								r.getString("subject"), headers, r.getString("body_text"), r.getString("body_html")), r.getInt("attempts"));
-					});
 		}
 
 		@Override

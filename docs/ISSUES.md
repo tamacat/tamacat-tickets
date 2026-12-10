@@ -31,5 +31,5 @@
 | D-03 | DB は MySQL 8.4 互換、ローカル開発・テストは H2（MySQL モード） | 2026-11-27 |
 | D-04 | 添付ファイルは `AttachmentStorage` SPI（ServiceLoader）で local / S3 互換を切り替える | 2026-11-27 |
 | D-05 | 主要機能から段階的に実装する（ROADMAP.md の P0〜P4） | 2026-11-27 |
-| D-06 | 製品名は **tamacat-tickets**（パッケージ `org.tamacat.tickets`、接頭辞 `TTKT_` / `ttkt_` / `ttkt.`、Cookie `TTKTSESSION`、`tickets.war`）。「Redmine」は製品名・識別子・ロゴに使わず、互換対象の説明にだけ使う（DESIGN.md 1.5） | 2026-11-27 |
+| D-06 | 製品名は **tamacat-tickets**（パッケージ `org.tamacat.tickets`、接頭辞 `TTKT_` / `ttkt_` / `ttkt.`、Cookie `TTKTSESSION` / `TTKTFLOW`、`tickets.war`）。「Redmine」は製品名・識別子・ロゴに使わず、互換対象の説明にだけ使う（DESIGN.md 1.5） | 2026-11-27 |
 | D-07 | 拡張テーブル `ttkt_*` は Redmine と同じ DB に作る（既定）。`extensions.enabled=false` で作らない純互換モードも選べる（旧 Q-03、T-006 で実装） | 2026-11-28 |

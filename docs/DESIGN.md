@@ -45,7 +45,7 @@ tamacat-monitor が「Zabbix」を製品名に含めないのと同じ方針で�
 | リポジトリ / フォルダ | `tamacat-tickets` |
 | モジュール | `tamacat-tickets-*`（dao / core / format / storage / storage-s3 / ui / web / compat-test） |
 | パッケージ | `org.tamacat.tickets` |
-| 識別子の接頭辞 | 環境変数 `TTKT_`、設定キー・`localStorage`・セッション属性 `ttkt.`、Cookie `TTKTSESSION`、拡張テーブル `ttkt_*` |
+| 識別子の接頭辞 | 環境変数 `TTKT_`、設定キー・`localStorage`・リクエスト属性 `ttkt.`、Cookie `TTKTSESSION` / `TTKTFLOW`、拡張テーブル `ttkt_*` |
 | 配備 | `tickets.war`（URL は `/tickets/`）。Redmine と同じ URL（`/issues/123` など）を生かす場合はルート（`ROOT.war`）に配備する |
 | Maven groupId | `org.tamacat.tickets` |
 
@@ -342,9 +342,21 @@ public interface AttachmentStorage {
 | API キー | `tokens.action = 'api'`（40 桁の 16 進）。`X-Redmine-API-Key` ヘッダ、`key` パラメータ、Basic 認証（ユーザー名に API キー）を受け付ける |
 | 自動ログイン | `tokens.action = 'autologin'`、有効日数は `Setting.autologin` |
 | パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
-| セッション | サーバー側セッション、Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。ログイン時とパスワード変更時に `changeSessionId()` と CSRF トークンの更新。セッションにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける） |
+| セッション | **サーバーに状態を持たない署名付きトークン**（T-407、tamacat-monitor と同じ方式）。どのノードでも同じトークンを検証できるので、ロードバランサーはスティッキーセッションなしの単純な振り分けでよい（全ノードで `TTKT_SESSION_SECRET` と DB を共有する）。Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。サインインのたびに新しいトークンと CSRF トークン（固定化対策）。トークンにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける）。詳細は下記 |
 | 未対応の利用者 | `auth_source_id` のあるユーザー（LDAP、T-404）と、TOTP 以外の 2 段階認証方式のユーザーは、パスワードが正しくてもサインインさせない（迂回しない） |
 | LDAP | Phase 4（`auth_sources`）。JDK の JNDI で実装できる |
+
+- **ステートレスなセッション（T-407）**：サーバーのメモリーにも DB にもセッションを持たない（コンテナの `HttpSession` は使わず、JSP も `session="false"`）。tamacat-monitor の T-108 と同じ方式。
+  - `TTKTSESSION`：JWT（HS256 のみ。ヘッダーが固定値と一致しないトークンは拒否し、`alg: none` などを受け付けない）。中身はユーザー ID・サインイン時刻・発行時刻・期限・CSRF トークン・sudo モードの時刻・選んだ言語・サインイン時の 2 段階認証の方式・2 段階認証の設定が必要か。
+  - 署名鍵は `HMAC-SHA256(TTKT_SESSION_SECRET から導出した鍵, ユーザー ID とユーザーごとのセッション鍵)`。セッション鍵は拡張テーブル `ttkt_session_keys`（V004）の 32 バイトの乱数で、初回サインインで作る。DB の内容だけではトークンを作れない。
+  - **サインアウトでセッション鍵を作り直す**：そのユーザーの全セッション（全ブラウザー・全ノード）が即座に無効になる（Redmine のサインアウトはその端末だけ）。パスワード変更（どちらのアプリでも）と 2 段階認証の有効化は、これまでどおり `passwd_changed_on` とサインイン時の方式の比較でそれより前のセッションを終わらせる（T-309）。
+  - 拡張テーブルがない（純互換モード・読み取り専用モード）ときは、セッション鍵を Redmine のパスワードのハッシュとソルトから導出する。パスワードの変更で全セッションが終わるが、サインアウトでほかの端末のセッションは終わらない。
+  - 期限：無操作 `TTKT_SESSION_TIMEOUT_MINUTES`（既定 30 分）。操作中は 1 分に 1 回まで発行し直して延ばす。サインインからの上限は `TTKT_SESSION_ABSOLUTE_TIMEOUT_HOURS`（既定 12 時間）。ノード間の時計のずれは 60 秒まで。
+  - サインイン前は CSRF トークンと言語だけの匿名トークン（`TTKT_SESSION_SECRET` から導出した別の鍵で署名）。
+  - `TTKTFLOW`：要求の間の短い状態を入れる署名付きトークン。2 段階目の待ち（Redmine と同じく 2 分・3 回）、WebAuthn のチャレンジ（T-403）、次の画面のメッセージ（flash）は 5 分。パスワード再設定のトークン（AES-256-GCM で暗号化）と有効化メールの再送を頼めるユーザーは 30 分。並行する要求がセッションのトークンを発行し直しても消えないように分けている。サーバーに状態がないためチャレンジの使用済みは記録できず、期限内に Cookie と応答の組を盗まれると再送できる（TLS 前提）。
+  - `TTKT_SESSION_SECRET`（または `_FILE`、32 文字以上）は全ノードで同じ値にする。設定がなければ起動時に乱数で作り（警告を記録）、再起動でサインインし直しになり、複数のノードでは使えない。
+  - 通知メールの送信待ち（`ttkt_mail_queue`）は、取り出すときに `next_attempt_at` を 10 分先に進める条件付き更新で確保し、複数のノードが同じメールを送らないようにした。
+  - 確かめたこと：同じ秘密鍵の 2 台に要求を交互に送り、サインイン・CSRF・言語・別ノードでの 2 段階認証・改ざん（ユーザー ID の書き換え）の拒否・サインアウトによる別ブラウザーの切断（18 項目）、2 台の再起動後もサインインが続くこと、画面でのサインインと別ノードでの表示。
 
 - **マイアカウント（T-111）**：Redmine の `MyController#account` / `#show_api_key` / `#reset_api_key`（`AccountService`、画面 `/my/account`、API `/api/my/account`・`/api/my/api_key`）。名前（名は 30 文字まで）・メールアドレス（前後の空白を除きドメインは Punycode、形式・254 文字・重複（大文字小文字を区別しない）・許可 / 拒否ドメイン）・言語・メール通知、個人設定（`hide_mail`・`time_zone`・`comments_sorting`・`no_self_notified`・`auto_watch_on`）。`user_preferences.others` は読み込んで書き戻し、知らないキーは残す。保存時は Redmine の `clear_unused_block_settings` と同じくマイページの既定レイアウトを補う。メールアドレスを変えるとログイン用トークン（recovery・autologin・session）を消す。API キーは表示時になければ作り、リセットで作り直す（1 ユーザー 1 つ）。
   - Redmine の sudo モード：変更と API キーは、直近 15 分以内にパスワードを入力していること（サインインも含む）。切れていれば 403 `error.sudoRequired` を返し、画面はパスワードを聞いて同じ操作をやり直す。

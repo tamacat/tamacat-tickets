@@ -40,6 +40,8 @@ public final class AppContext implements AutoCloseable {
 	/** The audit log (T-307): in the extension table, or in memory when it cannot be written. */
 	private final org.tamacat.tickets.audit.AuditLog audit;
 	private final java.time.Instant startedAt;
+	/** Stateless sessions (T-407): signed cookies any node can verify. */
+	private final org.tamacat.tickets.web.session.SessionTokens sessions;
 	/** Background jobs (Redmine's ActiveJob queue): one at a time, as the async adapter's single worker. */
 	private final java.util.concurrent.ExecutorService jobs = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "ttkt-jobs");
@@ -64,6 +66,12 @@ public final class AppContext implements AutoCloseable {
 		// Redmine's database_cipher_key, for the two-factor keys it ciphered
 		this.twofa = new org.tamacat.tickets.user.TwofaService(redmine.database(), settings, clock,
 				config.secret("database.cipher-key").orElse(null));
+		// the per-user session keys in the extension table; without it, derived from the password hash
+		org.tamacat.tickets.user.SessionKeys sessionKeys = redmine.extensions() == RedmineDatabase.Extensions.READY
+				? new org.tamacat.tickets.user.SessionKeys.Db(redmine.database(), clock) : new org.tamacat.tickets.user.SessionKeys.Derived(users);
+		this.sessions = new org.tamacat.tickets.web.session.SessionTokens(sessionSecret(config), sessionKeys,
+				java.time.Duration.ofMinutes(config.getInt("session.timeout-minutes", 30)),
+				java.time.Duration.ofHours(config.getInt("session.absolute-timeout-hours", 12)), config.getBoolean("session.cookie-secure", true));
 		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa);
 		this.passwords = new PasswordService(redmine, users, settings, clock);
 		this.version = Objects.requireNonNull(version, "version");
@@ -82,6 +90,31 @@ public final class AppContext implements AutoCloseable {
 		if (!mailSender.delivery().equals("none")) {
 			mailWorker.start(config.getSeconds("mail.queue.interval", java.time.Duration.ofSeconds(15)));
 		}
+	}
+
+	/**
+	 * {@code session.secret} ({@code TTKT_SESSION_SECRET(_FILE)}): the key the session tokens are
+	 * signed with, the same on every node, at least 32 characters. Without it a random key is made
+	 * at startup: sessions end at a restart and cannot be shared by several nodes.
+	 */
+	static byte[] sessionSecret(AppConfig config) {
+		java.util.Optional<String> s = config.secret("session.secret").map(String::strip).filter(v -> !v.isEmpty());
+		if (s.isPresent()) {
+			if (s.get().length() < 32) {
+				throw new IllegalStateException("session.secret (TTKT_SESSION_SECRET) must be at least 32 characters");
+			}
+			return s.get().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		}
+		org.slf4j.LoggerFactory.getLogger(AppContext.class).warn("session.secret (TTKT_SESSION_SECRET) is not set: a random key is used;"
+				+ " sessions end at a restart and cannot be shared by several nodes");
+		byte[] key = new byte[32];
+		new java.security.SecureRandom().nextBytes(key);
+		return key;
+	}
+
+	/** Stateless sessions (T-407). */
+	public org.tamacat.tickets.web.session.SessionTokens sessions() {
+		return sessions;
 	}
 
 	public static AppContext of(ServletContext sc) {

@@ -19,7 +19,6 @@ import jakarta.servlet.FilterConfig;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 
 /** Minimal servlet objects for filter tests (no mocking library). */
 public final class FakeHttp {
@@ -60,30 +59,54 @@ public final class FakeHttp {
 		});
 	}
 
-	/** A session; {@link #invalidated()} tells whether it was invalidated. */
+	/**
+	 * The cookies of a browser (T-407: the session is signed cookies). Responses built with
+	 * {@link Response#jar} store their Set-Cookie headers here; {@link #invalidated()} tells whether
+	 * the session cookie was removed.
+	 */
 	public static final class Session {
-		final Map<String, Object> attributes = new HashMap<>();
+		final Map<String, String> cookies = new java.util.LinkedHashMap<>();
 		boolean invalidated;
-		final HttpSession session = proxy(HttpSession.class, (p, m, a) -> switch (m.getName()) {
-			case "getAttribute" -> attributes.get((String) a[0]);
-			case "setAttribute" -> attributes.put((String) a[0], a[1]);
-			case "removeAttribute" -> attributes.remove((String) a[0]);
-			case "invalidate" -> {
-				invalidated = true;
-				attributes.clear();
-				yield null;
-			}
-			case "getId" -> "s1";
-			default -> defaultValue(m.getReturnType());
-		});
 
-		public Session set(String name, Object value) {
-			attributes.put(name, value);
-			return this;
+		/** A browser signed in as the user at {@code authTime} (epoch second). */
+		public static Session signedIn(org.tamacat.tickets.web.session.SessionTokens tokens, long userId, long authTime) {
+			tokens.keys().forSignIn(userId);
+			long now = java.time.Instant.now().getEpochSecond();
+			Session s = new Session();
+			s.cookies.put(org.tamacat.tickets.web.session.SessionTokens.SESSION_COOKIE, tokens.writeSession(
+					new org.tamacat.tickets.web.session.SessionTokens.Session(userId, "csrf-" + userId, authTime, now, 0, null, null, false), now));
+			return s;
+		}
+
+		/** A browser not signed in that chose a language. */
+		public static Session withLocale(org.tamacat.tickets.web.session.SessionTokens tokens, String locale) {
+			long now = java.time.Instant.now().getEpochSecond();
+			Session s = new Session();
+			s.cookies.put(org.tamacat.tickets.web.session.SessionTokens.SESSION_COOKIE,
+					tokens.writeSession(org.tamacat.tickets.web.session.SessionTokens.Session.anonymous("csrf", locale, now), now));
+			return s;
+		}
+
+		public String cookie(String name) {
+			return cookies.get(name);
 		}
 
 		public boolean invalidated() {
 			return invalidated;
+		}
+
+		void setCookie(String header) {
+			String pair = header.split(";", 2)[0];
+			int eq = pair.indexOf('=');
+			String name = pair.substring(0, eq);
+			if (header.contains("Max-Age=0")) {
+				cookies.remove(name);
+				if (name.equals(org.tamacat.tickets.web.session.SessionTokens.SESSION_COOKIE)) {
+					invalidated = true;
+				}
+			} else {
+				cookies.put(name, pair.substring(eq + 1));
+			}
 		}
 	}
 
@@ -114,6 +137,14 @@ public final class FakeHttp {
 		public Request session(Session s) {
 			this.session = s;
 			return this;
+		}
+
+		/** The cookies of this request's browser (created when missing). */
+		public Session jar() {
+			if (session == null) {
+				session = new Session();
+			}
+			return session;
 		}
 
 		public Request locale(Locale l) {
@@ -191,14 +222,10 @@ public final class FakeHttp {
 				case "getInputStream" -> input();
 				case "getReader" -> new java.io.BufferedReader(new java.io.InputStreamReader(input(), java.nio.charset.StandardCharsets.UTF_8));
 				case "isSecure" -> false;
-				case "getSession" -> {
-					boolean create = a == null || a.length == 0 || (Boolean) a[0];
-					if (session == null && create) {
-						session = new Session();
-					}
-					yield session == null || session.invalidated ? null : session.session;
-				}
-				case "changeSessionId" -> "s2";
+				case "getCookies" -> session == null || session.cookies.isEmpty() ? null
+						: session.cookies.entrySet().stream().map(e -> new jakarta.servlet.http.Cookie(e.getKey(), e.getValue()))
+								.toArray(jakarta.servlet.http.Cookie[]::new);
+				case "getSession", "changeSessionId" -> throw new UnsupportedOperationException("T-407: HttpSession is not used");
 				default -> defaultValue(m.getReturnType());
 			});
 		}
@@ -209,6 +236,18 @@ public final class FakeHttp {
 		String redirect;
 		final Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 		final StringWriter body = new StringWriter();
+		final java.util.List<String> setCookies = new java.util.ArrayList<>();
+		Session jar;
+
+		/** Set-Cookie headers go to these cookies. */
+		public Response jar(Session s) {
+			this.jar = s;
+			return this;
+		}
+
+		public java.util.List<String> setCookies() {
+			return setCookies;
+		}
 
 		public HttpServletResponse build() {
 			return proxy(HttpServletResponse.class, (p, m, a) -> switch (m.getName()) {
@@ -217,6 +256,15 @@ public final class FakeHttp {
 					yield null;
 				}
 				case "setHeader" -> headers.put((String) a[0], (String) a[1]);
+				case "addHeader" -> {
+					if ("Set-Cookie".equalsIgnoreCase((String) a[0])) {
+						setCookies.add((String) a[1]);
+						if (jar != null) {
+							jar.setCookie((String) a[1]);
+						}
+					}
+					yield headers.put((String) a[0], (String) a[1]);
+				}
 				case "getHeader" -> headers.get((String) a[0]);
 				case "sendRedirect" -> {
 					status = 302;

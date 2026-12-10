@@ -109,8 +109,11 @@ class RestApiTest {
 	private Response run(Request req, Chain chain) throws Exception {
 		RestFilter f = new RestFilter();
 		f.init(FakeHttp.filterConfig(sc));
-		Response res = new Response();
-		f.doFilter(req.build(), res.build(), chain.chain);
+		Response res = new Response().jar(req.jar());
+		jakarta.servlet.http.HttpServletRequest r = req.build();
+		jakarta.servlet.http.HttpServletResponse s = res.build();
+		org.tamacat.tickets.web.WebSession.bind(r, s, app.sessions(), java.time.Instant.now().getEpochSecond());
+		f.doFilter(r, s, chain.chain);
 		return res;
 	}
 

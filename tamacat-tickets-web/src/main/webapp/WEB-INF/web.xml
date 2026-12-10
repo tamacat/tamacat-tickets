@@ -6,7 +6,7 @@
 
   <display-name>tamacat-tickets</display-name>
 
-  <!-- Session cookie name (TTKTSESSION) / Secure / SameSite are set in AppLifecycleListener -->
+  <!-- Sessions are signed cookies (TTKTSESSION, TTKTFLOW; SessionFilter): the container's HttpSession is not used -->
   <session-config>
     <tracking-mode>COOKIE</tracking-mode>
   </session-config>
@@ -20,10 +20,14 @@
     </jsp-property-group>
   </jsp-config>
 
-  <!-- Filter order: security headers, REST API (API key / Basic; answers itself), CSRF, read-only mode, authentication, language -->
+  <!-- Filter order: security headers, session (signed cookies), REST API (API key / Basic; answers itself), CSRF, read-only mode, authentication, language -->
   <filter>
     <filter-name>securityHeaders</filter-name>
     <filter-class>org.tamacat.tickets.web.filter.SecurityHeadersFilter</filter-class>
+  </filter>
+  <filter>
+    <filter-name>session</filter-name>
+    <filter-class>org.tamacat.tickets.web.filter.SessionFilter</filter-class>
   </filter>
   <filter>
     <filter-name>rest</filter-name>
@@ -47,6 +51,12 @@
   </filter>
   <filter-mapping>
     <filter-name>securityHeaders</filter-name>
+    <url-pattern>/*</url-pattern>
+    <dispatcher>REQUEST</dispatcher>
+    <dispatcher>ERROR</dispatcher>
+  </filter-mapping>
+  <filter-mapping>
+    <filter-name>session</filter-name>
     <url-pattern>/*</url-pattern>
     <dispatcher>REQUEST</dispatcher>
     <dispatcher>ERROR</dispatcher>

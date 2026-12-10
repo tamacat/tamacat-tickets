@@ -19,7 +19,8 @@ import org.tamacat.tickets.store.schema.RedmineDatabase;
 
 /**
  * Starts and stops the application: configuration, the Redmine database (schema check, read-only
- * mode, extension tables; {@link RedmineDatabase#open}) and the session cookie. Startup fails
+ * mode, extension tables; {@link RedmineDatabase#open}). Sessions are signed cookies (T-407,
+ * {@link org.tamacat.tickets.web.session.SessionTokens}), not the container's HttpSession. Startup fails
  * (the context does not start) when the database is unreachable, its schema is not Redmine 7.0.3
  * (older, or empty) or a migration fails.
  */
@@ -36,7 +37,7 @@ public class AppLifecycleListener implements ServletContextListener {
 		ServletContext sc = sce.getServletContext();
 		JdbcDriverCleanup.beforeStart();
 		AppConfig config = AppConfig.load();
-		configureSessionCookie(sc, config);
+		configureContainerSessions(sc);
 		RedmineDatabase redmine = null;
 		try {
 			redmine = RedmineDatabase.open(config);
@@ -67,17 +68,16 @@ public class AppLifecycleListener implements ServletContextListener {
 	}
 
 	/**
-	 * Session cookie {@code TTKTSESSION} (DESIGN.md 1.5, 5.7): HttpOnly, SameSite=Lax (a link in a
-	 * notification mail opens with the session; state changes need the CSRF token), Secure unless
-	 * {@code session.cookie-secure=false} (plain-HTTP development only). It is not Redmine's
-	 * session: each application signs in on its own (DESIGN.md 4.6).
+	 * Sessions are stateless (signed cookies, T-407): the container's HttpSession is not used.
+	 * Should something create one anyway, its cookie gets a name of its own and a short lifetime,
+	 * and it carries no state of the application.
 	 */
-	static void configureSessionCookie(ServletContext sc, AppConfig config) {
+	static void configureContainerSessions(ServletContext sc) {
 		SessionCookieConfig cookie = sc.getSessionCookieConfig();
-		cookie.setName("TTKTSESSION");
+		cookie.setName("TTKT_UNUSED_HTTPSESSION");
 		cookie.setHttpOnly(true);
-		cookie.setSecure(config.getBoolean("session.cookie-secure", true));
-		cookie.setAttribute("SameSite", "Lax");
-		sc.setSessionTimeout(config.getInt("session.timeout-minutes", 30));
+		cookie.setSecure(true);
+		cookie.setAttribute("SameSite", "Strict");
+		sc.setSessionTimeout(1);
 	}
 }

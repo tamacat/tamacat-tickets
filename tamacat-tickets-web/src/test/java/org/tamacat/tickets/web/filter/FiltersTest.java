@@ -77,10 +77,25 @@ class FiltersTest {
 		return f;
 	}
 
+	/** Runs the filter as after SessionFilter: the request is bound to the session cookies of its browser. */
 	private Response run(HttpFilter f, Request req, Chain chain) throws Exception {
-		Response res = new Response();
-		f.doFilter(req.build(), res.build(), chain.chain);
+		Response res = new Response().jar(req.jar());
+		jakarta.servlet.http.HttpServletRequest r = req.build();
+		jakarta.servlet.http.HttpServletResponse s = res.build();
+		WebSession.bind(r, s, app.sessions(), java.time.Instant.now().getEpochSecond());
+		f.doFilter(r, s, chain.chain);
 		return res;
+	}
+
+	/** A request bound to its browser's cookies, for calling WebSession directly. */
+	private jakarta.servlet.http.HttpServletRequest bound(Request req) {
+		jakarta.servlet.http.HttpServletRequest r = req.build();
+		WebSession.bind(r, new Response().jar(req.jar()).build(), app.sessions(), java.time.Instant.now().getEpochSecond());
+		return r;
+	}
+
+	private Session signedIn(long userId) {
+		return Session.signedIn(app.sessions(), userId, java.time.Instant.now().getEpochSecond());
 	}
 
 	@Test
@@ -100,7 +115,7 @@ class FiltersTest {
 	void csrfTokenIsRequiredForStateChangingRequests() throws Exception {
 		Session session = new Session();
 		Request get = new Request("GET", "/").session(session);
-		String token = WebSession.csrfToken(get.build());
+		String token = WebSession.csrfToken(bound(get));
 
 		Chain c1 = new Chain();
 		Response r1 = run(filter(new CsrfFilter()), new Request("POST", "/api/logout").session(session), c1);
@@ -163,7 +178,7 @@ class FiltersTest {
 		}
 
 		// signed in as an active user
-		Request ok = new Request("GET", "/issues").session(new Session().set("ttkt.userId", 5L));
+		Request ok = new Request("GET", "/issues").session(signedIn(5));
 		Chain c1 = new Chain();
 		run(filter(new AuthFilter()), ok, c1);
 		assertTrue(c1.called());
@@ -172,27 +187,27 @@ class FiltersTest {
 
 		// the admin of a new database must change the password first
 		Response mustChange = run(filter(new AuthFilter()),
-				new Request("GET", "/issues").session(new Session().set("ttkt.userId", 1L)), new Chain());
+				new Request("GET", "/issues").session(signedIn(1)), new Chain());
 		assertEquals("/tickets/my/password", mustChange.redirect());
 		Chain c2 = new Chain();
-		run(filter(new AuthFilter()), new Request("POST", "/api/logout").session(new Session().set("ttkt.userId", 1L)), c2);
+		run(filter(new AuthFilter()), new Request("POST", "/api/logout").session(signedIn(1)), c2);
 		assertTrue(c2.called());
 
 		// locked in Redmine (status 3): signed out at once
-		Session locked = new Session().set("ttkt.userId", 6L);
+		Session locked = signedIn(6);
 		Response r = run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(locked), new Chain());
 		assertEquals(401, r.status());
 		assertTrue(locked.invalidated());
 		// a group or built-in user id is not a user
 		assertEquals(401, run(filter(new AuthFilter()),
-				new Request("GET", "/api/issues").session(new Session().set("ttkt.userId", 2L)), new Chain()).status());
+				new Request("GET", "/api/issues").session(Session.signedIn(app.sessions(), 2, java.time.Instant.now().getEpochSecond())), new Chain()).status());
 	}
 
 	@Test
 	void sessionsEndWhenThePasswordChangesOrTwofaIsActivated() throws Exception {
 		// Redmine's User#destroy_tokens (T-309): a session signed in before the change is signed out
 		java.time.Instant signedIn = java.time.Instant.now().minusSeconds(3600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-		Session before = new Session().set("ttkt.userId", 5L).set("ttkt.signedInAt", signedIn);
+		Session before = Session.signedIn(app.sessions(), 5, signedIn.getEpochSecond());
 		Chain c1 = new Chain();
 		run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(before), c1);
 		assertTrue(c1.called(), "nothing changed yet");
@@ -202,7 +217,7 @@ class FiltersTest {
 		assertEquals(401, r.status());
 		assertTrue(before.invalidated());
 		// a session signed in after the change (the one that made it signs in again) goes on
-		Session after = new Session().set("ttkt.userId", 5L).set("ttkt.signedInAt", java.time.Instant.now());
+		Session after = signedIn(5);
 		Chain c2 = new Chain();
 		run(filter(new AuthFilter()), new Request("GET", "/api/issues").session(after), c2);
 		assertTrue(c2.called());
@@ -231,7 +246,7 @@ class FiltersTest {
 		run(filter(new LocaleFilter()), user, new Chain());
 		assertEquals("ja", user.attribute(WebSession.REQUEST_LOCALE));
 
-		Request chosen = new Request("GET", "/").locale(Locale.JAPANESE).session(new Session().set("ttkt.locale", "en"));
+		Request chosen = new Request("GET", "/").locale(Locale.JAPANESE).session(Session.withLocale(app.sessions(), "en"));
 		run(filter(new LocaleFilter()), chosen, new Chain());
 		assertEquals("en", chosen.attribute(WebSession.REQUEST_LOCALE));
 	}

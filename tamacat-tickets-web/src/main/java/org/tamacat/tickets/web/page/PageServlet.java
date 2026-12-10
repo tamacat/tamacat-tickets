@@ -300,7 +300,7 @@ public class PageServlet extends HttpServlet {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);
 			return;
 		}
-		if (page.bundle().equals("login") && WebSession.userId(req.getSession(false)) != null) {
+		if (page.bundle().equals("login") && WebSession.userId(req) != null) {
 			res.sendRedirect(req.getContextPath() + "/");
 			return;
 		}

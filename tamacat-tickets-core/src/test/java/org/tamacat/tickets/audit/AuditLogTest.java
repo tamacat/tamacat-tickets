@@ -121,8 +121,9 @@ class AuditLogTest {
 		assertEquals("connection refused", failed.lastError());
 		assertEquals(MailQueue.MAX_ATTEMPTS, failed.attempts());
 		assertTrue(q.retry(id, now.plusSeconds(60)));
-		assertEquals(1, q.due(now.plusSeconds(60), 10).size());
-		assertEquals(0, q.due(now.plusSeconds(60), 10).get(0).attempts());
+		List<MailQueue.Entry> again = q.due(now.plusSeconds(60), 10); // claimed: a second call would not get it
+		assertEquals(1, again.size());
+		assertEquals(0, again.get(0).attempts());
 		assertTrue(q.delete(id));
 		assertFalse(q.delete(id));
 		assertEquals(new MailQueue.Stats(0, 0, 0), q.stats());
