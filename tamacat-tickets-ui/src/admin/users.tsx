@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
+import Autosuggest from '@cloudscape-design/components/autosuggest';
 import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
@@ -37,6 +38,8 @@ interface User {
   lastLoginOn: string | null;
   twofaActive: boolean;
   groupIds: number[];
+  /** T-404: the LDAP source the user signs in with */
+  authSourceId?: number | null;
 }
 
 interface Group {
@@ -148,7 +151,33 @@ interface UserForm {
   /** T-403: the user's passkeys (0 when passkeys are off) */
   passkeys?: number;
   passkeysEnabled?: boolean;
+  /** T-404: the LDAP sources */
+  authSources?: { id: number; name: string }[];
   defaults?: { language: string; mailNotification: string };
+}
+
+interface LdapUser { login: string; firstname: string; lastname: string; mail: string; authSourceId: number }
+
+/** The login of a new user, with the users of the LDAP sources suggested (Redmine's autocomplete_for_new_user, T-404). */
+function LdapLogin({ value, onChange, onFound }: { value: string; onChange: (v: string) => void; onFound: (u: LdapUser) => void }) {
+  const [found, setFound] = useState<LdapUser[]>([]);
+  const [status, setStatus] = useState<'pending' | 'loading' | 'finished'>('pending');
+  const search = (term: string) => {
+    if (term.length < 2) { setFound([]); return; }
+    setStatus('loading');
+    api.get<{ users: LdapUser[] }>(`/api/admin/auth_sources/autocomplete?term=${encodeURIComponent(term)}`)
+      .then((r) => setFound(r.users)).catch(() => setFound([])).finally(() => setStatus('finished'));
+  };
+  return (
+    <Autosuggest value={value} statusType={status} enteredTextLabel={(v) => v}
+      options={found.map((f, i) => ({ value: `ldap:${i}`, label: f.login, description: `${f.firstname} ${f.lastname} ${f.mail}`.trim() }))}
+      onChange={(e) => onChange(e.detail.value)}
+      onLoadItems={(e) => search(e.detail.filteringText)}
+      onSelect={(e) => {
+        const f = e.detail.value.startsWith('ldap:') ? found[Number(e.detail.value.substring(5))] : undefined;
+        if (f) onFound(f); else onChange(e.detail.value);
+      }} />
+  );
 }
 
 /** New / edit user. */
@@ -183,7 +212,9 @@ export function UserFormPage({ id }: { id: number | null }) {
       login: u.login, firstname: u.firstname, lastname: u.lastname, mail: u.mail ?? '', language: u.language, admin: flag(u.admin),
       mail_notification: u.mailNotification, must_change_passwd: flag(u.mustChangePasswd), group_ids: ['', ...u.groupIds.map(String)],
     };
-    if (generate) user.generate_password = '1';
+    if ((d.authSources ?? []).length > 0) user.auth_source_id = u.authSourceId == null ? '' : String(u.authSourceId);
+    if (u.authSourceId != null) { /* LDAP: no password (T-404) */ }
+    else if (generate) user.generate_password = '1';
     else if (password !== '' || id == null) { user.password = password; user.password_confirmation = confirmation; }
     const p = pref ? { hide_mail: flag(pref.hideMail), time_zone: pref.timeZone, comments_sorting: pref.commentsSorting,
       no_self_notified: flag(pref.noSelfNotified), auto_watch_on: ['', ...pref.autoWatchOn] } : undefined;
@@ -214,7 +245,10 @@ export function UserFormPage({ id }: { id: number | null }) {
                 <Container header={<Header variant="h2">{t('account.information')}</Header>}>
                   <SpaceBetween size="m">
                     <FormField label={label('login')} errorText={err('login')}>
-                      <Input value={u.login} onChange={(e) => set({ login: e.detail.value })} />
+                      {id == null && (d.authSources ?? []).length > 0
+                        ? <LdapLogin value={u.login} onChange={(login) => set({ login })}
+                            onFound={(f) => set({ login: f.login, firstname: f.firstname, lastname: f.lastname, mail: f.mail, authSourceId: f.authSourceId })} />
+                        : <Input value={u.login} onChange={(e) => set({ login: e.detail.value })} />}
                     </FormField>
                     <FormField label={label('firstname')} errorText={err('firstname')}>
                       <Input value={u.firstname} onChange={(e) => set({ firstname: e.detail.value })} />
@@ -234,14 +268,27 @@ export function UserFormPage({ id }: { id: number | null }) {
                 </Container>
                 <Container header={<Header variant="h2">{t('admin.authentication')}</Header>}>
                   <SpaceBetween size="m">
-                    <Checkbox checked={generate} onChange={(e) => setGenerate(e.detail.checked)}>{label('generate_password')}</Checkbox>
-                    <FormField label={label('password')} description={t('admin.passwordHint', { count: d.passwordMinLength })} errorText={err('password')}>
-                      <Input type="password" disabled={generate} value={password} onChange={(e) => setPassword(e.detail.value)} />
-                    </FormField>
-                    <FormField label={label('password_confirmation')} errorText={err('password_confirmation')}>
-                      <Input type="password" disabled={generate} value={confirmation} onChange={(e) => setConfirmation(e.detail.value)} />
-                    </FormField>
-                    <Checkbox checked={u.mustChangePasswd} onChange={(e) => set({ mustChangePasswd: e.detail.checked })}>{label('must_change_passwd')}</Checkbox>
+                    {(d.authSources ?? []).length > 0 && (() => {
+                      const modes = [opt('', t('admin.authSource.internal')), ...(d.authSources ?? []).map((a) => opt(a.id, a.name))];
+                      return (
+                        <FormField label={label('auth_source')} errorText={err('auth_source_id')}>
+                          <Select options={modes} selectedOption={modes.find((o) => o.value === (u.authSourceId == null ? '' : String(u.authSourceId))) ?? modes[0]}
+                            onChange={(e) => set({ authSourceId: e.detail.selectedOption.value ? Number(e.detail.selectedOption.value) : null })} />
+                        </FormField>
+                      );
+                    })()}
+                    {u.authSourceId == null && (
+                      <>
+                        <Checkbox checked={generate} onChange={(e) => setGenerate(e.detail.checked)}>{label('generate_password')}</Checkbox>
+                        <FormField label={label('password')} description={t('admin.passwordHint', { count: d.passwordMinLength })} errorText={err('password')}>
+                          <Input type="password" disabled={generate} value={password} onChange={(e) => setPassword(e.detail.value)} />
+                        </FormField>
+                        <FormField label={label('password_confirmation')} errorText={err('password_confirmation')}>
+                          <Input type="password" disabled={generate} value={confirmation} onChange={(e) => setConfirmation(e.detail.value)} />
+                        </FormField>
+                        <Checkbox checked={u.mustChangePasswd} onChange={(e) => set({ mustChangePasswd: e.detail.checked })}>{label('must_change_passwd')}</Checkbox>
+                      </>
+                    )}
                     {id != null && d.twofaEnabled && (
                       <FormField label={t('admin.setting.twofa')}>
                         <SpaceBetween direction="horizontal" size="xs" alignItems="center">

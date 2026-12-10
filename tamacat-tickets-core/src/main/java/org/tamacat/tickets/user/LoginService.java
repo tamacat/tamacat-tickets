@@ -46,6 +46,14 @@ public final class LoginService {
 		/** The password is right; the user must now give a code ({@link TwofaService}, T-112). */
 		record TwofaRequired(UserAccount user) implements Result {
 		}
+
+		/**
+		 * An unknown login found in an LDAP source whose attributes do not make a valid user
+		 * (T-404): Redmine's {@code onthefly_creation_failed}, the registration form.
+		 */
+		record RegistrationRequired(org.tamacat.tickets.authsource.LdapClient.UserAttributes attributes, java.util.Map<String, String> errors)
+				implements Result {
+		}
 	}
 
 	private final UserRepository users;
@@ -54,6 +62,7 @@ public final class LoginService {
 	private final Clock clock;
 	private final boolean writable;
 	private final TwofaService twofa;
+	private final org.tamacat.tickets.authsource.LdapAuthentication ldap;
 
 	/**
 	 * @param writable false in read-only mode: {@code last_login_on} is not updated
@@ -64,6 +73,13 @@ public final class LoginService {
 
 	/** With the second step (two-factor authentication). */
 	public LoginService(UserRepository users, LockoutStore lockout, LoginPolicy policy, Clock clock, boolean writable, TwofaService twofa) {
+		this(users, lockout, policy, clock, writable, twofa, null);
+	}
+
+	/** With LDAP sources (T-404); ldap null: users of an auth source cannot sign in. */
+	public LoginService(UserRepository users, LockoutStore lockout, LoginPolicy policy, Clock clock, boolean writable, TwofaService twofa,
+			org.tamacat.tickets.authsource.LdapAuthentication ldap) {
+		this.ldap = ldap;
 		this.users = Objects.requireNonNull(users, "users");
 		this.lockout = Objects.requireNonNull(lockout, "lockout");
 		this.policy = Objects.requireNonNull(policy, "policy");
@@ -85,6 +101,21 @@ public final class LoginService {
 			return new Result.Failure("error.login.tooManyAttempts");
 		}
 		Optional<UserAccount> found = users.findByLogin(l);
+		boolean created = false;
+		if (found.isEmpty() && ldap != null && writable) {
+			// not yet registered: try the sources with on-the-fly registration (T-404)
+			switch (ldap.register(l, p)) {
+				case org.tamacat.tickets.authsource.LdapAuthentication.Onthefly.Created c -> {
+					found = users.findById(c.userId());
+					created = true;
+				}
+				case org.tamacat.tickets.authsource.LdapAuthentication.Onthefly.Incomplete i -> {
+					return new Result.RegistrationRequired(i.attributes(), i.errors());
+				}
+				case org.tamacat.tickets.authsource.LdapAuthentication.Onthefly.None n -> {
+				}
+			}
+		}
 		if (found.isEmpty()) {
 			RedminePassword.hash(DUMMY_SALT, p);
 			return fail(null, l, clientIp, now, "unknown login", "error.login.invalid");
@@ -96,13 +127,20 @@ public final class LoginService {
 			LOG.warn("Failed login for '{}' from {}: locked out until {}", l, clientIp, lockedUntil);
 			return new Result.Failure("error.login.tooManyAttempts");
 		}
-		if (!user.changePasswordAllowed()) {
-			LOG.warn("Failed login for '{}' from {}: external authentication source is not supported yet", l, clientIp);
-			return new Result.Failure("error.login.authSourceNotSupported");
-		}
-		Optional<UserRepository.StoredPassword> stored = users.password(user.id());
-		if (stored.isEmpty() || !RedminePassword.matches(stored.get().salt(), stored.get().hashedPassword(), p)) {
-			return fail(user.id(), l, clientIp, now, "wrong password", "error.login.invalid");
+		if (user.authSourceId() != null) {
+			// LDAP (T-404): the source checks the password; a source that cannot be reached is a failure
+			if (ldap == null) {
+				LOG.warn("Failed login for '{}' from {}: external authentication source is not available", l, clientIp);
+				return new Result.Failure("error.login.authSourceNotSupported");
+			}
+			if (!created && !ldap.check(user, p)) {
+				return fail(user.id(), l, clientIp, now, "wrong password (LDAP)", "error.login.invalid");
+			}
+		} else {
+			Optional<UserRepository.StoredPassword> stored = users.password(user.id());
+			if (stored.isEmpty() || !RedminePassword.matches(stored.get().salt(), stored.get().hashedPassword(), p)) {
+				return fail(user.id(), l, clientIp, now, "wrong password", "error.login.invalid");
+			}
 		}
 		// the password is right: now the account state may be told (as Redmine does)
 		if (user.status() == UserAccount.STATUS_REGISTERED) {

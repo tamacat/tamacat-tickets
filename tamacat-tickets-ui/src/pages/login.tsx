@@ -104,6 +104,11 @@ function LoginPage() {
       }
       signedIn(r);
     } catch (e) {
+      if (e instanceof ApiError && e.key === 'error.login.registrationRequired') {
+        // found in an LDAP source, but not a valid user yet: the registration form (T-404)
+        window.location.href = url('/account/register');
+        return;
+      }
       setError(errorText(e));
       setNotActivated(e instanceof ApiError && e.key === 'error.login.notActivated');
       setPassword('');

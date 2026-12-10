@@ -38,6 +38,9 @@ import org.tamacat.tickets.web.WebSession;
  * POST /api/account/recovery           {"newPassword":"...","newPasswordConfirmation":"..."}  200 {}; 404 when the token is no longer valid
  * GET  /api/account/register           the form: {"mode":"EMAIL","minLength":8,"requiredCharClasses":[],"customFields":[...],"defaultLanguage":"en"}
  * POST /api/account/register           {"user":{...},"pref":{...}}  200 {"mode":"EMAIL"} / {"mode":"AUTOMATIC","csrfToken":"..."} (signed in)
+ *                                      After an LDAP sign-in whose attributes were not a valid user (T-404): the form has
+ *                                      "authSource":{"login","firstname","lastname","mail"} and no password; the user is
+ *                                      created active with the source and signed in: {"mode":"AUTH_SOURCE","csrfToken":"..."}
  * POST /api/account/activation_email   a new activation mail for the user who just failed to sign in: 200 {}
  * </pre>
  * Password recovery off ({@code lost_password}) or registration off ({@code self_registration}
@@ -52,7 +55,7 @@ public class AccountApi extends ApiServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		switch (String.valueOf(req.getPathInfo())) {
 			case "/recovery" -> recovery(req, res);
-			case "/register" -> registerForm(res);
+			case "/register" -> registerForm(req, res);
 			default -> throw new NotFoundException(req.getPathInfo());
 		}
 	}
@@ -134,9 +137,10 @@ public class AccountApi extends ApiServlet {
 		ApiSupport.ok(res, Json.createObjectBuilder().add("login", user.login()).build());
 	}
 
-	private void registerForm(HttpServletResponse res) throws IOException {
+	private void registerForm(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		RegistrationService registration = app().registration();
-		if (registration.mode() == RegistrationService.Mode.DISABLED) {
+		WebSession.AuthSourceRegistration ldap = WebSession.authSourceRegistration(req);
+		if (registration.mode() == RegistrationService.Mode.DISABLED && ldap == null) {
 			throw new ForbiddenException();
 		}
 		PasswordService.Rules rules = app().passwords().rules();
@@ -159,8 +163,16 @@ public class AccountApi extends ApiServlet {
 		}
 		JsonArrayBuilder notifications = Json.createArrayBuilder();
 		AccountService.MAIL_NOTIFICATIONS.forEach(notifications::add);
-		ApiSupport.ok(res, Json.createObjectBuilder()
-				.add("mode", registration.mode().name())
+		JsonObjectBuilder form = Json.createObjectBuilder();
+		if (ldap != null) {
+			JsonObjectBuilder a = Json.createObjectBuilder().add("login", ldap.login());
+			ApiSupport.addNullable(a, "firstname", ldap.firstname());
+			ApiSupport.addNullable(a, "lastname", ldap.lastname());
+			ApiSupport.addNullable(a, "mail", ldap.mail());
+			form.add("authSource", a);
+		}
+		ApiSupport.ok(res, form
+				.add("mode", ldap != null ? "AUTH_SOURCE" : registration.mode().name())
 				.add("minLength", rules.minLength())
 				.add("requiredCharClasses", classes)
 				.add("customFields", fields)
@@ -172,6 +184,16 @@ public class AccountApi extends ApiServlet {
 		JsonObject body = ApiSupport.readObject(req);
 		Map<String, Object> user = body.get("user") instanceof JsonObject o ? IssuesApi.params(o) : new java.util.LinkedHashMap<>();
 		Map<String, Object> pref = body.get("pref") instanceof JsonObject o ? IssuesApi.params(o) : new java.util.LinkedHashMap<>();
+		WebSession.AuthSourceRegistration ldap = WebSession.authSourceRegistration(req);
+		if (ldap != null) {
+			// AccountController#register with session[:auth_source_registration]: active, signed in (T-404)
+			long id = app().registration().registerFromAuthSource(ldap.authSourceId(), ldap.login(), user, pref);
+			WebSession.setAuthSourceRegistration(req, null);
+			WebSession.login(req, id);
+			WebSession.flash(req, "notice", "account.activated", Map.of());
+			ApiSupport.ok(res, Json.createObjectBuilder().add("mode", "AUTH_SOURCE").add("csrfToken", WebSession.csrfToken(req)).build());
+			return;
+		}
 		RegistrationService.Registered r = app().registration().register(user, pref);
 		JsonObjectBuilder b = Json.createObjectBuilder().add("mode", r.mode().name());
 		switch (r.mode()) {

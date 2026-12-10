@@ -86,6 +86,14 @@ public class LoginApi extends ApiServlet {
 			case LoginService.Result.Success s when app().passkeys().secondStep(s.user()) -> secondStepRequired(req, res, s.user());
 			case LoginService.Result.Success s -> signedIn(req, res, s.user(), null);
 			case LoginService.Result.TwofaRequired t -> secondStepRequired(req, res, t.user());
+			case LoginService.Result.RegistrationRequired r -> {
+				// onthefly_creation_failed (T-404): the registration form, with the login and source kept in the session
+				var a = r.attributes();
+				WebSession.setAuthSourceRegistration(req, new WebSession.AuthSourceRegistration(a.authSourceId(), a.login(), a.firstname(),
+						a.lastname(), a.mail()));
+				ApiSupport.write(res, HttpServletResponse.SC_CONFLICT, Json.createObjectBuilder()
+						.add("error", "error.login.registrationRequired").add("registration", true).build());
+			}
 			case LoginService.Result.Failure f -> {
 				// the login given, not the password; the reason (wrong password, locked, ...) in the detail
 				org.tamacat.tickets.audit.AuditEvents.add(new org.tamacat.tickets.audit.AuditLog.Event(org.tamacat.tickets.audit.AuditLog.AUTH, "login", null, null,

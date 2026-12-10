@@ -31,7 +31,7 @@ import org.tamacat.tickets.web.WebSession;
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/my/twofa", "/projects", "/projects/*", "/issues", "/issues/*",
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
-		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/account/*" })
+		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -42,7 +42,7 @@ public class PageServlet extends HttpServlet {
 
 	/** The administration pages (T-301): one bundle routing by path, administrators only. */
 	private static final java.util.Set<String> ADMIN_PATHS = java.util.Set.of("/admin", "/users", "/groups", "/roles", "/trackers",
-			"/issue_statuses", "/workflows", "/custom_fields", "/enumerations", "/settings");
+			"/issue_statuses", "/workflows", "/custom_fields", "/enumerations", "/settings", "/auth_sources");
 
 	private static final Map<String, PageDef> PAGES = Map.ofEntries(
 			Map.entry("", new PageDef("home", "nav.home")),
@@ -330,7 +330,9 @@ public class PageServlet extends HttpServlet {
 				render(req, res, getServletContext(), "/account/lost_password", null);
 			}
 			case "/register" -> {
-				if (app.registration().mode() == org.tamacat.tickets.user.RegistrationService.Mode.DISABLED) {
+				// an LDAP user completing the on-the-fly registration may register even when self-registration is off (T-404)
+				if (app.registration().mode() == org.tamacat.tickets.user.RegistrationService.Mode.DISABLED
+						&& WebSession.authSourceRegistration(req) == null) {
 					res.sendRedirect(home);
 					return;
 				}

@@ -75,7 +75,23 @@ public final class PasswordService {
 	 */
 	/** The user's password is this one (sudo mode). */
 	public boolean verify(long userId, String password) {
+		if (password == null || password.isEmpty()) {
+			return false;
+		}
+		java.util.Optional<UserAccount> user = users.findById(userId);
+		if (user.isPresent() && user.get().authSourceId() != null) {
+			// check_password?: an LDAP user's password is the directory's (T-404)
+			return ldap != null && ldap.check(user.get(), password);
+		}
 		return users.password(userId).map(s -> RedminePassword.matches(s.salt(), s.hashedPassword(), password)).orElse(false);
+	}
+
+	private org.tamacat.tickets.authsource.LdapAuthentication ldap;
+
+	/** The LDAP sources for {@link #verify} of their users (sudo mode); set once at start. */
+	public PasswordService withLdap(org.tamacat.tickets.authsource.LdapAuthentication ldap) {
+		this.ldap = ldap;
+		return this;
 	}
 
 	public void change(long userId, String current, String newPassword, String confirmation) {

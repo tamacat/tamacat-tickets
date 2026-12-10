@@ -345,6 +345,47 @@ public final class WebSession {
 		return c.tokens.open(e.value(), "recovery");
 	}
 
+	/** An LDAP user to register with the form (T-404): the source, the login and what the source gave. */
+	public record AuthSourceRegistration(long authSourceId, String login, String firstname, String lastname, String mail) {
+	}
+
+	/** {@code session[:auth_source_registration]} (signed in the flow cookie, 30 minutes); null clears it. */
+	public static void setAuthSourceRegistration(HttpServletRequest req, AuthSourceRegistration r) {
+		Context c = context(req);
+		String value = null;
+		if (r != null) {
+			jakarta.json.JsonObjectBuilder b = jakarta.json.Json.createObjectBuilder().add("id", r.authSourceId()).add("login", r.login());
+			if (r.firstname() != null) {
+				b.add("firstname", r.firstname());
+			}
+			if (r.lastname() != null) {
+				b.add("lastname", r.lastname());
+			}
+			if (r.mail() != null) {
+				b.add("mail", r.mail());
+			}
+			value = b.build().toString();
+		}
+		flow(c).authSource = value == null ? null : new Entry(null, value, c.now);
+		saveFlow(c);
+	}
+
+	/** The LDAP registration in progress, or null. */
+	public static AuthSourceRegistration authSourceRegistration(HttpServletRequest req) {
+		Context c = context(req);
+		Entry e = flow(c).authSource;
+		if (e == null || c.now - e.since() > SessionTokens.FLOW_LONG_SECONDS) {
+			return null;
+		}
+		try (jakarta.json.JsonReader r = jakarta.json.Json.createReader(new java.io.StringReader(e.value()))) {
+			jakarta.json.JsonObject o = r.readObject();
+			return new AuthSourceRegistration(o.getJsonNumber("id").longValue(), o.getString("login"), o.getString("firstname", null),
+					o.getString("lastname", null), o.getString("mail", null));
+		} catch (RuntimeException ex) {
+			return null;
+		}
+	}
+
 	/** {@code session[:registered_user_id]}: the not yet activated user who may ask for a new activation mail. */
 	public static void setRegisteredUser(HttpServletRequest req, long userId) {
 		Context c = context(req);

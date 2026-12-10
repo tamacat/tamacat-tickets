@@ -12,7 +12,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.ArrayList;
@@ -22,9 +21,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.crypto.Cipher;
 import javax.crypto.Mac;
-import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
@@ -56,7 +53,6 @@ public final class TwofaService {
 	private static final Logger LOG = LoggerFactory.getLogger(TwofaService.class);
 	private static final int PERIOD = 30;
 	private static final int DRIFT_BEHIND = 30;
-	private static final Pattern CIPHERED = Pattern.compile("\\Aaes-256-cbc:(.+)\\z", Pattern.DOTALL);
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final String BACKUP_CODE = "twofa_backup_code";
 	/** Redmine::Twofa::Base#init_backup_codes! makes 10 */
@@ -457,49 +453,17 @@ public final class TwofaService {
 
 	/** Redmine::Ciphering.encrypt_text: as is without a cipher key. */
 	String encrypt(String text) {
-		if (cipherKey == null || text == null || text.isEmpty()) {
-			return text;
-		}
-		try {
-			byte[] iv = new byte[16];
-			RANDOM.nextBytes(iv);
-			Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
-			c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(cipherKeyBytes(), "AES"), new IvParameterSpec(iv));
-			byte[] e = c.doFinal(text.getBytes(StandardCharsets.UTF_8));
-			return "aes-256-cbc:" + Base64.getEncoder().encodeToString(e) + "--" + Base64.getEncoder().encodeToString(iv);
-		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException(e);
-		}
-	}
-
-	/** Digest::SHA256.hexdigest(key)[0..31]: the first 32 hex characters as the key bytes. */
-	private byte[] cipherKeyBytes() throws GeneralSecurityException {
-		String hex = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(cipherKey.getBytes(StandardCharsets.UTF_8)));
-		return hex.substring(0, 32).getBytes(StandardCharsets.US_ASCII);
+		return org.tamacat.tickets.common.RedmineCiphering.encrypt(cipherKey, text);
 	}
 
 	/** Redmine::Ciphering.decrypt_text; null when a ciphered key cannot be read. */
 	String decrypt(String text) {
-		Matcher m = CIPHERED.matcher(text);
-		if (!m.matches()) {
-			return text;
+		String plain = org.tamacat.tickets.common.RedmineCiphering.decrypt(cipherKey, text);
+		if (plain == null && text != null) {
+			LOG.error(cipherKey == null ? "A two-factor key is ciphered but no database cipher key is configured (TTKT_DATABASE_CIPHER_KEY)"
+					: "A two-factor key cannot be deciphered");
 		}
-		if (cipherKey == null) {
-			LOG.error("A two-factor key is ciphered but no database cipher key is configured (TTKT_DATABASE_CIPHER_KEY)");
-			return null;
-		}
-		try {
-			String[] parts = m.group(1).split("--");
-			byte[] data = Base64.getMimeDecoder().decode(parts[0]);
-			byte[] iv = Base64.getMimeDecoder().decode(parts[1]);
-			byte[] key = cipherKeyBytes();
-			Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
-			c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
-			return new String(c.doFinal(data), StandardCharsets.UTF_8);
-		} catch (GeneralSecurityException | RuntimeException e) {
-			LOG.error("A two-factor key cannot be deciphered: {}", e.getMessage());
-			return null;
-		}
+		return plain;
 	}
 
 	/** Kept for the list of schemes this service knows. */

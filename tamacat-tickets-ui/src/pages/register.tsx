@@ -26,7 +26,9 @@ interface CustomField {
 }
 
 interface RegisterForm {
-  mode: 'EMAIL' | 'MANUAL' | 'AUTOMATIC';
+  mode: 'EMAIL' | 'MANUAL' | 'AUTOMATIC' | 'AUTH_SOURCE';
+  /** T-404: after an LDAP sign-in, what the directory gave (no login or password to enter) */
+  authSource?: { login: string; firstname?: string; lastname?: string; mail?: string };
   minLength: number;
   requiredCharClasses: string[];
   customFields: CustomField[];
@@ -51,6 +53,10 @@ function RegisterPage() {
       .get<RegisterForm>('/api/account/register')
       .then((f) => {
         setForm(f);
+        if (f.authSource) {
+          const a = f.authSource;
+          setUser((u) => ({ ...u, firstname: a.firstname ?? '', lastname: a.lastname ?? '', mail: a.mail ?? '' }));
+        }
         const values: Record<string, string> = {};
         f.customFields.forEach((cf) => (values[String(cf.id)] = cf.defaultValue ?? ''));
         setCustom(values);
@@ -70,7 +76,7 @@ function RegisterPage() {
       });
       if (r.csrfToken) setCsrfToken(r.csrfToken);
       // signed in at once, or the message "check your mail" / "wait for an administrator" on the sign-in page
-      window.location.href = url(r.mode === 'AUTOMATIC' ? '/my/account' : '/login');
+      window.location.href = url(r.mode === 'AUTOMATIC' || r.mode === 'AUTH_SOURCE' ? '/my/account' : '/login');
     } catch (e) {
       setError(e);
       setUser((u) => ({ ...u, password: '', password_confirmation: '' }));
@@ -114,7 +120,8 @@ function RegisterPage() {
             header={
               <Header
                 variant="h2"
-                description={form.mode === 'EMAIL' ? t('account.registerByEmail') : form.mode === 'MANUAL' ? t('account.registerByAdmin') : undefined}
+                description={form.mode === 'AUTH_SOURCE' ? t('account.authSourceRegistration') : form.mode === 'EMAIL' ? t('account.registerByEmail')
+                  : form.mode === 'MANUAL' ? t('account.registerByAdmin') : undefined}
               >
                 {t('account.register')}
               </Header>
@@ -123,14 +130,19 @@ function RegisterPage() {
             <SpaceBetween size="l">
               {generalError ? <Alert type="error">{errorText(error)}</Alert> : null}
               <FormField label={t('field.login')} errorText={fieldError(error, 'login')}>
-                <Input value={user.login ?? ''} onChange={set('login')} autoComplete="username" autoFocus />
+                {form.authSource ? <Input value={form.authSource.login} disabled />
+                  : <Input value={user.login ?? ''} onChange={set('login')} autoComplete="username" autoFocus />}
               </FormField>
-              <FormField label={t('field.password')} constraintText={hint} errorText={fieldError(error, 'password')}>
-                <Input type="password" value={user.password ?? ''} onChange={set('password')} autoComplete="new-password" />
-              </FormField>
-              <FormField label={t('account.passwordConfirmation')}>
-                <Input type="password" value={user.password_confirmation ?? ''} onChange={set('password_confirmation')} autoComplete="new-password" />
-              </FormField>
+              {!form.authSource && (
+                <>
+                  <FormField label={t('field.password')} constraintText={hint} errorText={fieldError(error, 'password')}>
+                    <Input type="password" value={user.password ?? ''} onChange={set('password')} autoComplete="new-password" />
+                  </FormField>
+                  <FormField label={t('account.passwordConfirmation')}>
+                    <Input type="password" value={user.password_confirmation ?? ''} onChange={set('password_confirmation')} autoComplete="new-password" />
+                  </FormField>
+                </>
+              )}
               <FormField label={t('account.firstname')} errorText={fieldError(error, 'firstname')}>
                 <Input value={user.firstname ?? ''} onChange={set('firstname')} autoComplete="given-name" />
               </FormField>

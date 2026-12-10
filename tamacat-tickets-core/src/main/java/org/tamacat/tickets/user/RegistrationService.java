@@ -160,4 +160,12 @@ public final class RegistrationService {
 		return db.queryOne(PreparedSql.of("select address from email_addresses where user_id = ? and is_default = ? order by id", userId, true),
 				r -> r.getString(1)).orElse(null);
 	}
+
+	/**
+	 * The registration form after an LDAP sign-in (T-404): login and source from the sign-in, the
+	 * rest from the form; active. ValidationException when not valid.
+	 */
+	public long registerFromAuthSource(long authSourceId, String login, Map<String, ?> user, Map<String, Object> pref) {
+		return users.createFromAuthSource(login, authSourceId, user, pref, "");
+	}
 }

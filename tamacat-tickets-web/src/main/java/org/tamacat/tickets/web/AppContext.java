@@ -40,6 +40,9 @@ public final class AppContext implements AutoCloseable {
 	/** The audit log (T-307): in the extension table, or in memory when it cannot be written. */
 	private final org.tamacat.tickets.audit.AuditLog audit;
 	private final java.time.Instant startedAt;
+	/** LDAP sources (T-404). */
+	private final org.tamacat.tickets.authsource.AuthSourceRepository authSources;
+	private final org.tamacat.tickets.authsource.LdapAuthentication ldap;
 	/** Passkeys (T-403): off without webauthn.rp-id or the extension tables. */
 	private final org.tamacat.tickets.user.PasskeyService passkeys;
 	/** The client address behind trusted proxies (security.trusted-proxies). */
@@ -84,8 +87,19 @@ public final class AppContext implements AutoCloseable {
 		this.passkeys = new org.tamacat.tickets.user.PasskeyService(
 				redmine.extensions() == RedmineDatabase.Extensions.READY ? redmine.database() : null, webAuthn(config), users, lockout,
 				LoginPolicy.fromConfig(config), clock);
-		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa);
-		this.passwords = new PasswordService(redmine, users, settings, clock);
+		// LDAP (T-404): the account passwords are ciphered with Redmine's database_cipher_key, as the two-factor keys
+		this.authSources = new org.tamacat.tickets.authsource.AuthSourceRepository(redmine.database(),
+				config.secret("database.cipher-key").orElse(null));
+		this.ldap = new org.tamacat.tickets.authsource.LdapAuthentication(authSources, redmine.writable() ? a -> {
+			java.util.Map<String, Object> attrs = new java.util.HashMap<>();
+			attrs.put("firstname", a.firstname());
+			attrs.put("lastname", a.lastname());
+			attrs.put("mail", a.mail());
+			return new org.tamacat.tickets.admin.UserAdmin(redmine.database(), settings, clock).createFromAuthSource(a.login(),
+					a.authSourceId(), attrs, new java.util.LinkedHashMap<>(), null);
+		} : null);
+		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa, ldap);
+		this.passwords = new PasswordService(redmine, users, settings, clock).withLdap(ldap);
 		this.version = Objects.requireNonNull(version, "version");
 		// thumbnails are cached in thumbnail.path (TTKT_THUMBNAIL_PATH), as Redmine's tmp/thumbnails
 		this.attachments = new org.tamacat.tickets.attachment.AttachmentService(redmine.database(), settings,
@@ -149,6 +163,14 @@ public final class AppContext implements AutoCloseable {
 	/** The client address for the audit log and the per-address sign-in limit. */
 	public ClientAddress clientAddress() {
 		return clientAddress;
+	}
+
+	public org.tamacat.tickets.authsource.AuthSourceRepository authSources() {
+		return authSources;
+	}
+
+	public org.tamacat.tickets.authsource.LdapAuthentication ldap() {
+		return ldap;
 	}
 
 	/** Passkeys (T-403). */

@@ -59,6 +59,8 @@ import org.tamacat.tickets.web.WebSession;
  * /api/admin/users[/{id}]?status=&amp;name=&amp;group_id=    GET POST {user, pref} PUT DELETE   (sudo); PUT /{id}/status {status}
  *                                                    POST /{id}/twofa/deactivate (another user's, T-305)
  *                                                    POST /{id}/passkeys/delete {password} all passkeys of the user (sudo, T-403)
+ * /api/admin/auth_sources[/{id}]                    GET POST {auth_source} PUT DELETE (sudo); POST /{id}/test_connection;
+ *                                                    GET /autocomplete?term= (LDAP users for the new user form, T-404)
  * /api/admin/groups[/{id}]                           GET POST {group} PUT DELETE (sudo); POST /{id}/users {user_ids}; DELETE /{id}/users/{u}
  * /api/admin/settings                                GET PUT {settings: {...}} (sudo); GET also has mail {delivery, queued, failed}
  * /api/admin/test_email                              POST: a test mail to the administrator now (T-303)
@@ -116,6 +118,85 @@ public class AdminApi extends ApiServlet {
 
 	private static void ok(HttpServletResponse res) throws IOException {
 		ApiSupport.ok(res, Json.createObjectBuilder().add("ok", true).build());
+	}
+
+	private org.tamacat.tickets.admin.AuthSourceAdmin authSourceAdmin() {
+		return new org.tamacat.tickets.admin.AuthSourceAdmin(app().db(), app().authSources());
+	}
+
+	/**
+	 * {@code GET /auth_sources}: the LDAP sources with their user counts; {@code /auth_sources/{id}}
+	 * one (the account password never, only whether there is one); {@code /auth_sources/autocomplete?term=}
+	 * users found in the searchable sources (Redmine's autocomplete_for_new_user, for the new user form).
+	 */
+	private void getAuthSources(HttpServletRequest req, HttpServletResponse res, String[] seg) throws IOException {
+		org.tamacat.tickets.authsource.AuthSourceRepository repo = app().authSources();
+		if (seg.length == 1) {
+			List<Map<String, Object>> list = new java.util.ArrayList<>();
+			for (org.tamacat.tickets.authsource.AuthSource a : repo.list()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("id", a.id());
+				m.put("name", a.name());
+				m.put("host", a.host());
+				m.put("port", a.port());
+				m.put("ldapMode", a.ldapMode());
+				m.put("ontheflyRegister", a.ontheflyRegister());
+				m.put("users", repo.userCount(a.id()));
+				list.add(m);
+			}
+			json(res, Map.of("authSources", list, "sudo", WebSession.sudoActive(req, app().clock().instant())));
+			return;
+		}
+		if (seg.length == 2 && seg[1].equals("autocomplete")) {
+			List<Map<String, Object>> found = new java.util.ArrayList<>();
+			for (org.tamacat.tickets.authsource.AuthSource a : repo.list()) {
+				try {
+					for (var u : org.tamacat.tickets.authsource.LdapClient.search(a, req.getParameter("term"))) {
+						Map<String, Object> m = new LinkedHashMap<>();
+						m.put("login", nz(u.login()));
+						m.put("firstname", nz(u.firstname()));
+						m.put("lastname", nz(u.lastname()));
+						m.put("mail", nz(u.mail()));
+						m.put("authSourceId", a.id());
+						found.add(m);
+					}
+				} catch (org.tamacat.tickets.authsource.AuthSourceException e) {
+					org.slf4j.LoggerFactory.getLogger(AdminApi.class).error("Error while searching users in {}: {}", a.name(), e.getMessage());
+				}
+			}
+			json(res, Map.of("users", found));
+			return;
+		}
+		if (seg.length != 2) {
+			throw notFound(req);
+		}
+		if (seg[1].equals("new")) {
+			json(res, Map.of("sudo", WebSession.sudoActive(req, app().clock().instant())));
+			return;
+		}
+		org.tamacat.tickets.authsource.AuthSource a = authSourceAdmin().find(id(seg[1]));
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("id", a.id());
+		m.put("name", a.name());
+		m.put("host", a.host());
+		m.put("port", a.port());
+		m.put("ldapMode", a.ldapMode());
+		m.put("account", nz(a.account()));
+		m.put("hasAccountPassword", a.accountPassword() == null || !a.accountPassword().isEmpty());
+		m.put("baseDn", nz(a.baseDn()));
+		m.put("attrLogin", nz(a.attrLogin()));
+		m.put("attrFirstname", nz(a.attrFirstname()));
+		m.put("attrLastname", nz(a.attrLastname()));
+		m.put("attrMail", nz(a.attrMail()));
+		m.put("ontheflyRegister", a.ontheflyRegister());
+		m.put("filter", nz(a.filter()));
+		m.put("timeout", a.timeout() == null ? "" : String.valueOf(a.timeout()));
+		m.put("users", repo.userCount(a.id()));
+		json(res, Map.of("authSource", m, "sudo", WebSession.sudoActive(req, app().clock().instant())));
+	}
+
+	private static String nz(String s) {
+		return s == null ? "" : s;
 	}
 
 	private static void created(HttpServletResponse res, long id) throws IOException {
@@ -182,6 +263,7 @@ public class AdminApi extends ApiServlet {
 		case "custom_fields" -> getCustomFields(req, res, seg);
 		case "users" -> getUsers(req, res, seg);
 		case "groups" -> getGroups(req, res, seg);
+		case "auth_sources" -> getAuthSources(req, res, seg);
 		case "projects" -> {
 			if (seg.length != 1) {
 				throw notFound(req);
@@ -437,6 +519,8 @@ public class AdminApi extends ApiServlet {
 			m.put("autoWatchOptions", AccountService.AUTO_WATCH_ON);
 			m.put("passwordMinLength", app().settings().passwordMinLength());
 			m.put("twofaEnabled", app().twofa().enabled());
+			// the LDAP sources a user may sign in with (T-404)
+			m.put("authSources", app().authSources().list().stream().map(a -> Map.of("id", a.id(), "name", a.name())).toList());
 			m.put("passkeysEnabled", app().passkeys().enabled());
 		} else {
 			throw notFound(req);
@@ -520,6 +604,20 @@ public class AdminApi extends ApiServlet {
 			}
 			app().sendQueuedMails();
 			ok(res);
+		}
+		case "auth_sources/1" -> created(res, authSourceAdmin().create(params(body, "auth_source")));
+		case "auth_sources/3" -> {
+			// POST /auth_sources/{id}/test_connection: {ok} or {ok: false, error} (Redmine's flash)
+			if (!seg[2].equals("test_connection")) {
+				throw notFound(req);
+			}
+			org.tamacat.tickets.authsource.AuthSource a = authSourceAdmin().find(id(seg[1]));
+			try {
+				org.tamacat.tickets.authsource.LdapClient.testConnection(a);
+				ApiSupport.ok(res, Json.createObjectBuilder().add("ok", true).build());
+			} catch (org.tamacat.tickets.authsource.AuthSourceException e) {
+				ApiSupport.ok(res, Json.createObjectBuilder().add("ok", false).add("error", e.getMessage()).build());
+			}
 		}
 		case "users/1" -> {
 			if (sudo(req, res, user, body)) {
@@ -676,6 +774,12 @@ public class AdminApi extends ApiServlet {
 			}
 			new SettingAdmin(app().db(), app().clock()).save(params(body, "settings"), user.id(), WebSession.clientIp(req));
 		}
+		case "auth_sources/2" -> {
+			if (!sudo(req, res, user, body)) {
+				return;
+			}
+			authSourceAdmin().update(id(seg[1]), params(body, "auth_source"));
+		}
 		default -> throw notFound(req);
 		}
 		ok(res);
@@ -694,6 +798,12 @@ public class AdminApi extends ApiServlet {
 		Long reassign = longParam(req.getParameter("reassign_to_id"));
 		switch (seg[0] + "/" + seg.length) {
 		case "issue_statuses/2" -> statuses().delete(id(seg[1]));
+		case "auth_sources/2" -> {
+			if (!sudo(req, res, user, body)) {
+				return;
+			}
+			authSourceAdmin().delete(id(seg[1]));
+		}
 		case "trackers/2" -> new TrackerAdmin(app().db()).delete(id(seg[1]));
 		case "roles/2" -> {
 			if (!sudo(req, res, user, body)) {

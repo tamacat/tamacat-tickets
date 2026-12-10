@@ -117,13 +117,15 @@ public final class SessionTokens {
 		public Entry recovery;
 		/** The registered user who may ask for a new activation mail. */
 		public Entry registered;
+		/** LDAP on-the-fly registration to complete (T-404): the auth source id and the login. */
+		public Entry authSource;
 
 		public boolean isEmpty() {
-			return twofaUser == null && challenges.isEmpty() && flashKey == null && recovery == null && registered == null;
+			return twofaUser == null && challenges.isEmpty() && flashKey == null && recovery == null && registered == null && authSource == null;
 		}
 
 		boolean longLived() {
-			return recovery != null || registered != null;
+			return recovery != null || registered != null || authSource != null;
 		}
 	}
 
@@ -268,6 +270,9 @@ public final class SessionTokens {
 			if (c.get("rec") instanceof JsonObject r) {
 				f.recovery = entry(r);
 			}
+			if (c.get("asr") instanceof JsonObject r) {
+				f.authSource = entry(r);
+			}
 			if (c.get("reg") instanceof JsonObject r) {
 				f.registered = entry(r);
 			}
@@ -292,6 +297,9 @@ public final class SessionTokens {
 		}
 		if (f.recovery != null) {
 			c.add("rec", entry(f.recovery));
+		}
+		if (f.authSource != null) {
+			c.add("asr", entry(f.authSource));
 		}
 		if (f.registered != null) {
 			c.add("reg", entry(f.registered));

@@ -169,6 +169,24 @@ public final class UserAdmin {
 		return insert(safe, pref, active ? STATUS_ACTIVE : STATUS_REGISTERED, active ? now() : null, "");
 	}
 
+	/**
+	 * A user of an LDAP source (T-404), active: {@code User.try_to_login!} (on-the-fly
+	 * registration: the source's attributes, the default language, signed in now) or
+	 * {@code AccountController#register} with {@code auth_source_registration} (the form's
+	 * attributes; login and source from the sign-in, no password). ValidationException when not valid.
+	 */
+	public long createFromAuthSource(String login, long authSourceId, Map<String, ?> user, Map<String, Object> pref, String language) {
+		Map<String, Object> safe = new java.util.LinkedHashMap<>();
+		user.forEach((k, v) -> {
+			if (SELF_ATTRIBUTES.contains(k) && !k.equals("login")) {
+				safe.put(k, v);
+			}
+		});
+		safe.put("login", login);
+		safe.put("auth_source_id", authSourceId);
+		return insert(safe, pref, STATUS_ACTIVE, now(), language == null ? settings.raw("default_language").orElse("en") : language);
+	}
+
 	private static boolean blank(Object v) {
 		return v == null || String.valueOf(v).isBlank();
 	}
