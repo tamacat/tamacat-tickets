@@ -30,7 +30,7 @@ tamacat-tickets は Redmine と同じ DB・同じ添付ファイルのディレ�
 | 機能 | 状態 | 代わり |
 |---|---|---|
 | LDAP 認証（`auth_sources` のユーザー） | 既定で無効のためサインインできない（`TTKT_LDAP_ENABLED=true` で有効、T-404） | 有効にするか Redmine に残す |
-| REST API（`/issues.json` など）・Atom フィード | なし（T-401・T-405） | API の利用者がいれば Redmine を残す |
+| Atom フィード | なし（T-405 は見送り） | フィードの利用者がいれば Redmine を残す |
 | ニュース・フォーラム・文書・ファイル・カレンダー・ガントチャート・リポジトリ・インポート | なし（P5 以降） | Redmine で閲覧・編集 |
 | メールの受信（`redmine:email:receive_*`） | なし | Redmine の rake タスクを残す |
 | 期日のリマインダー（`redmine:send_reminders`） | なし | Redmine のコンテナから cron で実行する（4.3） |
