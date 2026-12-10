@@ -572,7 +572,7 @@ public class IssuesApi extends ApiServlet {
 	}
 
 	/** Redmine's issue[...] parameters from JSON: strings, lists of strings, maps (custom_field_values). */
-	static Map<String, Object> params(jakarta.json.JsonObject o) {
+	public static Map<String, Object> params(jakarta.json.JsonObject o) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		if (o == null) {
 			return m;

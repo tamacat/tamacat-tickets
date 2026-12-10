@@ -388,8 +388,21 @@ public interface AttachmentStorage {
   - マスタ：`issue_statuses`、`trackers`、`enumerations/issue_priorities`・`time_entry_activities`・`document_categories`、`custom_fields`（管理者）、`roles`、`roles/:id`。
   - メンバー（`/projects/:id/memberships.json`、`/memberships/:id.json`）、バージョン（`/projects/:id/versions.json`、`/versions/:id.json`）、カテゴリ（`/projects/:id/issue_categories.json`、`/issue_categories/:id.json`）、作業時間（`/time_entries.json`、`/projects/:id/time_entries.json`、`/time_entries/:id.json`）、Wiki（`/projects/:id/wiki/index.json`、`/projects/:id/wiki/:title[/:version].json`）、添付ファイル（`/attachments/:id.json`）。
 - Redmine が並べ替えず DB の実行計画で順が決まる一覧（利用者の memberships、ウォッチャー、共有バージョン）は、検証環境の Redmine と同じ順（プロジェクトの id、id の順）にしている。
-- 作成・更新・削除（チケット、アップロード、作業時間、Wiki など）は T-401 の後半で追加する。
-- 比較：`docker/restcompat/compare.py` で、同じ DB を使う Redmine 7.0.3 と応答を比べる。約 90 の URL × 4 人（管理者と、権限の違うメンバー 3 人）と認証の 10 通りで、ステータスと JSON（キーの順序まで）が一致（371 / 371）。
+- 作成・更新・削除：本文は JSON（`Content-Type: application/json`。不正な JSON は Rails と同じ 400 `{"status":400,"error":"Bad Request"}`）。画面と同じサービス（権限・検証・注記・通知）を通る。
+  - チケット：`POST /issues.json`・`/projects/:id/issues.json`（201、`Location`、`show.api.rsb` の本文。`copy_from` も可）、`PUT /issues/:id.json`（204）、`DELETE /issues/:id.json`（204。`todo` がなければ作業時間も削除）。`custom_fields`（`[{"id", "value"}]`）、`uploads`、`watcher_user_ids`、`notes` / `private_notes`、`lock_version`（古ければ Redmine と同じくメッセージのない 422）。
+  - ウォッチャー（`POST /issues/:id/watchers.json`、`DELETE /issues/:id/watchers/:user_id.json`）、関連（`GET` / `POST /issues/:id/relations.json`、`GET` / `DELETE /relations/:id.json`）。
+  - アップロード（`POST /uploads.json?filename=`、本文は `application/octet-stream`、ほかの種類は 406。201 `{"upload": {"id", "token"}}`）と添付ファイルの削除（`DELETE /attachments/:id.json`）。
+  - 作業時間：`POST /time_entries.json`・`/projects/:id/time_entries.json`・`/issues/:id/time_entries.json`（201）、`PUT` / `DELETE /time_entries/:id.json`（204）。
+  - Wiki：`PUT /projects/:id/wiki/:title.json`（新しいページは 201 と `Location`、既存のページは 204、古い `version` は 409。`parent_title`、`uploads`）、`DELETE`（204。`todo` がなければ下のページは親なしになる）。
+  - 検証エラーは 422 `{"errors": [...]}`。件数と順序は Redmine と同じだが、文言は tamacat-tickets の言語ファイル（利用者の言語、英語か日本語）による（"Subject cannot be blank"、「題名を入力してください」）。Redmine の訳文は持たない（1 章）。
+- 対象外（Redmine と違う点）：
+  - `PATCH`：Redmine の更新は `PUT` と `PATCH` のどちらでもよいが、tamacat-httpd 1.7 の HTTP 解析部が `PATCH` を知らず 501 を返す（tamacat-tickets には届かない）。`PUT` を使う。Tomcat に直接、または別のプロキシからなら `PATCH` も受け付ける。
+  - フォーム形式（`application/x-www-form-urlencoded` の `issue[subject]=...`）の本文、XML。
+  - `PUT /attachments/:id.json`（添付ファイルの名前・説明の変更）、チケットの更新と同時の作業時間（`time_entry`）、プロジェクト・メンバー・バージョン・カテゴリ・利用者・グループの作成・更新・削除（画面と画面用 API で行う）。これらの URL は 404。
+  - 本文のない新しい Wiki ページ：Redmine 7.0.3 は内容のないページを作って 204 を返すが、tamacat-tickets は 422（Text cannot be blank）。
+- 比較：同じ DB を使う Redmine 7.0.3 と応答を比べる（docker/README.md）。
+  - 読み取り（`docker/restcompat/compare.py`）：約 90 の URL × 4 人（管理者と、権限の違うメンバー 3 人）と認証の 10 通りで、ステータスと JSON（キーの順序まで）が一致（371 / 371）。
+  - 書き込み（`docker/restcompat/compare_writes.py`）：チケット・ウォッチャー・関連・アップロード・作業時間・Wiki の作成・更新・削除と、権限・検証・競合のエラーの 76 通りで、ステータスと応答、書き込んだ後の読み取りの結果が一致（76 / 76。422 は件数で比較）。
 
 ### 5.10 作業時間（T-203）
 `org.tamacat.tickets.timelog`（`TimeEntryService` / `TimeReport`）、`/api/time_entries`、画面は Redmine と同じ URL（`/time_entries`、`/projects/{id}/time_entries[/new|/report]`、`/issues/{id}/time_entries/new`、`/time_entries/{id}/edit`）。

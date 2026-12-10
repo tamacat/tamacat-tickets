@@ -70,8 +70,13 @@ final class RestTimeEntries {
 		if (!r.access.allowedTo("view_time_entries", e.projectId())) {
 			throw RestStatus.forbidden();
 		}
+		show(r, entryId, 200);
+	}
+
+	/** {@code show.api.rsb} of an entry; after {@code create} (201) without checking that it may be seen, as Redmine. */
+	static void show(Rest r, long entryId, int status) throws IOException {
 		MasterRepository masters = new MasterRepository(r.db());
-		r.ok(Json.createObjectBuilder().add("time_entry", entry(r, entryId, masters.customFields("TimeEntryCustomField"), masters))
+		r.write(status, Json.createObjectBuilder().add("time_entry", entry(r, entryId, masters.customFields("TimeEntryCustomField"), masters))
 				.build());
 	}
 

@@ -71,6 +71,132 @@ final class Rest {
 		return req.getParameter(name);
 	}
 
+	// ---- request bodies (POST / PUT / PATCH / DELETE) --------------------------------------
+
+	private static final long MAX_BODY = 1024 * 1024;
+	private JsonObject body;
+
+	/**
+	 * The JSON body: an empty object when there is none or it is not JSON (Rails parses only the
+	 * types it knows; the form parameters of {@code application/x-www-form-urlencoded} are not
+	 * supported). Invalid JSON is a 400, as Rails' {@code ParseError}.
+	 */
+	JsonObject body() throws IOException {
+		if (body == null) {
+			String ct = req.getContentType();
+			boolean json = ct != null && ct.toLowerCase(java.util.Locale.ROOT).contains("json");
+			if (!json || req.getContentLengthLong() == 0) {
+				body = JsonValue.EMPTY_JSON_OBJECT;
+			} else {
+				try {
+					body = org.tamacat.tickets.web.api.ApiSupport.readOptionalObject(req);
+				} catch (org.tamacat.tickets.web.api.BadRequestException | jakarta.json.JsonException e) {
+					throw new RestStatus(HttpServletResponse.SC_BAD_REQUEST);
+				}
+			}
+		}
+		return body;
+	}
+
+	/**
+	 * {@code params[name]} as Redmine's safe attributes read it (strings, arrays, hashes); empty
+	 * when absent. The API's {@code custom_fields} ([{id, value}]) become {@code custom_field_values}
+	 * ({@code acts_as_customizable}'s {@code custom_fields=}), and {@code params[:attachments]} the
+	 * {@code uploads}.
+	 */
+	@SuppressWarnings("unchecked")
+	Map<String, Object> attributes(String name) throws IOException {
+		JsonValue v = body().get(name);
+		Map<String, Object> attrs = v instanceof JsonObject o ? org.tamacat.tickets.web.api.IssuesApi.params(o) : new LinkedHashMap<>();
+		if (v instanceof JsonObject o && o.get("custom_fields") instanceof jakarta.json.JsonArray cfs) {
+			attrs.remove("custom_fields");
+			Map<String, Object> values = attrs.get("custom_field_values") instanceof Map<?, ?> m
+					? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+			for (JsonValue x : cfs) {
+				if (x instanceof JsonObject cf && cf.containsKey("id")) {
+					JsonValue id = cf.get("id");
+					values.put(id instanceof jakarta.json.JsonString s ? s.getString() : id.toString(), jsonParam(cf.get("value")));
+				}
+			}
+			attrs.put("custom_field_values", values);
+		}
+		if (!attrs.containsKey("uploads") && body().get("attachments") instanceof jakarta.json.JsonArray) {
+			attrs.put("uploads", jsonParam(body().get("attachments")));
+		}
+		return attrs;
+	}
+
+	/** One JSON value as a Rails parameter (see IssuesApi.params). */
+	static Object jsonParam(JsonValue v) {
+		return org.tamacat.tickets.web.api.IssuesApi.params(Json.createObjectBuilder().add("v", v == null ? JsonValue.NULL : v).build())
+				.get("v");
+	}
+
+	/** A top-level parameter: from the body, else the query string. */
+	String value(String name) throws IOException {
+		JsonValue v = body().get(name);
+		if (v == null || v == JsonValue.NULL) {
+			return param(name);
+		}
+		return v instanceof jakarta.json.JsonString s ? s.getString() : v.toString();
+	}
+
+	/** {@code render_api_ok}: 204 without body. */
+	void noContent() {
+		res.setStatus(HttpServletResponse.SC_NO_CONTENT);
+	}
+
+	/** The {@code Location} of a created resource ({@code *_url}). */
+	void location(String path) {
+		res.setHeader("Location", baseUrl() + path);
+	}
+
+	/**
+	 * {@code render_validation_errors}: 422 {@code {"errors": [full messages]}}. The messages are
+	 * tamacat-tickets' own (in the user's language), not Redmine's translations: "Subject cannot be
+	 * blank", "題名を入力してください".
+	 */
+	void validationErrors(Map<String, String> errors) throws IOException {
+		String lang = language();
+		JsonArrayBuilder a = Json.createArrayBuilder();
+		errors.forEach((field, key) -> a.add(fullMessage(lang, field, key)));
+		res.reset();
+		res.setHeader("Cache-Control", "no-store");
+		write(422, Json.createObjectBuilder().add("errors", a).build());
+	}
+
+	/** {@code User.current.language}, else {@code default_language}: the bundles are English and Japanese. */
+	String language() {
+		String l = user.language();
+		if (l == null || l.isBlank()) {
+			l = app.settings().raw("default_language").orElse("en");
+		}
+		return l.startsWith("ja") ? "ja" : "en";
+	}
+
+	private String fullMessage(String lang, String field, String key) {
+		String message = org.tamacat.tickets.web.Messages.get(lang, key);
+		if (field == null || field.equals("base")) {
+			return message;
+		}
+		String label;
+		if (field.startsWith("custom_field_values.")) {
+			label = db().queryOne(PreparedSql.of("select name from custom_fields where id = ?",
+					rubyToI(field.substring("custom_field_values.".length()))), r -> r.getString(1)).orElse(field);
+		} else {
+			String name = field.endsWith("_id") ? field.substring(0, field.length() - 3) : field;
+			StringBuilder camel = new StringBuilder();
+			for (String part : name.split("_")) {
+				camel.append(camel.isEmpty() ? part : part.isEmpty() ? "" : Character.toUpperCase(part.charAt(0)) + part.substring(1));
+			}
+			String found = org.tamacat.tickets.web.Messages.get(lang, "field." + camel);
+			label = !found.equals("field." + camel) ? found
+					: Character.toUpperCase(name.charAt(0)) + name.substring(1).replace('_', ' '); // humanize
+		}
+		// Rails' "%{attribute} %{message}"; the Japanese messages follow the attribute directly
+		return lang.equals("ja") ? label + message : label + " " + message;
+	}
+
 	/** {@code include_in_api_response?}: the {@code include} parameter, split on commas. */
 	boolean include(String name) {
 		if (includes == null) {

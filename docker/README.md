@@ -109,3 +109,13 @@ python3 docker/restcompat/compare.py --tickets http://127.0.0.1:8080/tickets --r
 - `--key` は何人でも指定できる。利用者ごとに、組み込みの約 90 の URL を比べる。
 - `--carol-password` を渡すと、HTTP Basic の確認も行う。
 - `--url` で URL を絞り、`--show` で違った応答の両方を表示する。違いがあれば終了コード 1。
+
+書き込み（作成・更新・削除）は `compare_writes.py` で比べる。両方の側で同じ手順（作成 → 変更 → 読み直し → 削除）を実行し、各側が作った id・日時・ページ名の印を置き換えてから比べる。422 はメッセージの件数だけを比べる（文言は tamacat-tickets のもの）。**DB に書き込むので、試験用の DB で実行する。**
+
+```bash
+python3 docker/restcompat/compare_writes.py --tickets http://127.0.0.1:8080/tickets --redmine http://127.0.0.1:3000 \
+  --key admin=<管理者の API キー> --key carol=<メンバーの API キー> --key dave=<権限の少ないメンバーの API キー>
+```
+
+- シナリオは検証用のデータ（`pub` プロジェクトに carol と dave がメンバー、作業分類 8・9、カスタムフィールド 1）を前提にしている。
+- `PATCH` は比べない（tamacat-httpd 1.7 が 501 を返す。DESIGN.md 5.9）。

@@ -121,6 +121,49 @@ public final class FakeHttp {
 			return this;
 		}
 
+		String contentType;
+		byte[] content;
+
+		/** A body of this type. */
+		public Request body(String type, byte[] data) {
+			this.contentType = type;
+			this.content = data;
+			return this;
+		}
+
+		public Request json(String json) {
+			return body("application/json", json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		}
+
+		private jakarta.servlet.ServletInputStream input() {
+			java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(content == null ? new byte[0] : content);
+			return new jakarta.servlet.ServletInputStream() {
+				@Override
+				public int read() {
+					return in.read();
+				}
+
+				@Override
+				public int read(byte[] b, int off, int len) {
+					return in.read(b, off, len);
+				}
+
+				@Override
+				public boolean isFinished() {
+					return in.available() == 0;
+				}
+
+				@Override
+				public boolean isReady() {
+					return true;
+				}
+
+				@Override
+				public void setReadListener(jakarta.servlet.ReadListener l) {
+				}
+			};
+		}
+
 		public Object attribute(String name) {
 			return attributes.get(name);
 		}
@@ -142,6 +185,11 @@ public final class FakeHttp {
 				case "getServerName" -> "localhost";
 				case "getServerPort" -> 8080;
 				case "getLocale" -> locale;
+				case "getContentType" -> contentType;
+				case "getContentLengthLong" -> content == null ? -1L : (long) content.length;
+				case "getContentLength" -> content == null ? -1 : content.length;
+				case "getInputStream" -> input();
+				case "getReader" -> new java.io.BufferedReader(new java.io.InputStreamReader(input(), java.nio.charset.StandardCharsets.UTF_8));
 				case "isSecure" -> false;
 				case "getSession" -> {
 					boolean create = a == null || a.length == 0 || (Boolean) a[0];

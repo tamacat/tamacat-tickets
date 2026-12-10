@@ -117,6 +117,15 @@ final class RestIssues {
 	// ---- show ------------------------------------------------------------------------------
 
 	static void show(Rest r, String idParam) throws IOException {
+		show(r, idParam, 200, null);
+	}
+
+	/**
+	 * {@code show.api.rsb} with a status: 201 after {@code create}. {@code spentProject}: the
+	 * project ({@code @project}) where {@code view_time_entries} shows the spent hours, null for
+	 * the issue's, 0 for none.
+	 */
+	static void show(Rest r, String idParam, int status, Long spentProject) throws IOException {
 		long id = id(idParam);
 		IssueDetailService details = new IssueDetailService(r.db(), r.app.settings());
 		Row row = details.visibleIssue(id, r.access); // 404 / 403
@@ -124,6 +133,7 @@ final class RestIssues {
 			throw RestStatus.forbidden();
 		}
 		Context c = new Context(r);
+		c.spentProject = spentProject;
 		boolean reverse = details.commentsInReverseOrder(r.user);
 		String description = r.db().queryOne(PreparedSql.of("select description from issues where id = ?", id), x -> x.getString(1))
 				.orElse(null);
@@ -167,7 +177,7 @@ final class RestIssues {
 					.add("name", st.name()).add("is_closed", st.isClosed())));
 			o.add("allowed_statuses", s);
 		}
-		r.ok(Json.createObjectBuilder().add("issue", o).build());
+		r.write(status, Json.createObjectBuilder().add("issue", o).build());
 	}
 
 	// ---- the issue -------------------------------------------------------------------------
@@ -188,7 +198,13 @@ final class RestIssues {
 			this.masters = new MasterRepository(r.db());
 		}
 
+		/** {@code @project} of the view when it is not the issue's (null: the issue's, 0: none). */
+		Long spentProject;
+
 		boolean viewTimeEntries(long projectId) {
+			if (spentProject != null) {
+				return spentProject != 0 && r.access.allowedTo("view_time_entries", spentProject);
+			}
 			return viewTime.computeIfAbsent(projectId, p -> r.access.allowedTo("view_time_entries", p));
 		}
 
@@ -343,6 +359,11 @@ final class RestIssues {
 			a.add(o);
 		}
 		return a;
+	}
+
+	/** {@code issue_relations/index.api.rsb}'s array: the relations of an issue whose other issue is visible. */
+	static JsonArrayBuilder relations(Rest r, long issueId) {
+		return relations(new Context(r), issueId);
 	}
 
 	static Set<Long> visibleIssues(Rest r, List<Long> ids) {

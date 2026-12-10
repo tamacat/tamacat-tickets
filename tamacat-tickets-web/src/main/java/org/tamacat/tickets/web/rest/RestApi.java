@@ -14,8 +14,10 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.ConflictException;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
+import org.tamacat.tickets.common.ValidationException;
 
 /**
  * The resources of the REST API and their handlers (Redmine's routes with {@code format: json}).
@@ -79,10 +81,60 @@ final class RestApi {
 		get("/projects/" + P + "/wiki/([^/.]+).json", (r, p) -> RestWiki.show(r, p[0], p[1], null));
 
 		get("/attachments/([^/.]+).json", (r, p) -> RestProjectItems.attachment(r, p[0]));
+
+		// ---- writes ----
+		post("/issues.json", (r, p) -> RestIssueWrites.create(r, null));
+		post("/projects/" + P + "/issues.json", (r, p) -> RestIssueWrites.create(r, p[0]));
+		update("/issues/([^/.]+).json", (r, p) -> RestIssueWrites.update(r, p[0]));
+		delete("/issues/([^/.]+).json", (r, p) -> RestIssueWrites.destroy(r, p[0]));
+		post("/issues/([^/.]+)/watchers.json", (r, p) -> RestIssueWrites.addWatcher(r, p[0]));
+		delete("/issues/([^/.]+)/watchers/([^/.]+).json", (r, p) -> RestIssueWrites.removeWatcher(r, p[0], p[1]));
+		get("/issues/([^/.]+)/relations.json", (r, p) -> RestIssueWrites.relations(r, p[0]));
+		post("/issues/([^/.]+)/relations.json", (r, p) -> RestIssueWrites.createRelation(r, p[0]));
+		get("/relations/([^/.]+).json", (r, p) -> RestIssueWrites.relation(r, p[0]));
+		delete("/relations/([^/.]+).json", (r, p) -> RestIssueWrites.destroyRelation(r, p[0]));
+
+		post("/uploads.json", (r, p) -> RestUploads.upload(r));
+		delete("/attachments/([^/.]+).json", (r, p) -> RestUploads.destroy(r, p[0]));
+
+		post("/time_entries.json", (r, p) -> RestTimeEntryWrites.create(r, null, null));
+		post("/projects/" + P + "/time_entries.json", (r, p) -> RestTimeEntryWrites.create(r, p[0], null));
+		post("/issues/([^/.]+)/time_entries.json", (r, p) -> RestTimeEntryWrites.create(r, null, p[0]));
+		update("/time_entries/([^/.]+).json", (r, p) -> RestTimeEntryWrites.update(r, p[0]));
+		delete("/time_entries/([^/.]+).json", (r, p) -> RestTimeEntryWrites.destroy(r, p[0]));
+
+		// resources of Redmine's API that tamacat-tickets does not serve: 404 (not the screens)
+		for (String path : new String[] { "/users.json", "/groups.json", "/groups/([^/.]+).json", "/groups/([^/.]+)/users.json",
+				"/groups/([^/.]+)/users/([^/.]+).json" }) {
+			add("NONE", path, (r, p) -> {
+				throw RestStatus.notFound();
+			});
+		}
+
+		update("/projects/" + P + "/wiki/([^/.]+).json", (r, p) -> RestWikiWrites.update(r, p[0], p[1]));
+		delete("/projects/" + P + "/wiki/([^/.]+).json", (r, p) -> RestWikiWrites.destroy(r, p[0], p[1]));
 	}
 
 	private static void get(String path, Handler h) {
-		ROUTES.add(new Entry("GET", Pattern.compile(path.replace(".json", "\\.json")), h));
+		add("GET", path, h);
+	}
+
+	private static void post(String path, Handler h) {
+		add("POST", path, h);
+	}
+
+	/** {@code resources}' update: PATCH and PUT. */
+	private static void update(String path, Handler h) {
+		add("PATCH", path, h);
+		add("PUT", path, h);
+	}
+
+	private static void delete(String path, Handler h) {
+		add("DELETE", path, h);
+	}
+
+	private static void add(String method, String path, Handler h) {
+		ROUTES.add(new Entry(method, Pattern.compile(path.replace(".json", "\\.json")), h));
 	}
 
 	private RestApi() {
@@ -120,6 +172,15 @@ final class RestApi {
 		} catch (RestStatus s) {
 			res.reset();
 			res.setStatus(s.status);
+			if (s.status == HttpServletResponse.SC_BAD_REQUEST) {
+				// ActionDispatch::Http::Parameters::ParseError: the exceptions app's JSON
+				rest.write(400, jakarta.json.Json.createObjectBuilder().add("status", 400).add("error", "Bad Request").build());
+			}
+		} catch (ValidationException e) {
+			rest.validationErrors(e.fieldErrors());
+		} catch (ConflictException e) {
+			res.reset();
+			res.setStatus(HttpServletResponse.SC_CONFLICT);
 		} catch (NotFoundException e) {
 			res.reset();
 			res.setStatus(HttpServletResponse.SC_NOT_FOUND);

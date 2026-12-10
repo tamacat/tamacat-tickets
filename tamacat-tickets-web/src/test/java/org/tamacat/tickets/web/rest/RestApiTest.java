@@ -51,9 +51,13 @@ class RestApiTest {
 	private AppContext app;
 	private ServletContext sc;
 
+	@org.junit.jupiter.api.io.TempDir
+	java.nio.file.Path files;
+
 	@BeforeEach
 	void setUp() {
-		config = new AppConfig(Map.of("db.url", "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "db.user", "sa"));
+		config = new AppConfig(Map.of("db.url", "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "db.user", "sa",
+				"attachment.local.path", files.toString()));
 		try (PooledDatabase p = DatabaseFactory.create(config, "db", "init")) {
 			new DatabaseInitializer(p.database()).initialize("en", "admin");
 			p.database().update(PreparedSql.of("insert into users (id, login, hashed_password, salt, firstname, lastname, admin, status,"
@@ -68,6 +72,13 @@ class RestApiTest {
 						t[1], java.time.Instant.parse("2026-11-01T00:00:00Z")));
 			}
 			setting(p, "rest_api_enabled", "1");
+			// a project with issues, time tracking and a wiki (for the writes)
+			p.database().update(PreparedSql.of("insert into projects (id, name, identifier, is_public, status, lft, rgt, inherit_members)"
+					+ " values (1, 'P', 'p', ?, 1, 1, 2, ?)", false, false));
+			p.database().update(PreparedSql.of("insert into enabled_modules (project_id, name) values (1, 'issue_tracking'),"
+					+ " (1, 'time_tracking'), (1, 'wiki')"));
+			p.database().update(PreparedSql.of("insert into projects_trackers (project_id, tracker_id) values (1, 1)"));
+			p.database().update(PreparedSql.of("insert into wikis (project_id, start_page, status) values (1, 'Wiki', 1)"));
 		}
 		open();
 	}
@@ -111,6 +122,18 @@ class RestApiTest {
 		return run(req, new Chain());
 	}
 
+	private Response include(String path, String include) throws Exception {
+		return run(new Request("GET", path).header("X-Redmine-API-Key", ADMIN_KEY).param("include", include), new Chain());
+	}
+
+	private Response send(String method, String path, String key, String json) throws Exception {
+		Request req = new Request(method, path).header("X-Redmine-API-Key", key);
+		if (json != null) {
+			req.json(json);
+		}
+		return run(req, new Chain());
+	}
+
 	private static JsonObject json(Response res) {
 		return Json.createReader(new StringReader(res.body())).readObject();
 	}
@@ -131,6 +154,10 @@ class RestApiTest {
 		Response res = run(new Request("POST", "/issue_statuses.json"), chain);
 		assertFalse(chain.called());
 		assertEquals(404, res.status()); // the resource exists, not with this method (no route in Redmine)
+		chain = new Chain();
+		res = run(new Request("POST", "/users.json"), chain);
+		assertFalse(chain.called(), "a resource of Redmine's API that is not served");
+		assertEquals(404, res.status());
 	}
 
 	@Test
@@ -260,5 +287,134 @@ class RestApiTest {
 		}
 		return java.util.Arrays.toString(new Rest(req.build(), new Response().build(), app, app.users().findById(5).orElseThrow())
 				.offsetAndLimit());
+	}
+
+	@Test
+	void issueWrites() throws Exception {
+		Response res = send("POST", "/issues.json", ADMIN_KEY, "{\"issue\": {\"project_id\": \"p\", \"subject\": \"First\","
+				+ " \"description\": \"a\\nb\"}}");
+		assertEquals(201, res.status(), res.body());
+		JsonObject issue = json(res).getJsonObject("issue");
+		long id = issue.getJsonNumber("id").longValue();
+		assertEquals("http://localhost:8080/tickets/issues/" + id, res.header("Location"));
+		assertEquals("First", issue.getString("subject"));
+		assertEquals("a\r\nb", issue.getString("description"));
+		assertFalse(issue.containsKey("spent_hours"), "no @project for /issues.json");
+		res = send("POST", "/projects/p/issues.json", ADMIN_KEY, "{\"issue\": {\"subject\": \"Second\"}}");
+		assertEquals(201, res.status());
+		assertTrue(json(res).getJsonObject("issue").containsKey("spent_hours"));
+
+		res = send("POST", "/issues.json", ADMIN_KEY, "{\"issue\": {\"project_id\": \"p\"}}");
+		assertEquals(422, res.status());
+		assertEquals("[\"Subject cannot be blank\"]", json(res).getJsonArray("errors").toString());
+		res = send("POST", "/issues.json", ADMIN_KEY, "{\"issue\": {\"subject\": \"x\"}}");
+		assertEquals(422, res.status(), "no project: an issue without project, tracker and status");
+		assertEquals(3, json(res).getJsonArray("errors").size());
+		res = send("POST", "/projects/nosuch/issues.json", ADMIN_KEY, "{\"issue\": {\"subject\": \"x\"}}");
+		assertEquals(404, res.status());
+		res = send("POST", "/issues.json", ADMIN_KEY, "{");
+		assertEquals(400, res.status());
+		assertEquals("{\"status\":400,\"error\":\"Bad Request\"}", res.body());
+
+		res = send("PUT", "/issues/" + id + ".json", ADMIN_KEY, "{\"issue\": {\"subject\": \"Changed\", \"notes\": \"why\"}}");
+		assertEquals(204, res.status(), res.body());
+		assertEquals("", res.body());
+		JsonObject shown = json(include("/issues/" + id + ".json", "journals")).getJsonObject("issue");
+		assertEquals("Changed", shown.getString("subject"));
+		assertEquals("why", shown.getJsonArray("journals").getJsonObject(0).getString("notes"));
+		res = send("PUT", "/issues/" + id + ".json", ADMIN_KEY, "{\"issue\": {\"subject\": \"x\", \"lock_version\": 0}}");
+		assertEquals(422, res.status(), "stale: no messages, as Redmine");
+		assertEquals("[]", json(res).getJsonArray("errors").toString());
+
+		res = send("POST", "/issues/" + id + "/relations.json", ADMIN_KEY, "{\"relation\": {\"issue_to_id\": " + (id + 1)
+				+ ", \"relation_type\": \"blocks\"}}");
+		assertEquals(201, res.status(), res.body());
+		long rel = json(res).getJsonObject("relation").getJsonNumber("id").longValue();
+		assertEquals(200, get("/relations/" + rel + ".json", ADMIN_KEY).status());
+		assertEquals(1, json(get("/issues/" + id + "/relations.json", ADMIN_KEY)).getJsonArray("relations").size());
+		assertEquals(204, send("DELETE", "/relations/" + rel + ".json", ADMIN_KEY, null).status());
+
+		assertEquals(204, send("POST", "/issues/" + id + "/watchers.json", ADMIN_KEY, "{\"user_id\": 1}").status());
+		assertEquals(1, json(include("/issues/" + id + ".json", "watchers")).getJsonObject("issue").getJsonArray("watchers")
+				.size());
+		assertEquals(204, send("DELETE", "/issues/" + id + "/watchers/1.json", ADMIN_KEY, null).status());
+		assertEquals(404, send("DELETE", "/issues/" + id + "/watchers/999.json", ADMIN_KEY, null).status());
+
+		assertEquals(204, send("DELETE", "/issues/" + id + ".json", ADMIN_KEY, null).status());
+		assertEquals(404, get("/issues/" + id + ".json", ADMIN_KEY).status());
+	}
+
+	@Test
+	void validationMessagesAreInTheUsersLanguage() throws Exception {
+		// taro (ja) is a member with the default "Manager" role
+		try (PooledDatabase p = DatabaseFactory.create(config, "db", "member")) {
+			p.database().update(PreparedSql.of("insert into members (id, user_id, project_id, created_on, mail_notification)"
+					+ " values (1, 5, 1, ?, ?)", java.time.Instant.parse("2026-11-01T00:00:00Z"), false));
+			p.database().update(PreparedSql.of("insert into member_roles (member_id, role_id) values (1, 3)"));
+		}
+		Response res = send("POST", "/projects/p/issues.json", TARO_KEY, "{\"issue\": {\"subject\": \"\"}}");
+		assertEquals(422, res.status(), res.body());
+		assertEquals("[\"題名を入力してください\"]", json(res).getJsonArray("errors").toString());
+	}
+
+	@Test
+	void uploadsAndTimeEntries() throws Exception {
+		Response res = run(new Request("POST", "/uploads.json").param("filename", "a.txt").header("X-Redmine-API-Key", ADMIN_KEY)
+				.body("text/plain", "hello".getBytes(StandardCharsets.UTF_8)), new Chain());
+		assertEquals(406, res.status());
+		res = run(new Request("POST", "/uploads.json").param("filename", "a.txt").header("X-Redmine-API-Key", ADMIN_KEY)
+				.body("application/octet-stream", "hello".getBytes(StandardCharsets.UTF_8)), new Chain());
+		assertEquals(201, res.status(), res.body());
+		String token = json(res).getJsonObject("upload").getString("token");
+		res = send("POST", "/issues.json", ADMIN_KEY, "{\"issue\": {\"project_id\": 1, \"subject\": \"With file\", \"uploads\":"
+				+ " [{\"token\": \"" + token + "\", \"filename\": \"a.txt\", \"content_type\": \"text/plain\"}]}}");
+		assertEquals(201, res.status(), res.body());
+		long issueId = json(res).getJsonObject("issue").getJsonNumber("id").longValue();
+		JsonObject attachment = json(include("/issues/" + issueId + ".json", "attachments")).getJsonObject("issue")
+				.getJsonArray("attachments").getJsonObject(0);
+		assertEquals("a.txt", attachment.getString("filename"));
+		assertEquals(5, attachment.getInt("filesize"));
+		assertEquals(204, send("DELETE", "/attachments/" + attachment.getInt("id") + ".json", ADMIN_KEY, null).status());
+
+		long activity = app.db().queryOne(PreparedSql.of("select min(id) from enumerations where type = 'TimeEntryActivity'"),
+				x -> x.getLong(1)).orElseThrow();
+		res = send("POST", "/issues/" + issueId + "/time_entries.json", ADMIN_KEY, "{\"time_entry\": {\"hours\": \"1:30\","
+				+ " \"activity_id\": " + activity + ", \"spent_on\": \"2026-12-01\"}}");
+		assertEquals(201, res.status(), res.body());
+		JsonObject entry = json(res).getJsonObject("time_entry");
+		long entryId = entry.getJsonNumber("id").longValue();
+		assertEquals("http://localhost:8080/tickets/time_entries/" + entryId, res.header("Location"));
+		assertEquals(1.5, entry.getJsonNumber("hours").doubleValue());
+		assertEquals(issueId, entry.getJsonObject("issue").getJsonNumber("id").longValue());
+		res = send("POST", "/time_entries.json", ADMIN_KEY, "{\"time_entry\": {\"project_id\": 1, \"activity_id\": " + activity + "}}");
+		assertEquals(422, res.status());
+		assertEquals("[\"Hours cannot be blank\"]", json(res).getJsonArray("errors").toString());
+		assertEquals(204, send("PUT", "/time_entries/" + entryId + ".json", ADMIN_KEY, "{\"time_entry\": {\"hours\": 2}}").status());
+		assertEquals(2.0, json(get("/time_entries/" + entryId + ".json", ADMIN_KEY)).getJsonObject("time_entry").getJsonNumber("hours")
+				.doubleValue());
+		assertEquals(204, send("DELETE", "/time_entries/" + entryId + ".json", ADMIN_KEY, null).status());
+		assertEquals(404, get("/time_entries/" + entryId + ".json", ADMIN_KEY).status());
+	}
+
+	@Test
+	void wikiWrites() throws Exception {
+		Response res = send("PUT", "/projects/p/wiki/Start.json", ADMIN_KEY, "{\"wiki_page\": {\"text\": \"h1. Start\","
+				+ " \"comments\": \"new\"}}");
+		assertEquals(201, res.status(), res.body());
+		assertEquals("/tickets/projects/p/wiki/Start", res.header("Location"), "a path, as Redmine");
+		assertEquals(1, json(res).getJsonObject("wiki_page").getInt("version"));
+		res = send("PUT", "/projects/p/wiki/Start.json", ADMIN_KEY, "{\"wiki_page\": {\"text\": \"changed\", \"version\": 1}}");
+		assertEquals(204, res.status(), res.body());
+		res = send("PUT", "/projects/p/wiki/Start.json", ADMIN_KEY, "{\"wiki_page\": {\"text\": \"stale\", \"version\": 1}}");
+		assertEquals(409, res.status());
+		res = send("PUT", "/projects/p/wiki/Child.json", ADMIN_KEY, "{\"wiki_page\": {\"text\": \"c\", \"parent_title\": \"Start\"}}");
+		assertEquals(201, res.status(), res.body());
+		assertEquals("Start", json(res).getJsonObject("wiki_page").getJsonObject("parent").getString("title"));
+		res = send("PUT", "/projects/p/wiki/Orphan.json", ADMIN_KEY, "{\"wiki_page\": {\"text\": \"o\", \"parent_title\": \"None\"}}");
+		assertEquals(422, res.status());
+		assertEquals(204, send("DELETE", "/projects/p/wiki/Start.json", ADMIN_KEY, null).status());
+		assertFalse(json(get("/projects/p/wiki/Child.json", ADMIN_KEY)).getJsonObject("wiki_page").containsKey("parent"),
+				"the pages below become root pages");
+		assertEquals(404, send("DELETE", "/projects/p/wiki/Start.json", ADMIN_KEY, null).status());
 	}
 }

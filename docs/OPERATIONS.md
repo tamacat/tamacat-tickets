@@ -55,7 +55,7 @@ TTKT_DB_URL=jdbc:mysql://db:3306/redmine TTKT_DB_USER=redmine TTKT_DB_PASSWORD_F
 | Redmine | tamacat-tickets | 注意 |
 |---|---|---|
 | `config/database.yml` | `TTKT_DB_URL` / `TTKT_DB_USER` / `TTKT_DB_PASSWORD(_FILE)` | 同じ DB・同じユーザー。tamacat-tickets は `ttkt_*` テーブルを作るため、そのユーザーに `CREATE` の権限が要る（なければ `TTKT_EXTENSIONS_ENABLED=false`） |
-| `files/`（`attachments_storage_path`） | `TTKT_ATTACHMENT_LOCAL_PATH` | **同じディレクトリ**を指す（コンテナなら同じボリューム）。両方のプロセスのユーザーが読み書きできるようにする（DESIGN.md 7） |
+| `files/`（`attachments_storage_path`） | `TTKT_ATTACHMENT_LOCAL_PATH` | **同じディレクトリ**を指す（コンテナなら同じボリューム）。両方のプロセスのユーザーが読み書きできるようにする（DESIGN.md 7）。月ごとのフォルダー（`2026/12`）は最初に保存した側が作るので、実行ユーザーをそろえるか（コンテナの tamacat-tickets は UID 65532）、共有のグループで書けるようにする。そうしないと、月の初めに片方の保存が失敗する（Redmine は 500） |
 | `configuration.yml` の `database_cipher_key` | `TTKT_DATABASE_CIPHER_KEY(_FILE)` | Redmine で設定しているなら**必ず同じ値**。違うと 2 段階認証のユーザーがサインインできず、tamacat-tickets で設定した鍵を Redmine が読めない |
 | `configuration.yml` の `email_delivery` | `TTKT_MAIL_DELIVERY` / `TTKT_MAIL_SMTP_*` | README.md「設定」、DESIGN.md 5.21 |
 | 管理画面の設定（`settings` テーブル） | そのまま使う | ホスト名・プロトコル（メールのリンク）、`mail_from`、通知の対象など |

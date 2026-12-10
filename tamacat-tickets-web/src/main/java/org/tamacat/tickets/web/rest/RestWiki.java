@@ -66,6 +66,11 @@ final class RestWiki {
 
 	/** A page (or one of its versions, with {@code view_wiki_edits}); a missing page is 404. */
 	static void show(Rest r, String key, String title, String version) throws IOException {
+		show(r, key, title, version, 200);
+	}
+
+	/** {@code show.api.rsb}: 201 after {@code update} created the page. */
+	static void show(Rest r, String key, String title, String version, int status) throws IOException {
 		Project p = project(r, key);
 		WikiService service = new WikiService(r.db());
 		Wiki w = wiki(r, p, service);
@@ -103,6 +108,6 @@ final class RestWiki {
 		if (r.include("attachments")) {
 			o.add("attachments", r.attachmentArray(r.attachments("WikiPage", page.id())));
 		}
-		r.ok(Json.createObjectBuilder().add("wiki_page", o).build());
+		r.write(status, Json.createObjectBuilder().add("wiki_page", o).build());
 	}
 }
