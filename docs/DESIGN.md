@@ -73,7 +73,7 @@ tamacat-monitor の構成を踏襲する。
 | ロギング | tamacat-logging 1.0 | 標準出力、text / ECS JSON |
 | 暗号・ハッシュ | JDK 標準 | SHA-1/SHA-256、AES-CBC/GCM、HMAC、PBKDF2 |
 | Markdown | commonmark-java（候補、ISSUES.md Q-04） | 依存なしの小さなライブラリ。出力は自前の許可リストでサニタイズ |
-| S3 互換ストレージ | JDK `HttpClient` + 自前の SigV4 署名 | AWS SDK は使わない（依存が大きい） |
+| S3 互換ストレージ | `HttpURLConnection` + 自前の SigV4 署名 | AWS SDK は使わない（依存が大きい）。tamacat-httpd 1.7 の実行イメージ（jlink）に `java.net.http` がないため JDK の `HttpClient` も使わない |
 | メール送信 | Jakarta Mail（Angus Mail）を検討（Phase 3） | ISSUES.md Q-06 |
 
 **使わないもの**: Spring、ORM（JPA / Hibernate）、Flyway / Liquibase、Logback / Log4j、AWS SDK、YAML ライブラリ（必要な形式だけ自前実装。2.3）。
@@ -310,12 +310,19 @@ public interface AttachmentStorage {
     InputStream open(String diskDirectory, String diskFilename) throws IOException;
     void delete(String diskDirectory, String diskFilename) throws IOException;
     boolean exists(String diskDirectory, String diskFilename);
-    default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String downloadName, Duration ttl) { return Optional.empty(); }
+    default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String contentType, String contentDisposition) { return Optional.empty(); }
 }
 ```
 - 実装は `java.util.ServiceLoader` で読み込み、設定 `TTKT_ATTACHMENT_STORAGE=local|s3` で選ぶ。新しいストレージは JAR を追加するだけで増やせる。
 - **local**：Redmine と同じ配置。`disk_directory` = 作成日時の `YYYY/MM`、`disk_filename` = `yyMMddHHmmss_` + 名前（`[A-Za-z0-9_.-]` だけで 50 文字以内なら元の名前、そうでなければ名前の MD5 16 進 + 拡張子）。同名があれば時刻を進めて再試行（`O_EXCL` 相当の `CREATE_NEW`）。`digest` は SHA-256。同じ `disk_filename` を参照する別の行が残っていれば実体を消さない。
-- **s3**：オブジェクトキーは `<prefix>/<disk_directory>/<disk_filename>`。キーの組み立てを local と同じにしておくことで、ローカル → S3 の移行（ファイルのコピーだけ）と S3 → ローカルへの戻しができる。エンドポイント・リージョン・パス形式（MinIO 等）・バケット・認証情報（環境変数またはファイル。IAM ロールは Phase 4）を設定する。ダウンロードはアプリ経由のストリーミングを既定とし、署名付き URL へのリダイレクトは設定で選べる（権限確認は必ずアプリで行う）。
+- **s3**：オブジェクトキーは `<prefix>/<disk_directory>/<disk_filename>`。キーの組み立てを local と同じにしておくことで、ローカル → S3 の移行（ファイルのコピーだけ）と S3 → ローカルへの戻しができる。エンドポイント・リージョン・パス形式（MinIO 等）・バケット・認証情報（環境変数またはファイル。IAM ロール・インスタンスプロファイルには対応しない）を設定する。ダウンロードはアプリ経由のストリーミングを既定とし、署名付き URL へのリダイレクトは設定で選べる（権限確認は必ずアプリで行う）。
+- **T-402 で実装した範囲（s3）**：別モジュール `tamacat-tickets-storage-s3`（新しい実行時依存なし。WAR に同梱し、`TTKT_ATTACHMENT_STORAGE=s3` のときだけ使う）。
+  - 設定：`TTKT_ATTACHMENT_S3_BUCKET`（必須）、`_PREFIX`（既定なし）、`_REGION`（`us-east-1`）、`_ENDPOINT`（`https://s3.<region>.amazonaws.com`）、`_PATH_STYLE`（false。MinIO などは true）、`_ACCESS_KEY_ID`、`_SECRET_ACCESS_KEY`（`_FILE` 可）、`_SESSION_TOKEN`（`_FILE` 可）。認証情報がなければ `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`。`_TIMEOUT`（60 秒）。
+  - 保存：一時ファイルに書きながら SHA-256 とサイズを求め、名前は local と同じ規則。HEAD で空きを確かめ、`If-None-Match: *` 付きの PUT（412 / 409 は使用中）。使用中なら時刻を進めて再試行する。本文の SHA-256 を `x-amz-content-sha256` に入れて署名するので、転送中の破損はサーバーが拒む。
+  - 書き込みの確認（管理画面の情報）は小さなオブジェクト `<prefix>/.ttkt-probe/…` の PUT と DELETE。
+  - ダウンロード：既定はアプリ経由のストリーミング。`_PRESIGNED_DOWNLOAD=true` で、権限と存在を確かめた後に署名付き URL（`_PRESIGNED_TTL` 秒、既定 300。`_PRESIGNED_ENDPOINT` でブラウザーから届くアドレスに変えられる）へ 302 で送る（`Cache-Control: no-store`）。`response-content-type` / `response-content-disposition` を署名に含めるので、型（PDF は常に `application/pdf`、T-309）と名前はアプリで送る場合と同じ。サムネイルは常にアプリから送る。
+  - 移行ツール `S3Copy`：`to-s3 <files>`（ローカル → S3）、`to-local <files>`（S3 → ローカル）、`create-bucket`、`--dry-run`。同じ名前で同じサイズのものは飛ばすので何度でも流せる（OPERATIONS.md 7）。
+  - 検証：MinIO のイメージは取得できなくなっていたため（docker.io / quay.io とも拒否）、RustFS・VersityGW・SeaweedFS の 3 つで `S3ServerTest`（`TTKT_TEST_S3_ENDPOINT` を設定したときだけ動く）を通した。誤った秘密鍵はどれも `SignatureDoesNotMatch` で拒まれる。署名は AWS の文書の例（GET / PUT / 一覧 / 署名付き URL）と一致する（`SigV4Test`）。
 - アップロード：Redmine と同じく「先にアップロードしてトークンを受け取り、チケット保存時に関連付ける」2 段階（`attachments.container_id` が NULL の仮登録）。期限切れの仮登録は定期的に消す。
 - 上限：`Setting.attachment_max_size`（KB）、`attachment_extensions_allowed` / `denied`。
 - サムネイル（画像）：JDK の `ImageIO` で生成し、ローカルの作業ディレクトリにキャッシュ（Phase 2）。

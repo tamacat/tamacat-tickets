@@ -25,10 +25,11 @@
     <connection>scm:git:https://github.com/tamacat/tamacat-tickets.git</connection>
   </scm>
 
-  <!-- Further modules (format, storage, storage-s3, ui, web, compat-test) are added as the roadmap reaches them. -->
+  <!-- Further modules are added as the roadmap reaches them. -->
   <modules>
     <module>tamacat-tickets-dao</module>
     <module>tamacat-tickets-core</module>
+    <module>tamacat-tickets-storage-s3</module>
     <module>tamacat-tickets-ui</module>
     <module>tamacat-tickets-web</module>
     <module>tamacat-tickets-compat-test</module>
@@ -80,6 +81,11 @@
       <dependency>
         <groupId>org.tamacat.tickets</groupId>
         <artifactId>tamacat-tickets-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.tamacat.tickets</groupId>
+        <artifactId>tamacat-tickets-storage-s3</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

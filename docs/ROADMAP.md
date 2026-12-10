@@ -110,7 +110,7 @@
 | # | タスク | 備考 |
 |---|---|---|
 | T-401 | Redmine 互換 REST API（JSON）：issues、projects、users/current、time_entries、wiki、uploads、attachments、マスタ類、memberships、versions | DESIGN.md 5.9、C-12。✅（2026-12-10） |
-| T-402 | S3 互換ストレージ（`tamacat-tickets-storage-s3`、SigV4 自前、MinIO で検証）、local → S3 の移行ツール | DESIGN.md 5.6 |
+| T-402 ✅ | S3 互換ストレージ（`tamacat-tickets-storage-s3`、SigV4 自前。MinIO のイメージが取得できないため RustFS・VersityGW・SeaweedFS で検証）、local ⇔ S3 の移行ツール `S3Copy` | DESIGN.md 5.6、OPERATIONS.md 7 |
 | T-403 | パスキー（パスキーだけのサインイン、2 段階目） | tamacat-monitor `security.webauthn` を流用 |
 | T-404 | LDAP 認証（`auth_sources`、JNDI） | |
 | T-405 | Atom フィード（`feeds` トークン） | |

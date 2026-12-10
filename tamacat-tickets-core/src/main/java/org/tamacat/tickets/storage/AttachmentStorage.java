@@ -7,7 +7,6 @@ package org.tamacat.tickets.storage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -43,8 +42,12 @@ public interface AttachmentStorage {
 		return new Status(id(), true, null);
 	}
 
-	/** A URL the client may download from directly, when the storage offers one. */
-	default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String downloadName, Duration ttl) {
+	/**
+	 * A URL the client may download from directly, when the storage offers one (and is set up to):
+	 * the answer has {@code contentType} and {@code contentDisposition}. The application checks the
+	 * permissions first; the URL is valid for a short time.
+	 */
+	default Optional<URI> presignedDownload(String diskDirectory, String diskFilename, String contentType, String contentDisposition) {
 		return Optional.empty();
 	}
 }

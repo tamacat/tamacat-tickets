@@ -63,8 +63,8 @@ public final class LocalAttachmentStorage implements AttachmentStorage {
 		return "local";
 	}
 
-	/** The part of the disk file name after the time stamp. */
-	static String asciiName(String filename) {
+	/** The part of the disk file name after the time stamp (also the object keys of other storages). */
+	public static String asciiName(String filename) {
 		if (ASCII.matcher(filename).matches() && filename.length() <= MAX_NAME) {
 			return filename;
 		}
@@ -104,7 +104,7 @@ public final class LocalAttachmentStorage implements AttachmentStorage {
 	}
 
 	/** Ruby's {@code String#succ} for digits ("261128235959" to "261128235960"). */
-	static String succ(String digits) {
+	public static String succ(String digits) {
 		String next = new BigInteger(digits).add(BigInteger.ONE).toString();
 		return next.length() < digits.length() ? "0".repeat(digits.length() - next.length()) + next : next;
 	}

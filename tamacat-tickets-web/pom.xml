@@ -19,6 +19,11 @@
       <groupId>org.tamacat.tickets</groupId>
       <artifactId>tamacat-tickets-core</artifactId>
     </dependency>
+    <!-- TTKT_ATTACHMENT_STORAGE=s3 (ServiceLoader) -->
+    <dependency>
+      <groupId>org.tamacat.tickets</groupId>
+      <artifactId>tamacat-tickets-storage-s3</artifactId>
+    </dependency>
     <!-- build order only: tamacat-tickets-ui builds dist/ before the WAR is packaged -->
     <dependency>
       <groupId>org.tamacat.tickets</groupId>

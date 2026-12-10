@@ -55,6 +55,16 @@ public class AttachmentServlet extends HttpServlet {
 		}
 		AttachmentService.Download d;
 		try {
+			if (download) {
+				// the s3 storage may send the file itself: a presigned URL, after the same checks
+				java.util.Optional<java.net.URI> location = app.attachments().downloadLocation(id, WebSession.currentUser(req),
+						AttachmentServlet::disposition);
+				if (location.isPresent()) {
+					res.setHeader("Cache-Control", "no-store");
+					res.sendRedirect(location.get().toString());
+					return;
+				}
+			}
 			d = app.attachments().download(id, WebSession.currentUser(req));
 		} catch (NotFoundException e) {
 			res.sendError(HttpServletResponse.SC_NOT_FOUND);

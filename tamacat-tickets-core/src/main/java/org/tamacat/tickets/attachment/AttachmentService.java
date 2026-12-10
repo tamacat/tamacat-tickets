@@ -234,6 +234,17 @@ public final class AttachmentService {
 
 	/** {@code GET /attachments/download/{id}}: 404 when missing or the file is gone, 403 when not visible. */
 	public Download download(long id, UserAccount user) {
+		Attachment a = downloadable(id, user);
+		try {
+			return new Download(a, downloadType(a.filename(), a.contentType()), inline(a.filename()),
+					storage.open(a.diskDirectory(), a.diskFilename()));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** The checks of {@link #download}: 404 when missing or the file is gone, 403 when not visible. */
+	private Attachment downloadable(long id, UserAccount user) {
 		Attachment a = find(id).orElseThrow(() -> new NotFoundException("attachment " + id));
 		AccessControl access = user == null ? AccessControl.anonymous(db) : AccessControl.forUser(db, user);
 		if (!visible(a, access, user)) {
@@ -243,12 +254,18 @@ public final class AttachmentService {
 			LOG.error("Cannot send attachment {}: {}/{} does not exist", id, a.diskDirectory(), a.diskFilename());
 			throw new NotFoundException("file of attachment " + id);
 		}
-		try {
-			return new Download(a, downloadType(a.filename(), a.contentType()), inline(a.filename()),
-					storage.open(a.diskDirectory(), a.diskFilename()));
-		} catch (IOException e) {
-			throw new UncheckedIOException(e);
-		}
+		return a;
+	}
+
+	/**
+	 * When the storage sends downloads itself (the s3 storage's presigned URLs): where to redirect,
+	 * after the checks of {@link #download}. {@code disposition} builds the Content-Disposition from
+	 * "inline" / "attachment" and the file name. Empty: send the file with {@link #download}.
+	 */
+	public Optional<java.net.URI> downloadLocation(long id, UserAccount user, java.util.function.BiFunction<String, String, String> disposition) {
+		Attachment a = downloadable(id, user);
+		return storage.presignedDownload(a.diskDirectory(), a.diskFilename(), downloadType(a.filename(), a.contentType()),
+				disposition.apply(inline(a.filename()) ? "inline" : "attachment", a.filename()));
 	}
 
 	/** AttachmentsController#disposition: a PDF (by the file name, Attachment#is_pdf?) is shown inline. */

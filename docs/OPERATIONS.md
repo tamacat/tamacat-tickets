@@ -169,3 +169,31 @@ DB や添付ファイルが壊れた場合だけ、2.4 のバックアップか�
 - 拡張テーブル V001〜V003 が適用された DB で、Redmine 7.0.3 のマイグレーションは未実行なし（`needs_migration? = false`）。
 - 既存の添付 4 件を、Redmine の `files/` と同じボリュームから tamacat-tickets で取り出せる。
 - 互換テスト（`tamacat-tickets-compat-test`）で、チケット・注記・添付・Wiki・作業時間・クエリ・一括操作・プロジェクト・管理・メール・アカウント・2 段階認証の操作が Redmine 7.0.3 と同じ行を変えること。
+
+## 7. 添付を S3 互換ストレージに移す（T-402）
+
+S3 に移すと Redmine からは添付が見えなくなる（DESIGN.md 2.4）。Redmine と共存させている間は移さない。
+
+### 7.1 移す
+
+1. バケットを用意する（既存のものか、`S3Copy create-bucket`）。権限は対象のプレフィックスへの `GetObject` / `PutObject` / `DeleteObject` と、バケットの `ListBucket`。
+2. 設定（`TTKT_ATTACHMENT_S3_*`、DESIGN.md 5.6）を環境変数に入れ、アプリを止めずに一度コピーする：
+
+   ```sh
+   mvn -o -q exec:java -pl tamacat-tickets-storage-s3 -Dexec.args="to-s3 /path/to/files --dry-run"
+   mvn -o -q exec:java -pl tamacat-tickets-storage-s3 -Dexec.args="to-s3 /path/to/files"
+   ```
+
+   JAR から動かす場合は `java -cp tamacat-tickets-storage-s3.jar:tamacat-tickets-core.jar:<core の依存> org.tamacat.tickets.storage.s3.S3Copy to-s3 /path/to/files`。
+3. アプリを止め、もう一度 `to-s3` を流す（増えた分だけコピーされる。最後の行が `0 failed` であること）。
+4. `TTKT_ATTACHMENT_STORAGE=s3` にして起動する。管理画面の情報で保存先が `s3://…` で書き込み可になっていること、既存の添付を開けることを確かめる。
+
+ローカルの `files/` は戻すときのために残しておく。
+
+### 7.2 戻す
+
+アプリを止め、`to-local /path/to/files` で S3 にしかないもの（移した後に追加された添付）をローカルに戻してから、`TTKT_ATTACHMENT_STORAGE=local` で起動する。コンテナの UID（65532）で書けるよう、戻したファイルの所有者をそろえる（3 章）。S3 で削除した添付はローカルに残るが、DB に行がないので表示されない。
+
+### 7.3 確かめたこと（2026-12-10）
+
+RustFS で：開発環境の添付 4 件を `to-s3` でコピー（2 回目は 4 件とも飛ばす）、`TTKT_ATTACHMENT_STORAGE=s3` の 2 台目から既存の添付のダウンロード、REST API での画像のアップロード・添付・ダウンロード（同じ内容）・サムネイル・削除（オブジェクトも消える）、署名付き URL へのリダイレクト（日本語名の Content-Disposition を含む）と未ログインのときのログイン画面へのリダイレクト、`to-local --dry-run`。
