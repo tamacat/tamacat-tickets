@@ -120,6 +120,22 @@ public class AdminApi extends ApiServlet {
 		ApiSupport.ok(res, Json.createObjectBuilder().add("ok", true).build());
 	}
 
+	/** LDAP off (the default, T-404): the auth sources do not exist for the API (no directory is contacted). */
+	private void ldapGuard(HttpServletRequest req, String[] seg) {
+		if (seg.length > 0 && seg[0].equals("auth_sources") && !app().ldapEnabled()) {
+			throw notFound(req);
+		}
+	}
+
+	/** The user's attributes; with LDAP off, the authentication mode is not changed. */
+	private Map<String, Object> userParams(JsonObject body) {
+		Map<String, Object> user = params(body, "user");
+		if (!app().ldapEnabled()) {
+			user.remove("auth_source_id");
+		}
+		return user;
+	}
+
 	private org.tamacat.tickets.admin.AuthSourceAdmin authSourceAdmin() {
 		return new org.tamacat.tickets.admin.AuthSourceAdmin(app().db(), app().authSources());
 	}
@@ -250,6 +266,7 @@ public class AdminApi extends ApiServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		admin(req);
 		String[] seg = segments(req);
+		ldapGuard(req, seg);
 		if (seg.length == 0) {
 			ApiSupport.ok(res, Json.createObjectBuilder().add("sudo", WebSession.sudoActive(req, app().clock().instant())).build());
 			return;
@@ -520,7 +537,7 @@ public class AdminApi extends ApiServlet {
 			m.put("passwordMinLength", app().settings().passwordMinLength());
 			m.put("twofaEnabled", app().twofa().enabled());
 			// the LDAP sources a user may sign in with (T-404)
-			m.put("authSources", app().authSources().list().stream().map(a -> Map.of("id", a.id(), "name", a.name())).toList());
+			m.put("authSources", !app().ldapEnabled() ? List.of() : app().authSources().list().stream().map(a -> Map.of("id", a.id(), "name", a.name())).toList());
 			m.put("passkeysEnabled", app().passkeys().enabled());
 		} else {
 			throw notFound(req);
@@ -550,6 +567,7 @@ public class AdminApi extends ApiServlet {
 	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
+		ldapGuard(req, seg);
 		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);
@@ -621,7 +639,7 @@ public class AdminApi extends ApiServlet {
 		}
 		case "users/1" -> {
 			if (sudo(req, res, user, body)) {
-				created(res, users().create(params(body, "user"), params(body, "pref")));
+				created(res, users().create(userParams(body), params(body, "pref")));
 			}
 		}
 		case "groups/1" -> {
@@ -684,6 +702,7 @@ public class AdminApi extends ApiServlet {
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
+		ldapGuard(req, seg);
 		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);
@@ -744,7 +763,7 @@ public class AdminApi extends ApiServlet {
 			if (!sudo(req, res, user, body)) {
 				return;
 			}
-			users().update(id(seg[1]), params(body, "user"), params(body, "pref"));
+			users().update(id(seg[1]), userParams(body), params(body, "pref"));
 		}
 		case "users/3" -> {
 			if (!seg[2].equals("status")) {
@@ -791,6 +810,7 @@ public class AdminApi extends ApiServlet {
 	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		UserAccount user = admin(req);
 		String[] seg = segments(req);
+		ldapGuard(req, seg);
 		JsonObject body = ApiSupport.readOptionalObject(req);
 		if (seg.length == 0) {
 			throw notFound(req);

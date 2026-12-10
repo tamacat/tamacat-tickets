@@ -87,10 +87,13 @@ public final class AppContext implements AutoCloseable {
 		this.passkeys = new org.tamacat.tickets.user.PasskeyService(
 				redmine.extensions() == RedmineDatabase.Extensions.READY ? redmine.database() : null, webAuthn(config), users, lockout,
 				LoginPolicy.fromConfig(config), clock);
-		// LDAP (T-404): the account passwords are ciphered with Redmine's database_cipher_key, as the two-factor keys
+		// LDAP (T-404), off unless ldap.enabled (TTKT_LDAP_ENABLED=true): no directory is contacted, the administration
+		// of auth sources answers 404 and users of an auth source cannot sign in. The account passwords are ciphered
+		// with Redmine's database_cipher_key, as the two-factor keys
 		this.authSources = new org.tamacat.tickets.authsource.AuthSourceRepository(redmine.database(),
 				config.secret("database.cipher-key").orElse(null));
-		this.ldap = new org.tamacat.tickets.authsource.LdapAuthentication(authSources, redmine.writable() ? a -> {
+		this.ldap = !config.getBoolean("ldap.enabled", false) ? null
+				: new org.tamacat.tickets.authsource.LdapAuthentication(authSources, redmine.writable() ? a -> {
 			java.util.Map<String, Object> attrs = new java.util.HashMap<>();
 			attrs.put("firstname", a.firstname());
 			attrs.put("lastname", a.lastname());
@@ -98,6 +101,9 @@ public final class AppContext implements AutoCloseable {
 			return new org.tamacat.tickets.admin.UserAdmin(redmine.database(), settings, clock).createFromAuthSource(a.login(),
 					a.authSourceId(), attrs, new java.util.LinkedHashMap<>(), null);
 		} : null);
+		if (ldap != null) {
+			org.slf4j.LoggerFactory.getLogger(AppContext.class).info("LDAP authentication: enabled");
+		}
 		this.login = new LoginService(users, lockout, LoginPolicy.fromConfig(config), clock, redmine.writable(), twofa, ldap);
 		this.passwords = new PasswordService(redmine, users, settings, clock).withLdap(ldap);
 		this.version = Objects.requireNonNull(version, "version");
@@ -169,8 +175,13 @@ public final class AppContext implements AutoCloseable {
 		return authSources;
 	}
 
+	/** null when LDAP is off (the default). */
 	public org.tamacat.tickets.authsource.LdapAuthentication ldap() {
 		return ldap;
+	}
+
+	public boolean ldapEnabled() {
+		return ldap != null;
 	}
 
 	/** Passkeys (T-403). */

@@ -77,6 +77,10 @@ public class PageServlet extends HttpServlet {
 			account(req, res, info);
 			return;
 		}
+		if (path.equals("/auth_sources") && !AppContext.of(getServletContext()).ldapEnabled()) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND); // LDAP off (the default, T-404)
+			return;
+		}
 		if (ADMIN_PATHS.contains(path)) {
 			UserAccount u = WebSession.currentUser(req);
 			if (u == null || !u.admin()) {
@@ -332,7 +336,7 @@ public class PageServlet extends HttpServlet {
 			case "/register" -> {
 				// an LDAP user completing the on-the-fly registration may register even when self-registration is off (T-404)
 				if (app.registration().mode() == org.tamacat.tickets.user.RegistrationService.Mode.DISABLED
-						&& WebSession.authSourceRegistration(req) == null) {
+						&& !(app.ldapEnabled() && WebSession.authSourceRegistration(req) != null)) {
 					res.sendRedirect(home);
 					return;
 				}
@@ -375,6 +379,7 @@ public class PageServlet extends HttpServlet {
 				.add("locale", locale)
 				.add("version", app.version())
 				.add("readOnly", !app.redmine().writable())
+				.add("ldap", app.ldapEnabled()) // T-404: off by default
 				.add("messages", msg);
 		WebSession.Flash flash = WebSession.takeFlash(req);
 		if (flash != null) {

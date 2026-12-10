@@ -139,7 +139,7 @@ public class AccountApi extends ApiServlet {
 
 	private void registerForm(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		RegistrationService registration = app().registration();
-		WebSession.AuthSourceRegistration ldap = WebSession.authSourceRegistration(req);
+		WebSession.AuthSourceRegistration ldap = app().ldapEnabled() ? WebSession.authSourceRegistration(req) : null;
 		if (registration.mode() == RegistrationService.Mode.DISABLED && ldap == null) {
 			throw new ForbiddenException();
 		}
@@ -184,7 +184,7 @@ public class AccountApi extends ApiServlet {
 		JsonObject body = ApiSupport.readObject(req);
 		Map<String, Object> user = body.get("user") instanceof JsonObject o ? IssuesApi.params(o) : new java.util.LinkedHashMap<>();
 		Map<String, Object> pref = body.get("pref") instanceof JsonObject o ? IssuesApi.params(o) : new java.util.LinkedHashMap<>();
-		WebSession.AuthSourceRegistration ldap = WebSession.authSourceRegistration(req);
+		WebSession.AuthSourceRegistration ldap = app().ldapEnabled() ? WebSession.authSourceRegistration(req) : null;
 		if (ldap != null) {
 			// AccountController#register with session[:auth_source_registration]: active, signed in (T-404)
 			long id = app().registration().registerFromAuthSource(ldap.authSourceId(), ldap.login(), user, pref);

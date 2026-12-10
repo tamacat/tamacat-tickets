@@ -130,8 +130,9 @@ public final class LoginService {
 		if (user.authSourceId() != null) {
 			// LDAP (T-404): the source checks the password; a source that cannot be reached is a failure
 			if (ldap == null) {
-				LOG.warn("Failed login for '{}' from {}: external authentication source is not available", l, clientIp);
-				return new Result.Failure("error.login.authSourceNotSupported");
+				// LDAP off (the default): the same answer as a wrong password, whatever the password (the user is not told apart)
+				RedminePassword.hash(DUMMY_SALT, p);
+				return fail(user.id(), l, clientIp, now, "LDAP authentication is off", "error.login.invalid");
 			}
 			if (!created && !ldap.check(user, p)) {
 				return fail(user.id(), l, clientIp, now, "wrong password (LDAP)", "error.login.invalid");

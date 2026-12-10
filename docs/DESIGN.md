@@ -344,7 +344,7 @@ public interface AttachmentStorage {
 | パスワード再設定 | `tokens.action = 'recovery'`（メール送信が必要なので Phase 3） |
 | セッション | **サーバーに状態を持たない署名付きトークン**（T-407、tamacat-monitor と同じ方式）。どのノードでも同じトークンを検証できるので、ロードバランサーはスティッキーセッションなしの単純な振り分けでよい（全ノードで `TTKT_SESSION_SECRET` と DB を共有する）。Cookie は HttpOnly / Secure / SameSite=Lax（メール中のリンクから開けるよう Lax）。サインインのたびに新しいトークンと CSRF トークン（固定化対策）。トークンにはユーザー ID だけを持ち、リクエストごとに `users.status` を確認する。未サインインでページを開くと `back_url` 付きでサインイン画面へ（このアプリのパスだけ受け付ける）。詳細は下記 |
 | 未対応の利用者 | TOTP 以外の 2 段階認証方式のユーザーは、パスワードが正しくてもサインインさせない（迂回しない） |
-| LDAP | Redmine 互換（`auth_sources`、`AuthSourceLdap`）。JDK の JNDI で実装（T-404）。詳細は下記 |
+| LDAP | Redmine 互換（`auth_sources`、`AuthSourceLdap`）。JDK の JNDI で実装（T-404）。**既定で無効**（`TTKT_LDAP_ENABLED=true` で有効）。詳細は下記 |
 
 - **パスキー（T-403）**：Redmine には無い機能。Redmine では同じユーザーがこれまでどおりパスワード（と Redmine の 2 段階認証）でサインインする。
   - 有効にする：`TTKT_WEBAUTHN_RP_ID`（tamacat-tickets の URL のホスト名。例 `tickets.example.com`）。受け付けるオリジンは `TTKT_WEBAUTHN_ORIGINS`（カンマ区切り、既定 `https://<RP ID>`）、認証器に出る名前は `TTKT_WEBAUTHN_RP_NAME`。RP ID がないか拡張テーブルがない（純互換モード・読み取り専用モード）ときは使えない。
@@ -356,6 +356,7 @@ public interface AttachmentStorage {
   - 確かめたこと：Python のソフトウェア認証器（ES256）で、登録・チャレンジの再利用の拒否・2 段階目・パスキーだけのサインイン・ユーザー検証なし／別オリジン／別ブラウザーでの再送の拒否・削除・管理者による削除（26 項目）。画面はサインインと個人設定の表示まで（実際の認証器は未確認）。
 
 - **LDAP 認証（T-404）**：Redmine の `AuthSourceLdap` と同じ `auth_sources` の行を使う（Redmine と tamacat-tickets のどちらで作った行も両方で使える）。
+  - **既定で無効**（攻撃面を増やさないため）。`TTKT_LDAP_ENABLED=true`（`ldap.enabled`）のときだけ有効。無効のときは：ディレクトリに一切接続しない（その場登録の問い合わせ・接続テスト・候補の検索をしない）、`/api/admin/auth_sources` と `/auth_sources` は 404、管理画面のメニューとユーザーの認証方式の選択を出さず、ユーザーの `auth_source_id` は API から変えられない（送っても無視）。`auth_source_id` のあるユーザーはどのパスワードでもサインインできず、応答は誤ったパスワードと同じ `error.login.invalid`（LDAP のユーザーかどうかを区別させない。失敗はロックアウトに数える）。署名付きの `TTKTFLOW` に登録の続きが残っていても使わない。
   - サインイン（`User.try_to_login!`）：`auth_source_id` のあるユーザーはディレクトリでパスワードを確かめ、`hashed_password` は使わない。知らないログイン ID は「あわせてユーザーを作成」（`onthefly_register`）の認証方式に順に問い合わせ、見つかれば名前・苗字・メールを属性から取って有効なユーザーを作り、サインインさせる（言語は `default_language`）。作れないとき（メールがない・使われている、必須のカスタムフィールド）は Redmine の `onthefly_creation_failed` と同じく登録画面へ：ログイン ID と認証方式を `TTKTFLOW` に署名付きで置き（30 分）、ログイン ID とパスワードのない登録画面で残りを入れると有効なユーザーとしてサインインする（自己登録が無効でも）。
   - 検索：`(&(objectClass=*)<フィルタ>(<ログイン名属性>=<ログイン ID>))`。ログイン ID は RFC 4515 のエスケープ（`*` や `)` で別の人に一致しない）。見つかった DN でバインドしてパスワードを確かめる（空のパスワードは匿名バインドになるので失敗にする）。アカウントに `$login` を含めるとユーザー自身として検索（DN 用にエスケープ）。
   - 接続：`ldap://`、`ldaps://`（証明書を検証する / しない）。タイムアウト（既定 20 秒）は接続と読み取りの両方。参照（referral）はたどらない。サーバーにつながらないときは失敗として記録し、利用者には「ログイン ID かパスワードが違う」と返す（Redmine と同じ）。失敗の回数はパスワードと同じくロックアウトに数える。

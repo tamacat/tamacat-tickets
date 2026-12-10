@@ -34,10 +34,12 @@ const MENU: [string, string, IconProps.Name][] = [
   ['/custom_fields', 'admin.customFields', 'edit'],
   ['/enumerations', 'admin.enumerations', 'menu'],
   ['/settings', 'admin.settings', 'settings'],
-  ['/auth_sources', 'admin.authSources', 'key'],
   ['/admin/audit', 'admin.audit.title', 'file'],
   ['/admin/info', 'admin.info.title', 'status-info'],
 ];
+
+/** LDAP authentication only when it is on (T-404). */
+const menu = () => (boot.ldap ? [...MENU.slice(0, 10), ['/auth_sources', 'admin.authSources', 'key'] as [string, string, IconProps.Name], ...MENU.slice(10)] : MENU);
 
 /** Administration (Redmine: /admin). */
 function AdminIndex() {
@@ -47,7 +49,7 @@ function AdminIndex() {
       <ContentLayout header={<Header variant="h1" description={`tamacat-tickets ${boot.version}`}>{t('admin.title')}</Header>}>
         <Container>
           <ColumnLayout columns={3} variant="text-grid">
-            {MENU.map(([href, key, icon]) => (
+            {menu().map(([href, key, icon]) => (
               <SpaceBetween key={href} direction="horizontal" size="xs" alignItems="center">
                 <Icon name={icon} />
                 <Link href={url(href)} fontSize="heading-s">{t(key)}</Link>
@@ -83,7 +85,7 @@ function route(path: string) {
       return form(<CustomFieldsPage />, (id) => <CustomFieldFormPage id={id} />);
     case 'enumerations': return form(<EnumerationsPage />, (id) => <EnumerationFormPage id={id} />);
     case 'settings': return <SettingsPage />;
-    case 'auth_sources': return form(<AuthSourcesPage />, (id) => <AuthSourceFormPage id={id} />);
+    case 'auth_sources': return !boot.ldap ? <AdminIndex /> : form(<AuthSourcesPage />, (id) => <AuthSourceFormPage id={id} />);
     case 'admin':
       return seg[1] === 'projects' ? <AdminProjectsPage /> : seg[1] === 'audit' ? <AuditLogPage /> : seg[1] === 'info' ? <InfoPage /> : <AdminIndex />;
     default: return <AdminIndex />;

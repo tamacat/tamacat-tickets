@@ -16,6 +16,8 @@ export interface Boot {
   version: string;
   /** the database has migrations unknown to Redmine 7.0.3: nothing can be changed */
   readOnly: boolean;
+  /** T-404: LDAP authentication on (TTKT_LDAP_ENABLED; off by default) */
+  ldap?: boolean;
   messages: Record<string, string>;
   user?: BootUser;
   /** a message left by the previous request (Redmine's flash): "notice" or "error" */
