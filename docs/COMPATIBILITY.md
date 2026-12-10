@@ -27,7 +27,7 @@ Redmine 7.0.3 の検証環境（podman、MySQL 8.4）で 2026-11-27 に確認し
 | `20241007144951_change_text_formatting_from_markdown_to_common_mark` | `text_formatting` の `markdown` を `common_mark` に | `common_mark` を標準とする |
 | `20241103150135_change_settings_value_limit` | `settings.value` の長さ | — |
 | `20241213003659_add_unique_index_to_projects_identifier` | `projects.identifier` の一意索引 | 作成時の重複チェック |
-| `20250423065135_create_reactions` | `reactions`（いいね） | Phase 4 以降 |
+| `20250423065135_create_reactions` | `reactions`（いいね） | T-501（チケットと注記） |
 | `20250611092155_create_doorkeeper_tables` / `enable_pkce` | OAuth2 プロバイダ（`oauth_*`） | 対象外（触らない） |
 | `20251007073256_create_webhooks` | `webhooks`、`projects_webhooks` | 対象外（触らない） |
 | `20260319170822_add_index_to_users_login` | `users.login` の索引 | ログイン検索 |

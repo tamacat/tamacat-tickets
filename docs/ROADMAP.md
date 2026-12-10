@@ -124,7 +124,7 @@
 
 | # | タスク | 備考 |
 |---|---|---|
-| T-501 | リアクション：チケットと注記（Redmine 7.0.3 の `reactions`、設定 `reactions_enabled`）。押す・取り消す・押した人の一覧（`users_visibility` に従う） | 対象は Issue・Journal（ニュース・フォーラムは未実装のため対象外） |
+| T-501 ✅ | リアクション：チケットと注記（Redmine 7.0.3 の `reactions`、設定 `reactions_enabled`）。押す・取り消す・押した人の一覧（`users_visibility` に従う） | 対象は Issue・Journal（ニュース・フォーラムは未実装のため対象外） |
 | T-502 | チケットのインポート（CSV）：アップロード → 設定（区切り文字・囲み文字・文字コード・日付の形式）→ 列の対応付け → 実行と結果。権限 `import_issues`。Redmine の `imports`・`import_items` を使う | アップロードしたファイルの置き場所（複数台で共有）を決める |
 | T-503 | 作業時間のインポート（CSV）。権限 `import_time_entries` | T-502 の仕組みを使う |
 | T-504 | ユーザーのインポート（CSV、管理者） | T-502 の仕組みを使う |

@@ -26,6 +26,7 @@ import { IssueForm } from '../lib/IssueForm';
 import { TextEditor, WikiText } from '../lib/TextEditor';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
+import { ReactionButton, type Reaction } from '../lib/reaction';
 import { DeleteIssuesModal, useContextMenu } from '../lib/bulk';
 import { Shell, useFlash } from '../shell/Shell';
 
@@ -59,12 +60,16 @@ interface Journal {
   updatedOn: string | null;
   details: Detail[];
   editable: boolean;
+  /** T-501: absent when reactions are off */
+  reaction?: Reaction;
 }
 
 interface IssueData {
   issue: IssueRow;
   description: string | null;
   descriptionHtml: string;
+  /** T-501: absent when reactions are off */
+  reaction?: Reaction;
   lockVersion: number;
   disabledCoreFields: string[];
   showCategory: boolean;
@@ -310,6 +315,9 @@ function IssuePage() {
                     <WikiText html={data.descriptionHtml} />
                   </SpaceBetween>
                 ) : null}
+                {data.reaction && (
+                  <ReactionButton key={`issue-${i.id}`} objectType="Issue" objectId={i.id} reaction={data.reaction} onError={(m) => push('error', m)} />
+                )}
                 {data.attachments.length > 0 && (
                   <SpaceBetween size="xs">
                     <Box variant="awsui-key-label">{t('issue.files')}</Box>
@@ -546,6 +554,7 @@ function JournalEntry(props: {
         ) : j.notes ? (
           <WikiText html={j.notesHtml} />
         ) : null}
+        {j.reaction && <ReactionButton objectType="Journal" objectId={j.id} reaction={j.reaction} onError={props.onError} />}
       </SpaceBetween>
     </div>
   );

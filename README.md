@@ -6,7 +6,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 > tamacat-tickets is an independent project and is not affiliated with or endorsed by the Redmine project.
 
 - 設計・互換仕様・計画: [docs/](docs/README.md)
-- 現在の段階: P3（管理と通知）。[ROADMAP](docs/ROADMAP.md)
+- 現在の段階: P5（要望のあった機能）。[ROADMAP](docs/ROADMAP.md)
 
 ## モジュール
 

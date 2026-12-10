@@ -155,7 +155,7 @@ public final class CustomFieldValues {
 	}
 
 	/** "Firstname Lastname" (default {@code user_format}), or the login. */
-	static String names(String first, String last, String login) {
+	public static String names(String first, String last, String login) {
 		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
 		return n.isEmpty() ? (login == null ? "" : login) : n;
 	}

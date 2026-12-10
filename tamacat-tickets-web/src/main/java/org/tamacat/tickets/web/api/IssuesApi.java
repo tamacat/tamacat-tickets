@@ -749,9 +749,25 @@ public class IssuesApi extends ApiServlet {
 			d.watchers().forEach(x -> w.add(Json.createObjectBuilder().add("id", x.id()).add("name", nz(x.name())).add("group", x.group())));
 			b.add("watchers", w);
 		}
+		// reactions (T-501): only when reactions_enabled
+		org.tamacat.tickets.reaction.ReactionService reactions = ReactionsApi.service(app());
+		boolean reactionsOn = reactions.enabled();
+		java.util.Map<Long, org.tamacat.tickets.reaction.ReactionService.Detail> journalReactions = !reactionsOn ? java.util.Map.of()
+				: reactions.details(access, user, org.tamacat.tickets.reaction.ReactionService.JOURNAL,
+						d.journals().stream().map(IssueDetailService.JournalView::id).toList());
+		boolean reactionEditable = reactionsOn && reactions.editable(access, user, org.tamacat.tickets.reaction.ReactionService.ISSUE, id);
+		if (reactionsOn) {
+			b.add("reaction", ReactionsApi.json(reactions.detail(access, user, org.tamacat.tickets.reaction.ReactionService.ISSUE, id),
+					reactionEditable));
+		}
 		JsonArrayBuilder journals = Json.createArrayBuilder();
 		for (IssueDetailService.JournalView j : d.journals()) {
 			JsonObjectBuilder o = Json.createObjectBuilder().add("id", j.id()).add("indice", j.indice()).add("privateNotes", j.privateNotes());
+			if (reactionsOn) {
+				// the journals listed are visible to the user: editable as the issue (its project active)
+				o.add("reaction", ReactionsApi.json(journalReactions.getOrDefault(j.id(),
+						org.tamacat.tickets.reaction.ReactionService.Detail.EMPTY), reactionEditable));
+			}
 			o.add("editable", j.userId() != null && org.tamacat.tickets.issue.edit.JournalService.editableBy(access, user, pid, j.userId()));
 			ref(o, "user", j.userId(), j.userName());
 			ref(o, "updatedBy", j.updatedById(), j.updatedByName());
