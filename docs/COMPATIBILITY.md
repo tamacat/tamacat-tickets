@@ -192,7 +192,7 @@ mapping:
   tracker: value:1
 callbacks: {}
 ```
-- `mapping` の値は文字列（列の番号、固定のトラッカーは `value:{id}`）。`callbacks` は後ろの行を待つ親・関連（使い終わると `{}`）。tamacat-tickets は `ttkt_digest`（ファイルの SHA-256）を足す。`imports.filename` は 32 桁の 16 進数で、Redmine は `tmp/imports` のファイル名にも使う（tamacat-tickets はファイルを作らない）。
+- `mapping` の値は文字列（列の番号、固定のトラッカーは `value:{id}`。作業時間（`TimeEntryImport`）は `activity`・`user` が `value:{id}` になりうる）。`callbacks` は後ろの行を待つ親・関連（使い終わると `{}`）。tamacat-tickets は `ttkt_digest`（ファイルの SHA-256）を足す。`imports.filename` は 32 桁の 16 進数で、Redmine は `tmp/imports` のファイル名にも使う（tamacat-tickets はファイルを作らない）。
 
 ---
 

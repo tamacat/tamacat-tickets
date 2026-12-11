@@ -21,7 +21,8 @@ public class ValidationException extends RuntimeException {
 
 	public ValidationException(Map<String, String> fieldErrors) {
 		super("validation failed: " + fieldErrors.keySet());
-		this.fieldErrors = Map.copyOf(fieldErrors);
+		// in the order of the validations (Rails' full_messages)
+		this.fieldErrors = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(fieldErrors));
 	}
 
 	public static ValidationException of(String field, String messageKey) {

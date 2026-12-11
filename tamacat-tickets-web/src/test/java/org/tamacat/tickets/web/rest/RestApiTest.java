@@ -357,7 +357,8 @@ class RestApiTest {
 		}
 		Response res = send("POST", "/projects/p/issues.json", TARO_KEY, "{\"issue\": {\"subject\": \"\"}}");
 		assertEquals(422, res.status(), res.body());
-		assertEquals("[\"題名を入力してください\"]", json(res).getJsonArray("errors").toString());
+		// Rails' "%{attribute} %{message}": a space in Japanese too (Redmine's ja.yml has no errors.format)
+		assertEquals("[\"題名 を入力してください\"]", json(res).getJsonArray("errors").toString());
 	}
 
 	@Test

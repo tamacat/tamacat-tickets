@@ -4,19 +4,10 @@
  */
 package org.tamacat.tickets.imports;
 
-import java.nio.charset.Charset;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -30,26 +21,30 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
-import org.tamacat.tickets.common.ConflictException;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
 import org.tamacat.tickets.issue.edit.IssueEditService;
 import org.tamacat.tickets.issue.edit.IssueEditService.FieldDef;
 import org.tamacat.tickets.issue.edit.IssueEditService.Option;
-import org.tamacat.tickets.issue.query.CsvLocale;
 import org.tamacat.tickets.mail.MailEvents;
 import org.tamacat.tickets.master.MasterRepository;
-import org.tamacat.tickets.master.Masters.CustomField;
 import org.tamacat.tickets.permission.AccessControl;
-import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
 import org.tamacat.tickets.version.CategoryService;
 import org.tamacat.tickets.version.VersionEditService;
+import org.tamacat.tickets.imports.ImportSupport.Failed;
+import org.tamacat.tickets.imports.ImportSupport.Imp;
+import org.tamacat.tickets.imports.ImportSupport.Progress;
+import org.tamacat.tickets.imports.ImportSupport.ProjectOption;
+
+import static org.tamacat.tickets.imports.ImportSupport.date;
+import static org.tamacat.tickets.imports.ImportSupport.project;
+import static org.tamacat.tickets.imports.ImportSupport.rubyToI;
+import static org.tamacat.tickets.imports.ImportSupport.value;
 
 /**
  * Redmine 7.0.3's issue import ({@code IssueImport}, {@code ImportsController}, T-502).
@@ -75,10 +70,7 @@ public final class IssueImportService {
 	public static final String TYPE = "IssueImport";
 
 	/** The largest file (the browser sends it with each request). */
-	public static final int MAX_FILE_SIZE = 5 * 1024 * 1024;
-
-	/** {@code ImportsController#run}: {@code max_time => 10.seconds}. */
-	public static final Duration MAX_TIME = Duration.ofSeconds(10);
+	public static final int MAX_FILE_SIZE = ImportSupport.MAX_FILE_SIZE;
 
 	/** {@code IssueRelation::TYPES}, in their order. */
 	public static final List<String> RELATION_TYPES = List.of("relates", "duplicates", "duplicated", "blocks", "blocked", "precedes", "follows",
@@ -129,7 +121,7 @@ public final class IssueImportService {
 	private final Clock clock;
 	private final IssueEditService issues;
 	private final MasterRepository masters;
-	private final SecureRandom random = new SecureRandom();
+	private final ImportSupport support;
 
 	public IssueImportService(Database db, SettingsRepository settings, Clock clock, IssueEditService issues) {
 		this.db = Objects.requireNonNull(db, "db");
@@ -137,6 +129,7 @@ public final class IssueImportService {
 		this.clock = Objects.requireNonNull(clock, "clock");
 		this.issues = Objects.requireNonNull(issues, "issues");
 		this.masters = new MasterRepository(db);
+		this.support = new ImportSupport(db, settings, clock);
 	}
 
 	// =========================================================================================
@@ -154,19 +147,6 @@ public final class IssueImportService {
 		}
 	}
 
-	private static String ui(String language) {
-		return language != null && language.startsWith("ja") ? "ja" : "en";
-	}
-
-	/** {@code lu(user, ...)}: the user's language, else {@code default_language}. */
-	private String language(UserAccount user) {
-		String l = user.language();
-		if (l == null || l.isBlank()) {
-			l = settings.raw("default_language").orElse("en");
-		}
-		return l.startsWith("ja") ? "ja" : "en";
-	}
-
 	/**
 	 * {@code Import#set_default_settings}: the separator, wrapper, line end and encoding guessed
 	 * from the head of the file, the date format of the user's language, no notifications, and
@@ -174,90 +154,12 @@ public final class IssueImportService {
 	 */
 	public ImportSettings defaults(AccessControl access, UserAccount user, byte[] file, Long projectId) {
 		authorize(access);
-		CsvLocale loc = CsvLocale.of(language(user));
-		ImportSettings s = new ImportSettings();
-		s.encoding = loc.encoding();
-		if (file != null && file.length > 0) {
-			byte[] head = head(file);
-			String text = new String(head, java.nio.charset.StandardCharsets.ISO_8859_1);
-			s.separator = count(text, ';') > count(text, ',') ? ";" : ",";
-			s.newline = text.contains("\r\n") ? "\r\n" : "";
-			s.wrapper = count(text, '\'') > count(text, '"') ? "'" : "\"";
-			s.encoding = guessEncoding(head).orElse(loc.encoding());
-		}
-		s.dateFormat = language(user).equals("ja") ? "%Y/%m/%d" : "%m/%d/%Y";
-		s.notifications = "0";
-		if (projectId != null && db.queryOne(PreparedSql.of("select id from projects where id = ?", projectId), r -> r.getLong(1)).isPresent()) {
-			s.mapping.put("project_id", String.valueOf(projectId));
-		}
-		return s;
-	}
-
-	/** {@code read_file_head}: 4 KiB, cut after the last line feed. */
-	private static byte[] head(byte[] file) {
-		if (file.length <= 4096) {
-			return file;
-		}
-		int end = 4096;
-		for (int i = 4095; i >= 0; i--) {
-			if (file[i] == '\n') {
-				end = i + 1;
-				break;
-			}
-		}
-		return java.util.Arrays.copyOf(file, end);
-	}
-
-	private static int count(String s, char c) {
-		int n = 0;
-		for (int i = 0; i < s.length(); i++) {
-			if (s.charAt(i) == c) {
-				n++;
-			}
-		}
-		return n;
-	}
-
-	/** {@code Redmine::CodesetUtil.guess_encoding} over {@code repositories_encodings}, as one of {@code Setting::ENCODINGS}. */
-	private Optional<String> guessEncoding(byte[] head) {
-		List<String> encodings = new ArrayList<>();
-		for (String e : settings.raw("repositories_encodings").orElse("").split(",")) {
-			if (!e.isBlank()) {
-				encodings.add(e.strip());
-			}
-		}
-		if (encodings.isEmpty()) {
-			encodings.add("UTF-8");
-		}
-		for (String e : encodings) {
-			Charset cs = CsvFile.charset(e);
-			if (cs == null) {
-				try {
-					cs = Charset.forName(e);
-				} catch (IllegalArgumentException ex) {
-					continue;
-				}
-			}
-			if (CsvFile.valid(head, cs)) {
-				Charset found = cs;
-				return CsvFile.ENCODINGS.stream().filter(x -> x.equalsIgnoreCase(e)).findFirst()
-						.or(() -> CsvFile.ENCODINGS.stream().filter(x -> found.equals(CsvFile.charset(x))).findFirst());
-			}
-		}
-		return Optional.empty();
+		return support.defaults(user, file, projectId);
 	}
 
 	/** The rows of the file with the settings, the header first; at least one row after it. */
 	public static List<List<String>> rows(byte[] file, ImportSettings s) {
-		List<List<String>> rows = CsvFile.parse(CsvFile.decode(file, s.encoding), s.separator, s.wrapper, s.newline);
-		if (rows.size() < 2) {
-			throw ImportFileException.noData();
-		}
-		return rows;
-	}
-
-	/** A project for the mapping's list: indented by its level among the listed ones. */
-	public record ProjectOption(long id, String name, int level) {
+		return ImportSupport.rows(file, s);
 	}
 
 	/** What the mapping page shows ({@code ImportsController#mapping}). */
@@ -287,7 +189,7 @@ public final class IssueImportService {
 			categories = access.allowedTo("manage_categories", projectId);
 			versions = access.allowedTo("manage_versions", projectId);
 		}
-		autoMap(s, rows.get(0), fields, ui(uiLanguage)); // l(): the language of the request
+		ImportSupport.autoMap(s, rows.get(0), AUTO_MAPPABLE, fields, uiLanguage); // l(): the language of the request
 		List<String> headers = rows.get(0).stream().map(h -> h == null ? "" : h).toList();
 		return new Mapping(s, rows.size() - 1, rows.subList(0, Math.min(4, rows.size())), headers, projects, projectId, trackers, fields,
 				categories, versions);
@@ -297,31 +199,7 @@ public final class IssueImportService {
 	public List<ProjectOption> projects(AccessControl access) {
 		Set<Long> allowed = new HashSet<>(access.allowedProjectIds("import_issues"));
 		allowed.retainAll(access.allowedProjectIds("add_issues"));
-		record P(long id, String name, long lft, long rgt) {
-		}
-		List<P> list = db.queryList(PreparedSql.of("select id, name, lft, rgt from projects order by lft"),
-				r -> new P(r.getLong(1), r.getString(2), r.getLong(3), r.getLong(4))).stream().filter(p -> allowed.contains(p.id())).toList();
-		List<ProjectOption> out = new ArrayList<>();
-		List<P> ancestors = new ArrayList<>();
-		for (P p : list) {
-			while (!ancestors.isEmpty() && ancestors.get(ancestors.size() - 1).rgt() < p.rgt()) {
-				ancestors.remove(ancestors.size() - 1);
-			}
-			out.add(new ProjectOption(p.id(), p.name(), ancestors.size()));
-			ancestors.add(p);
-		}
-		return out;
-	}
-
-	/** {@code IssueImport#project}: the mapped project if allowed, else the first allowed one. */
-	private static Long project(List<ProjectOption> projects, String mapped) {
-		if (mapped != null && mapped.matches("\\d{1,18}")) {
-			long id = Long.parseLong(mapped);
-			if (projects.stream().anyMatch(p -> p.id() == id)) {
-				return id;
-			}
-		}
-		return projects.isEmpty() ? null : projects.get(0).id();
+		return support.projects(allowed);
 	}
 
 	/** {@code allowed_target_trackers} of a new issue in the project. */
@@ -335,14 +213,7 @@ public final class IssueImportService {
 
 	/** {@code IssueImport#tracker}: "value:{id}" of an allowed tracker. */
 	private static Long fixedTracker(String mapped, List<Option> trackers) {
-		Matcher m = mapped == null ? null : Pattern.compile("\\Avalue:(\\d{1,18})\\z").matcher(mapped);
-		if (m != null && m.matches()) {
-			String id = m.group(1);
-			if (trackers.stream().anyMatch(t -> t.id().equals(id))) {
-				return Long.parseLong(id);
-			}
-		}
-		return null;
+		return ImportSupport.fixedValue(mapped, trackers);
 	}
 
 	/**
@@ -362,40 +233,6 @@ public final class IssueImportService {
 				.map(f -> new Option(String.valueOf(f.id()), f.name())).toList();
 	}
 
-	/** {@code auto_map_fields}: a field not in the mapping yet takes the column with its name or label (case ignored). */
-	private static void autoMap(ImportSettings s, List<String> header, List<Option> fields, String language) {
-		if (CsvFile.blank(s.encoding)) {
-			return;
-		}
-		List<String> headers = header.stream().map(h -> h == null ? null : h.toLowerCase(Locale.ROOT)).toList();
-		int lang = language.equals("ja") ? 1 : 0;
-		AUTO_MAPPABLE.forEach((field, labels) -> {
-			if (s.mapping.containsKey(field)) {
-				return;
-			}
-			int i = headers.indexOf(field);
-			if (i < 0) {
-				i = headers.indexOf(labels[lang].toLowerCase(Locale.ROOT));
-			}
-			if (i >= 0) {
-				s.mapping.put(field, String.valueOf(i));
-			}
-		});
-		for (Option f : fields) {
-			String key = "cf_" + f.id();
-			if (s.mapping.containsKey(key)) {
-				continue;
-			}
-			int i = headers.indexOf(key);
-			if (i < 0) {
-				i = headers.indexOf(f.name().toLowerCase(Locale.ROOT));
-			}
-			if (i >= 0) {
-				s.mapping.put(key, String.valueOf(i));
-			}
-		}
-	}
-
 	/** The mapping of a request: the known keys only, short values. */
 	public static Map<String, String> cleanMapping(Map<String, String> mapping) {
 		Map<String, String> m = new LinkedHashMap<>();
@@ -411,29 +248,9 @@ public final class IssueImportService {
 	// the import and its runs
 	// =========================================================================================
 
-	/** The state of an import after a run. */
-	public record Progress(String id, int current, int total, boolean finished) {
-	}
-
-	private record Imp(long id, String filename, long userId, ImportSettings settings, Integer totalItems, boolean finished) {
-	}
-
+	/** An issue import of the user. */
 	private Optional<Imp> find(UserAccount user, String filename) {
-		if (filename == null || !filename.matches("[0-9a-f]{1,64}")) {
-			return Optional.empty();
-		}
-		return db.queryOne(PreparedSql.of("select id, filename, user_id, settings, total_items, finished from imports"
-				+ " where user_id = ? and filename = ? and type = ?", user.id(), filename, TYPE),
-				r -> new Imp(r.getLong(1), r.getString(2), r.getLong(3), ImportSettings.fromYaml(r.getString(4)),
-						r.getNullableInt(5), r.getBoolean(6)));
-	}
-
-	private static String digest(byte[] file) {
-		try {
-			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
-		} catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException(e);
-		}
+		return support.find(user, filename).filter(i -> TYPE.equals(i.type()));
 	}
 
 	/**
@@ -450,16 +267,8 @@ public final class IssueImportService {
 		if (projectId == null || !String.valueOf(projectId).equals(s.mapping.get("project_id"))) {
 			throw ValidationException.of("project_id", "error.blank");
 		}
-		s.digest = digest(file);
-		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-		byte[] name = new byte[16];
-		random.nextBytes(name);
-		String filename = HexFormat.of().formatHex(name);
-		int total = rows.size() - 1;
-		long id = db.inTransaction(tx -> tx.insertAndGetKey(PreparedSql.of("insert into imports (type, user_id, filename, settings, total_items,"
-				+ " finished, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)", TYPE, user.id(), filename, s.toYaml(), total, false, now,
-				now)));
-		return run(access, user, new Imp(id, filename, user.id(), s, total, false), rows, uiLanguage, errorText);
+		Imp imp = support.create(user, TYPE, file, s, rows.size() - 1);
+		return run(access, user, imp, rows, uiLanguage, errorText);
 	}
 
 	/** Runs an unfinished import of the user again with the same file, from where it stopped. */
@@ -468,12 +277,9 @@ public final class IssueImportService {
 		authorize(access);
 		Imp imp = find(user, filename).orElseThrow(() -> new NotFoundException("import " + filename));
 		if (imp.finished()) {
-			return new Progress(imp.filename(), imp.totalItems() == null ? 0 : imp.totalItems(), imp.totalItems() == null ? 0 : imp.totalItems(),
-					true);
+			return ImportSupport.done(imp);
 		}
-		if (imp.settings().digest != null && !imp.settings().digest.equals(digest(file))) {
-			throw new ConflictException("error.import.otherFile");
-		}
+		ImportSupport.sameFile(imp, file);
 		return run(access, user, imp, rows(file, imp.settings()), uiLanguage, errorText);
 	}
 
@@ -502,8 +308,8 @@ public final class IssueImportService {
 			this.imp = imp;
 			this.s = imp.settings();
 			this.errorText = errorText;
-			this.language = language(user);
-			this.uiLanguage = ui(uiLanguage);
+			this.language = support.language(user);
+			this.uiLanguage = ImportSupport.ui(uiLanguage);
 			this.projectId = Long.parseLong(s.mapping.get("project_id"));
 			this.trackers = trackers(user, projectId);
 			this.fixedTrackerId = fixedTracker(s.mapping.get("tracker"), trackers);
@@ -520,40 +326,17 @@ public final class IssueImportService {
 			throw new ForbiddenException();
 		}
 		Run run = new Run(access, user, imp, uiLanguage, errorText);
-		int resumeAfter = db.queryOne(PreparedSql.of("select max(position) from import_items where import_id = ?", imp.id()),
-				r -> r.getNullableInt(1) == null ? 0 : r.getNullableInt(1)).orElse(0);
-		Instant started = clock.instant();
-		int imported = 0;
-		int current = 0;
-		boolean interrupted = false;
-		for (int position = 1; position < rows.size(); position++) {
-			if (Duration.between(started, clock.instant()).compareTo(MAX_TIME) >= 0) {
-				interrupted = true;
-				break;
+		return support.run(imp, rows, new ImportSupport.RowImporter() {
+			@Override
+			public void importRow(List<String> row, int position) {
+				IssueImportService.this.importRow(run, row, position);
 			}
-			if (position > resumeAfter) {
-				importRow(run, rows.get(position), position);
-				imported++;
+
+			@Override
+			public boolean settingsChanged() {
+				return run.settingsChanged;
 			}
-			current = position;
-		}
-		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-		boolean finished = imported == 0 || !interrupted;
-		int cur = current;
-		db.inTransaction(tx -> {
-			if (run.settingsChanged) {
-				tx.update(PreparedSql.of("update imports set settings = ?, updated_at = ? where id = ?", run.s.toYaml(), now, imp.id()));
-			}
-			if (finished) {
-				if (imp.totalItems() == null) {
-					tx.update(PreparedSql.of("update imports set total_items = ? where id = ?", cur, imp.id()));
-				}
-				tx.update(PreparedSql.of("update imports set finished = ?, updated_at = ? where id = ?", true, now, imp.id()));
-			}
-			return null;
 		});
-		int total = imp.totalItems() == null ? cur : imp.totalItems();
-		return new Progress(imp.filename(), current, total, finished);
 	}
 
 	/** One row: the issue (or the errors), the item, the relations and the callbacks waiting for this row. */
@@ -582,12 +365,7 @@ public final class IssueImportService {
 		} catch (ForbiddenException | NotFoundException e) {
 			message = run.errorText.apply(Map.of("base", "error.forbidden"));
 		}
-		long saved = issueId == null ? 0 : issueId;
-		String msg = message;
-		db.update(PreparedSql.of("insert into import_items (import_id, position, obj_id, message, unique_id) values (?, ?, ?, ?, ?)",
-				run.imp.id(), position, issueId == null ? BindValue.ofNull(java.sql.Types.INTEGER) : (Object) saved,
-				msg == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : msg,
-				uniqueId == null ? BindValue.ofNull(java.sql.Types.VARCHAR) : uniqueId));
+		support.item(run.imp.id(), position, issueId, message, uniqueId);
 		if (issueId != null) {
 			Long id = issueId;
 			withNotifications(run, () -> relations(run, row, position, id));
@@ -605,75 +383,6 @@ public final class IssueImportService {
 				work.run();
 				return null;
 			});
-		}
-	}
-
-	/** {@code row_value}: the mapped column's value, null when blank. */
-	private static String value(ImportSettings s, List<String> row, String key) {
-		String index = s.mapping.get(key);
-		if (CsvFile.blank(index)) {
-			return null;
-		}
-		long i = rubyToI(index);
-		if (i < 0) {
-			i += row.size();
-		}
-		if (i < 0 || i >= row.size()) {
-			return null;
-		}
-		return CsvFile.presence(row.get((int) i));
-	}
-
-	/** Ruby's {@code String#to_i}. */
-	private static long rubyToI(String s) {
-		Matcher m = Pattern.compile("\\A\\s*([+-]?\\d{1,9})").matcher(s);
-		return m.find() ? Long.parseLong(m.group(1)) : 0;
-	}
-
-	/** {@code row_date}: the date in the date format ("YYYY-MM-DD"), or the value as it is. */
-	private static String date(ImportSettings s, List<String> row, String key) {
-		String v = value(s, row, key);
-		if (v == null) {
-			return null;
-		}
-		String format = ImportSettings.DATE_FORMATS.contains(s.dateFormat) ? s.dateFormat : ImportSettings.DATE_FORMATS.get(0);
-		LocalDate d = strptime(v, format);
-		return d == null ? v : d.toString();
-	}
-
-	/** {@code Date.strptime} for the formats of {@code DATE_FORMATS}. */
-	static LocalDate strptime(String v, String format) {
-		StringBuilder re = new StringBuilder("\\A");
-		List<Character> order = new ArrayList<>();
-		for (int i = 0; i < format.length(); i++) {
-			char c = format.charAt(i);
-			if (c == '%' && i + 1 < format.length()) {
-				char d = format.charAt(++i);
-				re.append(d == 'Y' ? "([+-]?\\d+)" : "(\\d{1,2})");
-				order.add(d);
-			} else {
-				re.append(Pattern.quote(String.valueOf(c)));
-			}
-		}
-		Matcher m = Pattern.compile(re.append("\\z").toString()).matcher(v);
-		if (!m.matches()) {
-			return null;
-		}
-		try {
-			int y = 0;
-			int mo = 0;
-			int d = 0;
-			for (int i = 0; i < order.size(); i++) {
-				int n = Integer.parseInt(m.group(i + 1));
-				switch (order.get(i)) {
-				case 'Y' -> y = n;
-				case 'm' -> mo = n;
-				default -> d = n;
-				}
-			}
-			return LocalDate.of(y, mo, d);
-		} catch (RuntimeException e) {
-			return null;
 		}
 	}
 
@@ -749,7 +458,7 @@ public final class IssueImportService {
 		}
 		String assignee = value(s, row, "assigned_to");
 		if (assignee != null && form != null) {
-			detectByKeyword(form.assignees(), assignee).ifPresent(id -> params.put("assigned_to_id", String.valueOf(id)));
+			support.detectByKeyword(form.assignees(), assignee).ifPresent(id -> params.put("assigned_to_id", String.valueOf(id)));
 		}
 		String version = value(s, row, "fixed_version");
 		if (version != null) {
@@ -805,7 +514,8 @@ public final class IssueImportService {
 				String key = "cf_" + f.id();
 				String v = "date".equals(f.format()) ? date(s, row, key) : value(s, row, key);
 				if (v != null) {
-					cfs.put(String.valueOf(f.id()), valueFromKeyword(run, f, v));
+					cfs.put(String.valueOf(f.id()), support.valueFromKeyword(new ImportSupport.Field(f.id(), f.format(), f.multiple(), f.options()), v,
+							run.uiLanguage));
 				}
 			}
 			if (!cfs.isEmpty()) {
@@ -918,134 +628,12 @@ public final class IssueImportService {
 		}
 	}
 
-	/** Ruby's {@code casecmp == 0}: equal with ASCII letters' case ignored. */
-	private static boolean casecmp(String a, String b) {
-		if (a == null || b == null || a.length() != b.length()) {
-			return false;
-		}
-		for (int i = 0; i < a.length(); i++) {
-			char x = a.charAt(i);
-			char y = b.charAt(i);
-			if (x != y && !(x < 128 && y < 128 && Character.toLowerCase(x) == Character.toLowerCase(y))) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private record Principal(long id, String type, String login, String mail, String firstname, String lastname, String name) {
-	}
-
-	/** {@code Principal.detect_by_keyword}: login, mail, "first last", then the name, among the given principals (in their order). */
-	private Optional<Long> detectByKeyword(List<Option> principals, String keyword) {
-		if (CsvFile.blank(keyword) || principals.isEmpty()) {
-			return Optional.empty();
-		}
-		List<Long> ids = principals.stream().map(o -> Long.parseLong(o.id())).toList();
-		Map<Long, Principal> byId = new HashMap<>();
-		Map<Long, String> mails = new HashMap<>();
-		db.queryList(SqlFragment.of("is_default = ?", true).and(SqlFragment.in("user_id", new ArrayList<>(ids)))
-				.toSql("select user_id, address from email_addresses where").append("order by id"), r -> new Object[] { r.getLong(1), r.getString(2) })
-				.forEach(x -> mails.putIfAbsent((Long) x[0], (String) x[1]));
-		db.queryList(SqlFragment.in("id", new ArrayList<>(ids)).toSql("select id, type, login, firstname, lastname from users where"),
-				r -> new Principal(r.getLong("id"), r.getString("type"), r.getString("login"), mails.get(r.getLong("id")), r.getString("firstname"),
-						r.getString("lastname"), null))
-				.forEach(p -> byId.put(p.id(), p));
-		List<Principal> list = new ArrayList<>();
-		for (Option o : principals) {
-			Principal p = byId.get(Long.parseLong(o.id()));
-			if (p != null) {
-				list.add(new Principal(p.id(), p.type(), p.login(), p.mail(), p.firstname(), p.lastname(), o.name()));
-			}
-		}
-		Optional<Principal> found = list.stream().filter(p -> casecmp(keyword, p.login() == null ? "" : p.login())).findFirst();
-		if (found.isEmpty()) {
-			found = list.stream().filter(p -> casecmp(keyword, p.mail() == null ? "" : p.mail())).findFirst();
-		}
-		if (found.isEmpty() && keyword.contains(" ")) {
-			String[] parts = keyword.strip().split("\\s+");
-			if (parts.length >= 2) {
-				found = list.stream().filter(p -> "User".equals(p.type()) && casecmp(parts[0], p.firstname() == null ? "" : p.firstname())
-						&& casecmp(parts[1], p.lastname() == null ? "" : p.lastname())).findFirst();
-			}
-		}
-		if (found.isEmpty()) {
-			found = list.stream().filter(p -> casecmp(keyword, p.name())).findFirst();
-		}
-		return found.map(Principal::id);
-	}
-
-	/**
-	 * {@code CustomField#value_from_keyword}: a list's value, a key/value list's id (by name), a
-	 * user ({@code detect_by_keyword}), a version (by name), a boolean ("Yes" / "No" of the language);
-	 * other formats take the text. A multiple field splits on commas (a value may contain commas).
-	 * A value that matches nothing is blank.
-	 */
-	private Object valueFromKeyword(Run run, FieldDef f, String keyword) {
-		String format = f.format() == null ? "string" : f.format();
-		Function<String, String> lookup = switch (format) {
-		case "enumeration" -> k -> db.queryOne(PreparedSql.of("select id from custom_field_enumerations where custom_field_id = ?"
-				+ " and LOWER(name) LIKE LOWER(?) order by id", f.id(), k), r -> String.valueOf(r.getLong(1))).orElse(null);
-		case "user" -> k -> detectByKeyword(f.options(), k).map(String::valueOf).orElse(null);
-		case "bool" -> {
-			CsvLocale loc = CsvLocale.of(run.uiLanguage);
-			yield k -> casecmp(k, loc.yes()) ? "1" : casecmp(k, loc.no()) ? "0" : null;
-		}
-		case "list", "version" -> {
-			if (f.options().isEmpty()) {
-				yield null;
-			}
-			yield k -> f.options().stream().filter(o -> casecmp(k, o.name())).map(Option::id).findFirst().orElse(null);
-		}
-		default -> null;
-		};
-		if (lookup == null) {
-			return keyword;
-		}
-		if (!f.multiple()) {
-			String v = lookup.apply(keyword.strip());
-			return v == null ? "" : v;
-		}
-		// parse_keyword: the longest prefix (cut at commas) that matches, then the rest
-		List<String> values = new ArrayList<>();
-		String rest = keyword;
-		while (!rest.isEmpty()) {
-			String k = rest;
-			while (true) {
-				String v = lookup.apply(k.strip());
-				if (v != null) {
-					values.add(v);
-					break;
-				}
-				int comma = k.lastIndexOf(',');
-				if (comma < 0) {
-					break;
-				}
-				k = k.substring(0, comma);
-			}
-			// keyword.slice!(/\A#{k},?/)
-			if (rest.startsWith(k)) {
-				rest = rest.substring(k.length());
-				if (rest.startsWith(",")) {
-					rest = rest.substring(1);
-				}
-			} else {
-				break;
-			}
-		}
-		return values;
-	}
-
 	// =========================================================================================
 	// the result
 	// =========================================================================================
 
 	/** A saved issue of the import ({@code saved_objects}). */
 	public record SavedIssue(int position, long issueId, String tracker, String status, String subject) {
-	}
-
-	/** An unsaved row ({@code unsaved_items}): its position and the messages. */
-	public record Failed(int position, String message) {
 	}
 
 	public record Result(String id, int total, boolean finished, List<SavedIssue> saved, List<Failed> failed) {
@@ -1059,8 +647,7 @@ public final class IssueImportService {
 				+ " join issues i on i.id = ii.obj_id left join trackers t on t.id = i.tracker_id left join issue_statuses s on s.id = i.status_id"
 				+ " where ii.import_id = ? order by i.id", imp.id()),
 				r -> new SavedIssue(r.getInt(1), r.getLong(2), r.getString(3), r.getString(4), r.getString(5)));
-		List<Failed> failed = db.queryList(PreparedSql.of("select position, message from import_items where import_id = ? and obj_id is null"
-				+ " order by id", imp.id()), r -> new Failed(r.getInt(1), r.getString(2)));
+		List<Failed> failed = support.failed(imp.id());
 		return new Result(imp.filename(), imp.totalItems() == null ? 0 : imp.totalItems(), imp.finished(), saved, failed);
 	}
 }

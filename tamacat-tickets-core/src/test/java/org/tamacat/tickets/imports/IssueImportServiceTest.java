@@ -143,8 +143,8 @@ class IssueImportServiceTest {
 		assertEquals("題名", CsvFile.decode("題名".getBytes(Charset.forName("windows-31j")), "CP932"));
 		assertEquals("error.import.invalidEncoding",
 				assertThrows(ImportFileException.class, () -> CsvFile.decode("題名".getBytes(Charset.forName("windows-31j")), "UTF-8")).key());
-		assertEquals(LocalDate.of(2026, 12, 1), IssueImportService.strptime("12/1/2026", "%m/%d/%Y"));
-		assertNull(IssueImportService.strptime("2026-13-45", "%Y-%m-%d"));
+		assertEquals(LocalDate.of(2026, 12, 1), ImportSupport.strptime("12/1/2026", "%m/%d/%Y"));
+		assertNull(ImportSupport.strptime("2026-13-45", "%Y-%m-%d"));
 	}
 
 	@Test
@@ -185,7 +185,7 @@ class IssueImportServiceTest {
 				"parent_issue_id", "6", "unique_id", "7", "relation_follows", "8", "cf_1", "9", "category", "10", "create_categories", "1",
 				"estimated_hours", "11");
 		MailEvents.begin();
-		IssueImportService.Progress p = service.start(access, admin, csv(file), s, "en", text);
+		ImportSupport.Progress p = service.start(access, admin, csv(file), s, "en", text);
 		assertTrue(MailEvents.end().isEmpty(), "no notifications");
 		assertTrue(p.finished());
 		assertEquals(5, p.total());
@@ -241,13 +241,13 @@ class IssueImportServiceTest {
 		AccessControl access = AccessControl.forUser(db, admin);
 		byte[] file = csv("subject\na\nb\nc\nd\n");
 		clock.stepSeconds = 2; // each reading of the clock is 2 seconds later: the run stops after a few rows
-		IssueImportService.Progress p = service.start(access, admin, file, settings("subject", "0", "tracker", "value:1"), "en", text);
+		ImportSupport.Progress p = service.start(access, admin, file, settings("subject", "0", "tracker", "value:1"), "en", text);
 		assertFalse(p.finished());
 		assertTrue(p.current() < 4, String.valueOf(p.current()));
 		assertEquals("error.import.otherFile", assertThrows(org.tamacat.tickets.common.ConflictException.class,
 				() -> service.resume(access, admin, p.id(), csv("subject\nx\n"), "en", text)).messageKey());
 		clock.stepSeconds = 0;
-		IssueImportService.Progress q = service.resume(access, admin, p.id(), file, "en", text);
+		ImportSupport.Progress q = service.resume(access, admin, p.id(), file, "en", text);
 		assertTrue(q.finished());
 		assertEquals(List.of("a", "b", "c", "d"), db.queryList(PreparedSql.of("select subject from issues order by id"), x -> x.getString(1)));
 		assertEquals(4, one("select count(*) from import_items"));
@@ -261,7 +261,7 @@ class IssueImportServiceTest {
 		assertThrows(ForbiddenException.class, () -> service.start(access, bob, csv("subject\na\n"), settings("subject", "0"), "en", text));
 		// another user's import is not found
 		UserAccount admin = admin();
-		IssueImportService.Progress p = service.start(AccessControl.forUser(db, admin), admin, csv("subject\na\n"),
+		ImportSupport.Progress p = service.start(AccessControl.forUser(db, admin), admin, csv("subject\na\n"),
 				settings("subject", "0", "tracker", "value:1"), "en", text);
 		sql("update roles set permissions = ? where id = 4", "---\n- :view_issues\n- :add_issues\n- :import_issues\n");
 		AccessControl bobAccess = AccessControl.forUser(db, bob);

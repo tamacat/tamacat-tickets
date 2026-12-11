@@ -26,6 +26,9 @@ public final class ErrorMessages {
 
 	/** One full message. */
 	public static String full(Database db, String lang, String field, String key) {
+		if (field != null) {
+			field = field.replaceFirst("#\\d+$", ""); // a second message of the field ("project_id#2")
+		}
 		String message = Messages.get(lang, key);
 		if (field == null || field.equals("base")) {
 			return message;
@@ -45,8 +48,8 @@ public final class ErrorMessages {
 			label = !found.equals("field." + camel) ? found
 					: Character.toUpperCase(name.charAt(0)) + name.substring(1).replace('_', ' '); // humanize
 		}
-		// Rails' "%{attribute} %{message}"; the Japanese messages follow the attribute directly
-		return lang.equals("ja") ? label + message : label + " " + message;
+		// Rails' "%{attribute} %{message}" (Redmine's ja.yml has no errors.format: a space in Japanese too)
+		return label + " " + message;
 	}
 
 	/** All the messages, one per line ({@code full_messages.join("\n")}). */

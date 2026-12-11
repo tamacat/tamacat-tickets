@@ -432,7 +432,7 @@ public interface AttachmentStorage {
   - アップロード（`POST /uploads.json?filename=`、本文は `application/octet-stream`、ほかの種類は 406。201 `{"upload": {"id", "token"}}`）と添付ファイルの削除（`DELETE /attachments/:id.json`）。
   - 作業時間：`POST /time_entries.json`・`/projects/:id/time_entries.json`・`/issues/:id/time_entries.json`（201）、`PUT` / `DELETE /time_entries/:id.json`（204）。
   - Wiki：`PUT /projects/:id/wiki/:title.json`（新しいページは 201 と `Location`、既存のページは 204、古い `version` は 409。`parent_title`、`uploads`）、`DELETE`（204。`todo` がなければ下のページは親なしになる）。
-  - 検証エラーは 422 `{"errors": [...]}`。件数と順序は Redmine と同じだが、文言は tamacat-tickets の言語ファイル（利用者の言語、英語か日本語）による（"Subject cannot be blank"、「題名を入力してください」）。Redmine の訳文は持たない（1 章）。
+  - 検証エラーは 422 `{"errors": [...]}`。件数と順序（検証の順。T-503 で順序を保つよう直した）は Redmine と同じだが、文言は tamacat-tickets の言語ファイル（利用者の言語、英語か日本語）による（"Subject cannot be blank"、「題名 を入力してください」。日本語も Rails の既定どおり項目名の後に空白）。Redmine の訳文は持たない（1 章）。
 - 対象外（Redmine と違う点）：
   - `PATCH`：Redmine の更新は `PUT` と `PATCH` のどちらでもよいが、tamacat-httpd 1.7 の HTTP 解析部が `PATCH` を知らず 501 を返す（tamacat-tickets には届かない）。`PUT` を使う。Tomcat に直接、または別のプロキシからなら `PATCH` も受け付ける。
   - フォーム形式（`application/x-www-form-urlencoded` の `issue[subject]=...`）の本文、XML。
@@ -606,6 +606,18 @@ Redmine 7.0.3 の `IssueImport`・`ImportsController`。`IssueImportService`（`
 - **メール通知**：オフ（既定）なら取り込みの間の通知を作らない。オンなら新規チケットの通知。
 - Redmine との違い：関連の相手は見えるチケットに限る。トラッカーを固定しないときのカスタムフィールドの一覧は見えるものだけ。トラッカーが見つからない行のエラーは「トラッカー」「ステータス」（と題名）だけ。Redmine でコールバックの失敗が 500 になる場合も、その関連・親を付けずに続ける。
 - 確かめたこと：同じ CSV（6 行：子が後ろの親を Unique ID で指す、後続と遅延、カスタムフィールド、カテゴリの作成、不正な日付、ないトラッカー、`#番号` の親）を Redmine 7.0.3 と tamacat-tickets で取り込み、チケットの全項目・親子と入れ子集合・関連・履歴・`import_items`・`imports.settings` の YAML が一致すること（違いは `ttkt_digest` だけ）。Redmine の結果画面で tamacat-tickets のインポートを、tamacat-tickets で Redmine のインポートを表示できること。
+
+### 5.27 作業時間のインポート（T-503）
+Redmine 7.0.3 の `TimeEntryImport`。T-502 と同じ仕組み（ファイルはブラウザーが持ち、手順ごとに送る。`imports`・`import_items` だけを書く。10 秒ずつ実行）で、共通部分は `ImportSupport`、作業時間は `TimeEntryImportService`。API は `/api/imports/time_entries/...`（`/api/imports/{id}` は種類を問わない）、画面は `/time_entries/imports/new`（プロジェクトからは `?project_id=識別子`。Redmine と同じ URL）。作業時間の一覧の「インポート」から開く。
+- **権限**：`import_time_entries` と `log_time` がどこかのプロジェクトにあること（`TimeEntryImport.authorized?`）。対象のプロジェクトは `log_time` のあるもの（`import_time_entries` は問わない。Redmine と同じ）。一覧のボタンはプロジェクトの中ならそのプロジェクトの権限で出す。
+- **対応付け**：プロジェクト、作業分類（固定か列。プロジェクトの作業分類から名前で探す）、ユーザー（`log_time_for_other_users` があるときだけ。固定（既定は自分）か列。プロジェクトの時間を記録できる有効なメンバーと自分から `detect_by_keyword`。権限がなければ列があっても自分）、チケット、日付、時間（`1:30`・`1h` なども可）、コメント、作業時間のカスタムフィールド（全部）。見出しの名前かラベルで自動の対応付け。
+- **行ごとの処理**（`build_object`）：チケットがあればそのプロジェクト（時間を記録できるときだけ。できなければプロジェクトなし）、なければ対応付けのプロジェクト。`safe_attributes` と検証は画面の作業時間と同じ（`TimeEntryService.importEntry`。コントローラーの確認はしない）。
+- **エラーの文**：Rails と同じ順（必須 → 必須の設定 → 時間の数値 → コメントの長さ → 日付 → `validate_time_entry`）で、同じ項目に 2 つ出る場合も同じ（プロジェクトなし：「Project cannot be blank」「Project is invalid」。日付でない値：Rails の日付の変換が nil になる値（日付がない年月日・数字のない文字）は「cannot be blank」と「is not a valid date」、ほかは後者だけ）。
+- あわせて直したこと（T-502・REST API にも効く）：
+  - 検証エラーの順序が保たれていなかった（`ValidationException` が `Map.copyOf` で並びを失っていた）。検証した順にした。
+  - 日本語の完全なメッセージを項目名と文の間に空白を入れる形にした（Redmine の ja.yml に `errors.format` がなく、Rails の既定 `%{attribute} %{message}` になる。「ユーザー を入力してください」）。日付でない値の文を Redmine の訳（「は日付を入力してください」）にした。作業時間の項目名（日付・時間・作業分類・コメント・チケット）を言語ファイルに追加。
+- Redmine との違い：複数の値を持つ作業時間のカスタムフィールドは最初の値だけを保存する（作業時間の画面と同じく複数の値に未対応）。Rails の日付の変換（`Date._parse`）は近似（上記）。
+- 確かめたこと：同じ CSV（13 行：ほかの人の時間、別のプロジェクトのチケット、ないユーザー・作業分類・チケット、`#1`、時間 `1:30`・`1h`・`x`・`-1`・空、日付の空・`abc`・`2026/02/30`・`2026-02-30`・`2026-13-01`・`12-04-2026`）を Redmine 7.0.3 と tamacat-tickets で取り込み、保存した作業時間（プロジェクト・作成者・ユーザー・チケット・時間・作業分類・日付・年月週）と `import_items` の文（英語・日本語）と `imports.settings` が一致すること（違いは `ttkt_digest` だけ）。お互いのインポートの結果を表示できること。権限（なしで 403、`log_time` のないプロジェクトは選べない）。
 
 ---
 

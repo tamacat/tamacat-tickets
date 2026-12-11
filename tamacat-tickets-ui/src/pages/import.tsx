@@ -53,11 +53,20 @@ interface MappingData extends Defaults {
   preview: string[][];
   projects: { id: number; name: string; level: number }[];
   projectId: number | null;
-  trackers: Opt[];
   customFields: Opt[];
-  canCreateCategories: boolean;
-  canCreateVersions: boolean;
+  // issues
+  trackers?: Opt[];
+  canCreateCategories?: boolean;
+  canCreateVersions?: boolean;
+  // time entries
+  activities?: Opt[];
+  users?: Opt[];
+  otherUsers?: boolean;
+  currentUserId?: number;
 }
+
+/** What is imported: Redmine's IssueImport or TimeEntryImport. */
+type Kind = 'issues' | 'time_entries';
 
 interface Progress {
   id: string;
@@ -66,13 +75,46 @@ interface Progress {
   finished: boolean;
 }
 
+interface SavedIssue {
+  position: number;
+  id: number;
+  tracker: string;
+  status: string;
+  subject: string;
+}
+
+interface SavedEntry {
+  id: number;
+  project: string;
+  projectIdentifier: string;
+  userId: number;
+  user: string;
+  activity: string;
+  issueId: number | null;
+  issue?: string;
+  spentOn: string;
+  hours: number;
+  comments: string;
+}
+
 interface Result {
   id: string;
+  type: Kind;
   total: number;
   finished: boolean;
-  saved: { position: number; id: number; tracker: string; status: string; subject: string }[];
+  saved: (SavedIssue | SavedEntry)[];
   failed: { position: number; message: string }[];
 }
+
+/** The core fields of the time entries' mapping page (TimeEntryImport), in Redmine's order. */
+const ENTRY_FIELDS: [string, string, boolean][] = [
+  ['issue_id', 'timelog.issue', false],
+  ['spent_on', 'timelog.date', true],
+  ['hours', 'timelog.hours', true],
+  ['comments', 'timelog.comments', false],
+];
+
+const title = (kind: Kind) => t(kind === 'issues' ? 'import.issues' : 'import.timeEntries');
 
 /** The core fields of the mapping page (IssueImport), in Redmine's order. */
 const FIELDS: [string, string][] = [
@@ -119,7 +161,7 @@ async function runAll(first: Promise<Progress>, file: string, onProgress: (p: Pr
   return p;
 }
 
-function ImportWizard({ project }: { project?: string }) {
+function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
   const [files, setFiles] = useState<File[]>([]);
   const [file, setFile] = useState<string>('');
   const [defaults, setDefaults] = useState<Defaults | null>(null);
@@ -145,7 +187,7 @@ function ImportWizard({ project }: { project?: string }) {
     setLoading(true);
     try {
       const b64 = await base64(f);
-      const d = await api.post<Defaults>('/api/imports/issues/defaults', { file: b64, project });
+      const d = await api.post<Defaults>(`/api/imports/${kind}/defaults`, { file: b64, project });
       setFile(b64);
       setDefaults(d);
       setSettings(d.settings);
@@ -175,14 +217,18 @@ function ImportWizard({ project }: { project?: string }) {
     setLoading(true);
     setError('');
     try {
-      const d = await api.post<MappingData>('/api/imports/issues/mapping', { file, settings, mapping: m });
+      const d = await api.post<MappingData>(`/api/imports/${kind}/mapping`, { file, settings, mapping: m });
       // like Redmine's form, every field is in the mapping from now on (no automatic mapping again)
       const all: Record<string, string> = {};
-      for (const k of ['project_id', 'tracker', 'status', 'parent_issue_id', 'unique_id', ...FIELDS.map((f) => f[0]),
-        ...RELATIONS.map((r) => `relation_${r}`), ...d.customFields.map((f) => `cf_${f.id}`)]) {
+      const keys = kind === 'issues'
+        ? ['project_id', 'tracker', 'status', 'parent_issue_id', 'unique_id', ...FIELDS.map((f) => f[0]), ...RELATIONS.map((r) => `relation_${r}`)]
+        : ['project_id', 'activity', ...(d.otherUsers ? ['user'] : []), ...ENTRY_FIELDS.map((f) => f[0])];
+      for (const k of [...keys, ...d.customFields.map((f) => `cf_${f.id}`)]) {
         all[k] = '';
       }
       const next = { ...all, ...d.mapping };
+      // the user: the importing user unless chosen (mapping_select_tag's default_value)
+      if (kind === 'time_entries' && d.otherUsers && !d.mapping.user) next.user = `value:${d.currentUserId}`;
       if (d.projectId != null) next.project_id = String(d.projectId);
       setMapping(next);
       setData(d);
@@ -208,11 +254,30 @@ function ImportWizard({ project }: { project?: string }) {
       />
     </FormField>
   );
-  const trackerOptions: SelectProps.OptionGroup[] = [
-    { label: t('field.tracker'), options: (data?.trackers ?? []).map((tr) => ({ value: `value:${tr.id}`, label: tr.name })) },
-    { label: t('import.column'), options: columns.slice(1) },
-  ];
-  const trackerSelected = [...trackerOptions[0].options, ...columns.slice(1)].find((o) => o.value === mapping.tracker);
+  /** mapping_select_tag with :values: a fixed value or a column. */
+  const valueOrColumn = (key: string, label: string, values: Opt[], reload = false) => {
+    const groups: SelectProps.OptionGroup[] = [
+      { label, options: values.map((v) => ({ value: `value:${v.id}`, label: v.name })) },
+      { label: t('import.column'), options: columns.slice(1) },
+    ];
+    const selected = [...groups[0].options, ...columns.slice(1)].find((o) => o.value === mapping[key]);
+    return (
+      <FormField key={key} label={label} errorText={error && !mapping[key] ? t('error.blank') : undefined}>
+        <Select
+          selectedOption={selected ?? null}
+          options={groups}
+          placeholder={t('issues.choose')}
+          onChange={(e) => {
+            const next = { ...mapping, [key]: e.detail.selectedOption.value ?? '' };
+            if (reload) void loadMapping(next);
+            else setMapping(next);
+          }}
+        />
+      </FormField>
+    );
+  };
+  const required = kind === 'issues' ? ['tracker', 'subject']
+    : ['activity', ...(data?.otherUsers ? ['user'] : []), ...ENTRY_FIELDS.filter((f) => f[2]).map((f) => f[0])];
 
   const option = (value: string, label: string) => ({ value, label });
   const separators = [option(',', t('import.comma')), option(';', t('import.semicolon'))];
@@ -233,7 +298,7 @@ function ImportWizard({ project }: { project?: string }) {
       }
       if (await loadMapping(mapping)) setStep(1);
     } else if (step === 1) {
-      if (!mapping.tracker || !mapping.subject) {
+      if (required.some((k) => !mapping[k])) {
         setError(t('import.required'));
         return;
       }
@@ -246,7 +311,7 @@ function ImportWizard({ project }: { project?: string }) {
     setLoading(true);
     setError('');
     try {
-      const p = await runAll(api.post<Progress>('/api/imports/issues', { file, settings, mapping }), file, setProgress);
+      const p = await runAll(api.post<Progress>(`/api/imports/${kind}`, { file, settings, mapping }), file, setProgress);
       window.location.href = url(`/imports/${p.id}`);
     } catch (e) {
       setError(errorText(e));
@@ -254,7 +319,9 @@ function ImportWizard({ project }: { project?: string }) {
     }
   };
 
-  const cancelPath = project ? `${projectPath(project)}/issues` : '/issues';
+  const cancelPath = kind === 'issues'
+    ? (project ? `${projectPath(project)}/issues` : '/issues')
+    : (project ? `${projectPath(project)}/time_entries` : '/time_entries');
 
   return (
     <Wizard
@@ -267,7 +334,7 @@ function ImportWizard({ project }: { project?: string }) {
       i18nStrings={{
         stepNumberLabel: (n) => t('import.step', { n }),
         collapsedStepsLabel: (n, c) => t('import.stepOf', { n, count: c }),
-        navigationAriaLabel: t('import.issues'),
+        navigationAriaLabel: title(kind),
         cancelButton: t('common.cancel'),
         previousButton: t('import.previous'),
         nextButton: t('import.next'),
@@ -340,16 +407,17 @@ function ImportWizard({ project }: { project?: string }) {
                         onChange={(e) => void loadMapping({ ...mapping, project_id: e.detail.selectedOption.value ?? '' })}
                       />
                     </FormField>
-                    <FormField label={t('field.tracker')} errorText={error && !mapping.tracker ? t('error.blank') : undefined}>
-                      <Select
-                        selectedOption={trackerSelected ?? null}
-                        options={trackerOptions}
-                        placeholder={t('issues.choose')}
-                        onChange={(e) => void loadMapping({ ...mapping, tracker: e.detail.selectedOption.value ?? '' })}
-                      />
-                    </FormField>
-                    {column('status', t('field.status'))}
+                    {kind === 'issues' ? valueOrColumn('tracker', t('field.tracker'), data.trackers ?? [], true)
+                      : valueOrColumn('activity', t('timelog.activity'), data.activities ?? [])}
+                    {kind === 'issues' ? column('status', t('field.status'))
+                      : data.otherUsers && valueOrColumn('user', t('field.user'), data.users ?? [])}
                   </ColumnLayout>
+                  {kind === 'time_entries' ? (
+                    <ColumnLayout columns={2}>
+                      <SpaceBetween size="s">{ENTRY_FIELDS.map(([k, label, req]) => column(k, t(label), req))}</SpaceBetween>
+                      <SpaceBetween size="s">{data.customFields.map((f) => column(`cf_${f.id}`, f.name))}</SpaceBetween>
+                    </ColumnLayout>
+                  ) : (
                   <ColumnLayout columns={2}>
                     <SpaceBetween size="s">
                       {FIELDS.slice(0, 6).map(([k, label]) => (
@@ -375,15 +443,18 @@ function ImportWizard({ project }: { project?: string }) {
                       {data.customFields.map((f) => column(`cf_${f.id}`, f.name))}
                     </SpaceBetween>
                   </ColumnLayout>
+                  )}
                 </SpaceBetween>
               </Container>
-              <Container header={<Header variant="h2">{t('import.relations')}</Header>}>
-                <ColumnLayout columns={2}>
-                  {column('parent_issue_id', t('field.parent'))}
-                  {column('unique_id', t('import.uniqueId'))}
-                  {RELATIONS.map((r) => column(`relation_${r}`, t(`relation.${r}`)))}
-                </ColumnLayout>
-              </Container>
+              {kind === 'issues' && (
+                <Container header={<Header variant="h2">{t('import.relations')}</Header>}>
+                  <ColumnLayout columns={2}>
+                    {column('parent_issue_id', t('field.parent'))}
+                    {column('unique_id', t('import.uniqueId'))}
+                    {RELATIONS.map((r) => column(`relation_${r}`, t(`relation.${r}`)))}
+                  </ColumnLayout>
+                </Container>
+              )}
               <Table
                 header={<Header variant="h2" counter={`(${data.total})`}>{t('import.preview')}</Header>}
                 variant="container"
@@ -410,7 +481,7 @@ function ImportWizard({ project }: { project?: string }) {
                 {progress && (
                   <ProgressBar
                     value={progress.total ? Math.round((progress.current * 100) / progress.total) : 0}
-                    label={t('import.issues')}
+                    label={title(kind)}
                     description={t('import.running', { current: progress.current, total: progress.total })}
                   />
                 )}
@@ -423,8 +494,8 @@ function ImportWizard({ project }: { project?: string }) {
   );
 }
 
-/** {@code imports#show}: the saved issues and the rows that failed; an unfinished import runs on with its file. */
-function ImportResult({ id }: { id: string }) {
+/** {@code imports#show}: the saved objects and the rows that failed; an unfinished import runs on with its file. */
+function ImportResult({ id, onKind }: { id: string; onKind: (kind: Kind) => void }) {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -432,7 +503,10 @@ function ImportResult({ id }: { id: string }) {
   const [running, setRunning] = useState(false);
 
   const load = () =>
-    api.get<Result>(`/api/imports/${id}`).then(setResult).catch((e) => setError(errorText(e)));
+    api.get<Result>(`/api/imports/${id}`).then((r) => {
+      setResult(r);
+      onKind(r.type);
+    }).catch((e) => setError(errorText(e)));
   useEffect(() => {
     void load();
   }, [id]);
@@ -501,12 +575,12 @@ function ImportResult({ id }: { id: string }) {
           ]}
         />
       )}
-      {done > 0 && (
+      {done > 0 && result.type === 'issues' && (
         <Table
           header={<Header variant="h2" counter={`(${done})`}>{t('import.saved')}</Header>}
           variant="container"
           wrapLines
-          items={result.saved}
+          items={result.saved as SavedIssue[]}
           columnDefinitions={[
             { id: 'id', header: '#', cell: (s) => <Link href={url(issuePath(s.id))}>{s.id}</Link>, width: 90 },
             { id: 'tracker', header: t('field.tracker'), cell: (s) => s.tracker },
@@ -515,34 +589,60 @@ function ImportResult({ id }: { id: string }) {
           ]}
         />
       )}
+      {done > 0 && result.type === 'time_entries' && (
+        <Table
+          header={<Header variant="h2" counter={`(${done})`}>{t('import.savedTimeEntries')}</Header>}
+          variant="container"
+          wrapLines
+          items={result.saved as SavedEntry[]}
+          columnDefinitions={[
+            { id: 'project', header: t('field.project'), cell: (e) => <Link href={url(`${projectPath(e.projectIdentifier)}/time_entries`)}>{e.project}</Link> },
+            { id: 'user', header: t('field.user'), cell: (e) => e.user },
+            { id: 'activity', header: t('timelog.activity'), cell: (e) => e.activity },
+            { id: 'issue', header: t('timelog.issue'), cell: (e) => (e.issueId ? <Link href={url(issuePath(e.issueId))}>{e.issue}</Link> : '') },
+            { id: 'spentOn', header: t('timelog.date'), cell: (e) => e.spentOn },
+            { id: 'hours', header: t('timelog.hours'), cell: (e) => e.hours.toFixed(2) },
+            { id: 'comments', header: t('timelog.comments'), cell: (e) => e.comments },
+          ]}
+        />
+      )}
     </SpaceBetween>
   );
 }
 
-/** Redmine's imports pages: /issues/imports/new, /projects/{id}/issues/imports/new, /imports/{id}. */
+/**
+ * Redmine's imports pages: /issues/imports/new, /projects/{id}/issues/imports/new,
+ * /time_entries/imports/new[?project_id=], /imports/{id}.
+ */
 function ImportPage() {
   const seg = window.location.pathname.substring(boot.contextPath.length).split('/').filter(Boolean).map(decodeURIComponent);
-  const project = seg[0] === 'projects' ? seg[1] : undefined;
   const importId = seg[0] === 'imports' ? seg[1] : undefined;
+  const [kind, setKind] = useState<Kind>(seg[0] === 'time_entries' ? 'time_entries' : 'issues');
+  const project = seg[0] === 'projects' ? seg[1]
+    : seg[0] === 'time_entries' ? new URLSearchParams(window.location.search).get('project_id') ?? undefined : undefined;
+  const list = kind === 'issues' ? { text: t('nav.issues'), path: 'issues' } : { text: t('timelog.title'), path: 'time_entries' };
+  const here = importId ? `/imports/${importId}` : project && kind === 'issues' ? `${projectPath(project)}/issues/imports/new`
+    : `/${list.path}/imports/new${project ? `?project_id=${encodeURIComponent(project)}` : ''}`;
   const breadcrumbs = project
     ? [
         { text: t('nav.projects'), href: '/projects' },
         { text: project, href: projectPath(project) },
-        { text: t('nav.issues'), href: `${projectPath(project)}/issues` },
-        { text: t('import.issues'), href: `${projectPath(project)}/issues/imports/new` },
+        { text: list.text, href: `${projectPath(project)}/${list.path}` },
+        { text: title(kind), href: here },
       ]
     : [
-        { text: t('nav.issues'), href: '/issues' },
-        { text: t('import.issues'), href: importId ? `/imports/${importId}` : '/issues/imports/new' },
+        { text: list.text, href: `/${list.path}` },
+        { text: title(kind), href: here },
       ];
   return (
-    <Shell active={project ? '/projects' : '/issues'} breadcrumbs={breadcrumbs} contentType={importId ? 'default' : 'form'}>
+    <Shell active={project || kind === 'time_entries' ? '/projects' : '/issues'} breadcrumbs={breadcrumbs}
+      contentType={importId ? 'default' : 'form'}>
       {importId ? (
-        <ContentLayout header={<Header variant="h1">{t('import.issues')}</Header>}>
-          <ImportResult id={importId} />
+        <ContentLayout header={<Header variant="h1">{title(kind)}</Header>}>
+          <ImportResult id={importId} onKind={setKind} />
         </ContentLayout>
       ) : (
-        <ImportWizard project={project} />
+        <ImportWizard kind={kind} project={project} />
       )}
     </Shell>
   );

@@ -215,6 +215,9 @@ public class TimeEntriesApi extends ApiServlet {
 				.add("total", r.total()).add("totalHours", r.totalHours()).add("totalHoursText", s.formatHours(r.totalHours()))
 				.add("page", r.page()).add("perPage", r.perPage()).add("perPageOptions", Json.createArrayBuilder(PER_PAGE))
 				.add("canLog", p != null ? access.allowedTo("log_time", p.id()) : access.allowedToGlobally("log_time"))
+				// the "Import" link (T-503): import_time_entries and log_time in the project, or in some project
+				.add("canImport", p != null ? access.allowedTo("import_time_entries", p.id()) && access.allowedTo("log_time", p.id())
+						: org.tamacat.tickets.imports.TimeEntryImportService.authorized(access))
 				.add("activities", options(activityFilterOptions(p)))
 				.add("entries", entries).build());
 	}

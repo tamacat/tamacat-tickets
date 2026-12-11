@@ -375,7 +375,7 @@ public final class TimeEntryService {
 	// =========================================================================================
 
 	/** Project#activities: the active shared ones not overridden, and the project's own. */
-	List<Option> activities(Long projectId) {
+	public List<Option> activities(Long projectId) {
 		if (projectId == null) {
 			return db.queryList(PreparedSql.of("select id, name from enumerations where type = 'TimeEntryActivity' and project_id is null"
 					+ " and active = ? order by position, id", true), r -> new Option(r.getLong(1), r.getString(2)));
@@ -434,7 +434,7 @@ public final class TimeEntryService {
 	}
 
 	/** assignable_users: active members whose roles may log time, and the user. */
-	List<Option> assignableUsers(long projectId, UserAccount current) {
+	public List<Option> assignableUsers(long projectId, UserAccount current) {
 		List<Option> users = new ArrayList<>(db.queryList(PreparedSql.of("select distinct u.id, u.firstname, u.lastname, u.login from members m"
 				+ " join users u on u.id = m.user_id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
 				+ " where m.project_id = ? and u.status = 1 and u.type = 'User' and r.permissions like ? order by u.firstname, u.lastname, u.id",
@@ -449,7 +449,7 @@ public final class TimeEntryService {
 		return users;
 	}
 
-	List<CustomField> customFields() {
+	public List<CustomField> customFields() {
 		return db.queryList(PreparedSql.of("select id, name, field_format, is_required, possible_values, default_value, multiple from custom_fields"
 				+ " where type = 'TimeEntryCustomField' order by position, id"), r -> new CustomField(r.getLong("id"), r.getString("name"),
 						r.getString("field_format"), r.getBoolean("is_required"), possibleValues(r.getString("possible_values")),
@@ -532,6 +532,34 @@ public final class TimeEntryService {
 			throw new ForbiddenException();
 		}
 		validate(r, user, access, true);
+		return insert(r);
+	}
+
+	/**
+	 * A new entry of an import ({@code TimeEntryImport#build_object}): {@code TimeEntry.new} in the
+	 * project (null when the issue's project is not allowed), then {@code safe_attributes} with the
+	 * given params and the validations, as the form; no check of the controller.
+	 */
+	public long importEntry(UserAccount user, Long projectId, Map<String, Object> params) {
+		AccessControl access = AccessControl.forUser(db, user);
+		Rec r = new Rec();
+		r.projectId = projectId;
+		r.authorId = user.id();
+		r.activityId = defaultActivityId(user, r.projectId); // TimeEntry#initialize
+		r.changed.addAll(Set.of("project_id", "author_id"));
+		if (r.activityId != null) {
+			r.changed.add("activity_id");
+		}
+		safeAttributes(r, params, user, access);
+		if (r.projectId == null && r.issueId != null) {
+			// set_project_if_nil
+			db.queryOne(PreparedSql.of("select project_id from issues where id = ?", r.issueId), x -> x.getLong(1)).ifPresent(p -> r.projectId = p);
+		}
+		validate(r, user, access, true);
+		return insert(r);
+	}
+
+	private long insert(Rec r) {
 		Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
 		return db.inTransaction(tx -> {
 			long id = tx.insertAndGetKey(PreparedSql.of("insert into time_entries (project_id, author_id, user_id, issue_id, hours, comments,"
@@ -755,7 +783,12 @@ public final class TimeEntryService {
 		return new ProjectRepository(db).find(key).map(Project::id).orElse(null);
 	}
 
-	/** TimeEntry validations (field: message key). */
+	/**
+	 * TimeEntry validations (field: message key), in Rails' order: the presences, the required
+	 * fields, the numericality of hours, the length of comments, the date, then
+	 * {@code validate_time_entry}. A second message of a field has the key "field#2"
+	 * ({@code ErrorMessages} drops the suffix).
+	 */
 	private void validate(Rec r, UserAccount user, AccessControl access, boolean isNew) {
 		ValidationException.Collector e = new ValidationException.Collector();
 		if (r.userId == null) {
@@ -770,8 +803,9 @@ public final class TimeEntryService {
 		if (r.hours == null) {
 			e.add("hours", "error.blank");
 		}
-		if (r.spentOn == null) {
-			e.add("spent_on", r.spentOnRaw == null ? "error.blank" : "error.invalid");
+		// a text that is not a date: blank as well when Rails' date cast gives nil
+		if (r.spentOn == null && (r.spentOnRaw == null || dateCastNil(r.spentOnRaw))) {
+			e.add("spent_on", "error.blank");
 		}
 		List<String> required = settings.getStringList("timelog_required_fields", List.of());
 		if (required.contains("issue_id") && r.issueId == null) {
@@ -785,6 +819,10 @@ public final class TimeEntryService {
 		}
 		if (r.comments != null && r.comments.length() > 1024) {
 			e.add("comments", "error.tooLong");
+		}
+		if (r.spentOnRaw != null) {
+			// validates :spent_on, :date => true
+			e.add(dateCastNil(r.spentOnRaw) ? "spent_on#2" : "spent_on", "error.notADate");
 		}
 		if (r.hours instanceof Double h) {
 			if (h < 0) {
@@ -802,7 +840,9 @@ public final class TimeEntryService {
 				}
 			}
 		}
-		if (r.projectId != null && !new ProjectRepository(db).findById(r.projectId).isPresent()) {
+		if (r.projectId == null) {
+			e.add("project_id#2", "error.invalid"); // project.nil?: after "cannot be blank"
+		} else if (!new ProjectRepository(db).findById(r.projectId).isPresent()) {
 			e.add("project_id", "error.invalid");
 		}
 		if (r.invalidUser || (r.changed.contains("user_id") && r.userId != null && !r.userId.equals(r.authorId)
@@ -848,6 +888,24 @@ public final class TimeEntryService {
 	}
 
 	// ---- helpers ------------------------------------------------------------------------------
+
+	/**
+	 * Whether Rails' date cast of a text that is not "YYYY-MM-DD" gives nil: year, month and day of
+	 * no such date, or a text with no number ({@code Date._parse} finds no date); other texts are
+	 * taken as some date (an approximation of {@code Date._parse}).
+	 */
+	static boolean dateCastNil(String raw) {
+		Matcher m = Pattern.compile("\\A\\s*(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})\\s*\\z").matcher(raw);
+		if (m.matches()) {
+			try {
+				LocalDate.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)));
+				return false;
+			} catch (java.time.DateTimeException e) {
+				return true;
+			}
+		}
+		return !raw.matches("(?s).*\\d.*");
+	}
 
 	/** String#to_hours: "1.5", "1,5", "1h", "1:30", "1h30", "90m", "1 hour 30 min"; null when not readable. */
 	public static Double toHours(String value) {

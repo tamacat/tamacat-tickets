@@ -58,6 +58,7 @@ interface ListData {
   page: number;
   perPage: number;
   canLog: boolean;
+  canImport?: boolean;
   activities: Ref[];
   entries: Entry[];
 }
@@ -174,6 +175,14 @@ function ListPage() {
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button onClick={() => go(`${base}/report${window.location.search}`)}>{t('timelog.report')}</Button>
                     <Button iconName="download" onClick={() => setCsvOpen(true)}>CSV</Button>
+                    {data.canImport && !boot.readOnly && (
+                      <Button
+                        iconName="upload"
+                        href={url(`/time_entries/imports/new${data.project ? `?project_id=${encodeURIComponent(data.project.identifier)}` : ''}`)}
+                      >
+                        {t('import.button')}
+                      </Button>
+                    )}
                     {data.canLog && (
                       <Button variant="primary" onClick={() => go(`${base}/new`)}>
                         {t('timelog.log')}
