@@ -186,7 +186,7 @@ final class Recipients {
 	}
 
 	/** {@code Project#users}: the active users who are members. */
-	private List<Person> projectUsers(long projectId) {
+	List<Person> projectUsers(long projectId) {
 		return db.queryList(PreparedSql.of("select " + COLUMNS + " from members join users on users.id = members.user_id"
 				+ " where members.project_id = ? and users.type = 'User' and users.status = ? order by members.id", projectId,
 				UserAccount.STATUS_ACTIVE), Recipients::person);

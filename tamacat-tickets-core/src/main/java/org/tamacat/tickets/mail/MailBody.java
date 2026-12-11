@@ -244,6 +244,54 @@ final class MailBody {
 		return new Parts(subject, layoutText(text.toString(), s), layoutHtml(html.toString(), s));
 	}
 
+	// ---- news (T-601) ---------------------------------------------------------------------------
+
+	/** {@code news_added.text} / {@code .html}: the title and link, the author, the description, the attachments. */
+	Parts newsAdded(Notifier.NewsRow n, Person u, Recipients r, String authorName, String lang, MailSettings s) {
+		String subject = "[" + n.projectName() + "] " + texts.get(lang, "mail.news") + ": " + n.title();
+		String url = s.baseUrl() + "/news/" + n.id();
+		List<IssueDetailService.AttachmentView> files = db.queryList(PreparedSql.of("select id, filename, filesize, description, created_on"
+				+ " from attachments where container_type = 'News' and container_id = ? order by created_on, id", n.id()),
+				x -> new IssueDetailService.AttachmentView(x.getLong(1), x.getString(2), x.getLong(3), null, x.getString(4), null, null,
+						x.getInstant("created_on")));
+		String description = n.description() == null ? "" : n.description();
+		StringBuilder t = new StringBuilder(n.title()).append('\n').append(url).append('\n').append(authorName).append("\n\n")
+				.append(description).append("\n\n");
+		StringBuilder h = new StringBuilder("<h1><a href=\"").append(esc(url)).append("\">").append(esc(n.title())).append("</a></h1>\n<em>")
+				.append(esc(authorName)).append("</em>\n\n");
+		Viewer v = viewer(u, r);
+		List<FormatContext.AttachmentRef> refs = files.stream()
+				.map(a -> new FormatContext.AttachmentRef(a.id(), a.filename(), a.description(), a.createdOn())).toList();
+		String[] base = splitBase(s.baseUrl());
+		h.append(absolute(new TextFormatter(db, settings).toHtml(description, new FormatContext(v.access(), v.account(), n.projectId(), refs,
+				base[1], null, lang)), base[0])).append("\n\n");
+		if (!files.isEmpty()) {
+			t.append(pad("---" + texts.get(lang, "mail.files"), 40)).append('\n');
+			files.forEach(a -> t.append(a.filename()).append(" (").append(humanSize(a.filesize(), lang)).append(")\n"));
+			h.append("<fieldset class=\"attachments\"><legend>").append(esc(texts.get(lang, "mail.files"))).append("</legend>\n");
+			files.forEach(a -> h.append("  <a href=\"").append(esc(s.baseUrl() + "/attachments/download/" + a.id() + "/"
+					+ URLEncoder.encode(a.filename(), StandardCharsets.UTF_8).replace("+", "%20")))
+					.append("\">").append(esc(a.filename())).append("</a> (").append(esc(humanSize(a.filesize(), lang))).append(")<br />\n"));
+			h.append("</fieldset>\n");
+		}
+		return new Parts(subject, layoutText(t.toString(), s), layoutHtml(h.toString(), s));
+	}
+
+	/** {@code news_comment_added.text} / {@code .html}: the news, "X wrote:" and the comment. */
+	Parts newsComment(Notifier.NewsRow n, String content, Person u, Recipients r, String authorName, String lang, MailSettings s) {
+		Viewer v = viewer(u, r);
+		String subject = "Re: [" + n.projectName() + "] " + texts.get(lang, "mail.news") + ": " + n.title();
+		String url = s.baseUrl() + "/news/" + n.id();
+		String wrote = texts.format(lang, "mail.userWrote", Map.of("value", authorName));
+		String c = content == null ? "" : content;
+		String text = n.title() + "\n" + url + "\n\n" + wrote + "\n\n" + c + "\n\n"; // a blank line before the signature, as Redmine
+		String[] base = splitBase(s.baseUrl());
+		String html = "<h1><a href=\"" + esc(url) + "\">" + esc(n.title()) + "</a></h1>\n\n<p>" + esc(wrote) + "</p>\n\n"
+				+ absolute(new TextFormatter(db, settings).toHtml(c, new FormatContext(v.access(), v.account(), n.projectId(), List.of(), base[1], null, lang)),
+						base[0]) + "\n\n";
+		return new Parts(subject, layoutText(text, s), layoutHtml(html, s));
+	}
+
 	// ---- test -----------------------------------------------------------------------------------
 
 	Parts testEmail(String lang, MailSettings s) {

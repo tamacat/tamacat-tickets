@@ -630,6 +630,21 @@ Redmine 7.0.3 の `UserImport`。T-502・T-503 と同じ仕組み（`ImportSuppo
 - Redmine との違い：上記のメール。Redmine のインポートは `user_preferences` を作らない（初めて読むときにその時の既定で作る）が、tamacat-tickets は管理画面と同じく作成時に既定の値で作る。文言は言語ファイルによる（「(minimum is 8 characters)」などの数は出さない。REST API の検証エラーと同じ）。
 - 確かめたこと：同じ CSV（13 行：言語の大文字・不明な言語・`ja-JP`、`yes`・`no`・`1`・`はい`、ステータスの `locked`・`registered`・`Locked`・`anon`、パスワードなし・短い、使われているログイン ID（大文字小文字違い）とメールアドレス、ファイル内での重複、不正なログイン ID・メールアドレス、空の項目、長すぎる名）を Redmine 7.0.3 と tamacat-tickets で取り込み、保存したユーザー（名前・管理者・ステータス・言語・認証方式・通知・変更の強制・パスワードの有無・メールアドレス）と `import_items` の文の数と順（英語・日本語）が一致すること。管理者でなければ 403 になること。
 
+### 5.29 ニュース（T-601）
+Redmine 7.0.3 の `NewsController`・`CommentsController`・`News`・`Comment`。テーブル（`news`・`comments`・`watchers`・`attachments`・`reactions`）とプロジェクトのモジュール `news` をそのまま使う。サービスは `NewsService`、画面 API は `/api/news/...`（`NewsApi`）、画面は `/news`・`/news/{id}`・`/news/{id}/edit`・`/news/new`・`/projects/{id}/news`・`/projects/{id}/news/new`（Redmine と同じ URL、画面のまとまりは `news`）。
+- **権限**：見る `view_news`（`News.visible`）、追加・編集・削除・添付の削除・コメントの削除 `manage_news`、コメント `comment_news`。閉じたプロジェクト・アーカイブは読み取りだけ。見えないニュースは 403、ないものは 404。
+- **一覧**：作成日時の新しい順、画面は 10 件ずつ（Redmine と同じ）。全体の一覧はプロジェクト名を付ける。Redmine は作成日時だけで並べる（同じ秒のものは DB の返す順）が、tamacat-tickets は ID の降順を加えて順を決める。
+- **作成・編集**：タイトル（必須、60 文字まで）・サマリー（255 文字まで）・説明（必須）、添付（アップロードのトークン）。検証の順は Redmine と同じ（タイトル、説明）。サマリーがなければ空文字で保存する。作成者はウォッチャーになる（`acts_as_watchable` の `add_author_as_watcher`）。
+- **削除**：コメント・添付（ほかで使われないファイルも消す）・ウォッチャー・リアクションも消す。
+- **コメント**：本文が空なら誤り。`comments_count` を数え直す。並びは個人設定の「コメントの表示順」に従う。
+- **ウォッチ**：ニュース（`News`）と、プロジェクトのニュースのモジュール（`EnabledModule`、一覧の「ウォッチ」）。
+- **リアクション**（T-501）：ニュースとコメント（`News`・`Comment`）。
+- **通知メール**（5.21）：`news_added` は `News#notified_users`（プロジェクトのメンバーで、メール通知が空・`none` でなく `view_news` のある人）とモジュールのウォッチャー（非公開のプロジェクトではメンバーだけ）。`news_comment_added` は `notified_users` とニュースのウォッチャー（`view_news` のある人）。件名・Message-ID・References・本文（テキスト・HTML、添付の一覧）は Redmine と同じ形。
+- **活動・検索**：活動の種類 `news`（既定で表示、`view_news`）、検索の種類 `news`（タイトル・サマリー・説明、添付のファイル名・説明）。
+- **プロジェクトの概要とホーム**：概要に「ニュース」へのリンクと最新ニュース（5 件）、ホームに見えるニュースの最新 5 件（`WelcomeController#index`）。サイドの案内に「ニュース」。
+- **REST API**（5.9）：`GET /news.json`・`/projects/{id}/news.json`（offset・limit・total_count）、`GET /news/{id}.json`（`include=attachments,comments`）、`POST /projects/{id}/news.json`（または `/news.json` と `project_id`）、`PUT`・`DELETE /news/{id}.json`（204）。あわせて、REST API の書き込み（チケット・作業時間・Wiki・ニュース）でも画面 API と同じく通知メールを送るようにした（T-401 では送っていなかった）。
+- 確かめたこと：Redmine 7.0.3 と同じ DB で、REST API による作成（行・ウォッチャー）・検証エラー（数と順。文言は言語ファイルによる）・更新と添付・削除（コメント・ウォッチャー・添付の行）・一覧と表示（`include` を含む JSON が一致）・権限（メンバーでロールに権限がない人の 403、存在しないもの 404）が一致すること。通知メールの宛先（作成者の `no_self_notified`、モジュールのウォッチャー）・件名・Message-ID・References・本文が一致すること。検索の結果（種類・タイトルのみ・添付のみ）が一致すること。画面（一覧・表示・コメント・編集の検証・追加・ホーム・概要・活動・検索）をブラウザーで確認。
+
 ## 6. セキュリティ
 tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 

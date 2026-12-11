@@ -33,6 +33,14 @@ public final class MailEvents {
 	public record WikiContentUpdated(long contentId, String oldText) implements Event {
 	}
 
+	/** A news added (T-601, {@code news_added}). */
+	public record NewsAdded(long newsId) implements Event {
+	}
+
+	/** A comment on a news (T-601, {@code news_comment_added}). */
+	public record NewsCommentAdded(long commentId) implements Event {
+	}
+
 	/** {@code Mailer.deliver_lost_password}: the recovery token, to the address the user gave. */
 	public record LostPassword(long userId, String token, String recipient) implements Event {
 	}

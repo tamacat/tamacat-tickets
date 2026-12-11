@@ -298,6 +298,11 @@ public final class AttachmentService {
 			return db.queryOne(PreparedSql.of("select w.project_id from wiki_pages p join wikis w on w.id = p.wiki_id where p.id = ?",
 					a.containerId()), r -> r.getLong(1)).map(pid -> access.allowedTo("view_wiki_pages", pid)).orElse(false);
 		}
+		if ("News".equals(a.containerType())) {
+			// acts_as_attachable: view_news in the news' project (T-601)
+			return db.queryOne(PreparedSql.of("select project_id from news where id = ?", a.containerId()), r -> r.getLong(1))
+					.map(pid -> access.allowedTo("view_news", pid)).orElse(false);
+		}
 		if (!"Issue".equals(a.containerType())) {
 			return false; // other containers come later (files, documents, ...)
 		}

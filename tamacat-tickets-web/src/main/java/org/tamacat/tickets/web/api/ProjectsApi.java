@@ -131,9 +131,21 @@ public class ProjectsApi extends ApiServlet {
 				.add("addSubproject", access.allowedTo("add_subprojects", p.id()))
 				.add("manageVersions", access.allowedTo("manage_versions", p.id()))
 				.add("manageCategories", access.allowedTo("manage_categories", p.id()))
+				// T-601: the news tab and the latest news (ProjectsController#show: the project's 5 newest)
+				.add("news", access.allowedTo("view_news", p.id()))
+				.add("latestNews", latestNews(p, access))
 				.add("wiki", access.allowedTo("view_wiki_pages", p.id())
 						&& new org.tamacat.tickets.wiki.WikiService(app().db()).wiki(p.id()).isPresent())
 				.build());
+	}
+
+	private jakarta.json.JsonArrayBuilder latestNews(Project p, org.tamacat.tickets.permission.AccessControl access) {
+		jakarta.json.JsonArrayBuilder arr = Json.createArrayBuilder();
+		if (access.allowedTo("view_news", p.id())) {
+			new org.tamacat.tickets.news.NewsService(app().db(), app().clock(), null).latest(access, p.id(), 5)
+					.forEach(n -> arr.add(NewsApi.newsJson(n)));
+		}
+		return arr;
 	}
 
 	private ProjectCreateService creator() {

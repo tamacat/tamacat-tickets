@@ -86,6 +86,11 @@ public final class AttachmentPreviewService {
 					r -> new Container("Issue", r.getLong(1), r.getLong(2), r.getString(3), (r.getString(4) == null ? "" : r.getString(4))
 							+ " #" + r.getLong(1), null)).orElse(null);
 		}
+		if ("News".equals(a.containerType())) {
+			return db.queryOne(PreparedSql.of("select n.id, n.project_id, p.identifier, n.title from news n join projects p on p.id = n.project_id"
+					+ " where n.id = ?", a.containerId()), r -> new Container("News", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
+							null)).orElse(null);
+		}
 		if ("WikiPage".equals(a.containerType())) {
 			return db.queryOne(PreparedSql.of("select wp.id, w.project_id, p.identifier, wp.title from wiki_pages wp join wikis w on w.id = wp.wiki_id"
 					+ " join projects p on p.id = w.project_id where wp.id = ?", a.containerId()),

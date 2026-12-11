@@ -15,6 +15,7 @@ import Table from '@cloudscape-design/components/table';
 import { api, errorText } from '../lib/api';
 import { DeleteProjectModal } from '../lib/project-delete';
 import { boot, t, url } from '../lib/boot';
+import { formatTime } from '../lib/issues';
 import { mount } from '../lib/mount';
 import { PROJECT_CLOSED, projectFromLocation, projectPath, type ProjectSummary } from '../lib/projects';
 import { NEXT_FLASH, Shell, useFlash } from '../shell/Shell';
@@ -34,6 +35,8 @@ interface Overview {
   members: { roleId: number; role: string; principals: { id: number; name: string; group: boolean }[] }[];
   issues: { withSubprojects: boolean; visible: boolean; trackers: TrackerCount[]; open: number; closed: number; total: number };
   wiki: boolean;
+  news: boolean;
+  latestNews: { id: number; title: string; summary: string; author: string | null; createdOn: string | null; commentsCount: number }[];
   timeEntries: boolean;
   roadmap: boolean;
   settings: boolean;
@@ -108,6 +111,7 @@ function ProjectPage() {
                 <SpaceBetween direction="horizontal" size="s">
                   <Link href={url(`${projectPath(p.identifier)}/activity`)}>{t('nav.activity')}</Link>
                   {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
+                  {data.news && <Link href={url(`${projectPath(p.identifier)}/news`)}>{t('news.title')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
                   {data.roadmap && <Link href={url(`${projectPath(p.identifier)}/roadmap`)}>{t('roadmap.title')}</Link>}
                   {data.timeEntries && <Link href={url(`${projectPath(p.identifier)}/time_entries`)}>{t('timelog.title')}</Link>}
@@ -216,6 +220,27 @@ function ProjectPage() {
                     />
                   )}
                 </Container>
+                {data.news && data.latestNews.length > 0 && (
+                  <Container
+                    header={
+                      <Header variant="h2" actions={<Link href={url(`${projectPath(p.identifier)}/news`)}>{t('news.viewAll')}</Link>}>
+                        {t('news.latest')}
+                      </Header>
+                    }
+                  >
+                    <SpaceBetween size="s">
+                      {data.latestNews.map((n) => (
+                        <SpaceBetween key={n.id} size="xxxs">
+                          <Link href={url(`/news/${n.id}`)}>{n.title}</Link>
+                          {n.summary && <Box>{n.summary}</Box>}
+                          <Box variant="small" color="text-body-secondary">
+                            {t('news.addedBy', { author: n.author ?? '', time: formatTime(n.createdOn) })}
+                          </Box>
+                        </SpaceBetween>
+                      ))}
+                    </SpaceBetween>
+                  </Container>
+                )}
                 {data.subprojects.length > 0 && (
                   <Container header={<Header variant="h2">{t('project.subprojects')}</Header>}>
                     <SpaceBetween size="xs">

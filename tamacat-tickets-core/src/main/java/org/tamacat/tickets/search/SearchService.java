@@ -35,14 +35,14 @@ import org.tamacat.tickets.yaml.RubySymbol;
  * {@code acts_as_searchable}) for issues, wiki pages and projects (DESIGN.md 5.14): the tokens of
  * the question, LIKE on the searchable columns, the issues' notes, searchable custom fields and
  * attachments, visibility by permission, the results ranked by their date (newest first).
- * News, documents, messages and changesets are not searched (P5).
+ * News are searched (T-601); documents, messages and changesets are not (P6).
  */
 public final class SearchService {
 
 	/** Redmine's {@code available_search_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> TYPES = List.of("issues", "wiki_pages", "projects");
+	public static final List<String> TYPES = List.of("issues", "news", "wiki_pages", "projects");
 
-	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "wiki_pages", "view_wiki_pages", "projects",
+	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "projects",
 			"view_projects");
 
 	private static final Pattern TOKEN = Pattern.compile("\"[^\"]+\"|[^\\p{Zs}]+");
@@ -218,6 +218,7 @@ public final class SearchService {
 		List<String> columns = switch (type) {
 			case "issues" -> List.of("issues.subject", "issues.description");
 			case "wiki_pages" -> List.of("wiki_pages.title", "wiki_contents.text");
+			case "news" -> List.of("news.title", "news.summary", "news.description");
 			default -> List.of("projects.name", "projects.identifier", "projects.description");
 		};
 		if (options.titlesOnly()) {
@@ -228,7 +229,7 @@ public final class SearchService {
 		if (!options.attachments().equals("only")) {
 			r = fetch(scope, "", tokens(columns, tokens, options.allWords()));
 			queries++;
-			if (!options.titlesOnly() && !type.equals("wiki_pages")) {
+			if (!options.titlesOnly() && (type.equals("issues") || type.equals("projects"))) {
 				List<long[]> byCustomFields = customFields(type, scope, tokens, options, userId, access);
 				if (byCustomFields != null) {
 					r = union(r, byCustomFields);
@@ -247,6 +248,7 @@ public final class SearchService {
 			String container = switch (type) {
 				case "issues" -> "Issue";
 				case "wiki_pages" -> "WikiPage";
+				case "news" -> "News";
 				default -> "Project";
 			};
 			r = union(r, fetch(scope, " INNER JOIN attachments ON attachments.container_id = " + scope.table() + ".id"
@@ -286,6 +288,11 @@ public final class SearchService {
 						+ " INNER JOIN projects ON projects.id = wikis.project_id";
 				where = access.projectCondition("view_wiki_pages");
 				projectKey = "wikis.project_id";
+			}
+			case "news" -> {
+				from = "news INNER JOIN projects ON projects.id = news.project_id";
+				where = access.projectCondition("view_news");
+				projectKey = "news.project_id";
 			}
 			case "projects" -> {
 				from = "projects";
@@ -441,6 +448,17 @@ public final class SearchService {
 							data.put("title", nz(r.getString("title")));
 							return new Hit(type, r.getLong("id"), "wiki-page", r.getInstant("created_on"), r.getLong("project_id"),
 									r.getString("identifier"), r.getString("project_name"), data, r.getString("text"));
+						}).forEach(h -> out.put(h.id(), h));
+			}
+			case "news" -> {
+				in = SqlFragment.in("news.id", ids);
+				db.queryList(in.toSql("select news.id, news.title, news.description, news.created_on, projects.id project_id, projects.identifier,"
+						+ " projects.name project_name from news join projects on projects.id = news.project_id where"),
+						r -> {
+							Map<String, Object> data = new LinkedHashMap<>();
+							data.put("title", nz(r.getString("title")));
+							return new Hit(type, r.getLong("id"), "news", r.getInstant("created_on"), r.getLong("project_id"),
+									r.getString("identifier"), r.getString("project_name"), data, r.getString("description"));
 						}).forEach(h -> out.put(h.id(), h));
 			}
 			default -> {

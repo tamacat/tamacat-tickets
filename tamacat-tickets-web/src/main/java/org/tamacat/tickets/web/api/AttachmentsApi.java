@@ -91,7 +91,7 @@ public class AttachmentsApi extends ApiServlet {
 		}
 		var c = preview.container();
 		if (c != null) {
-			String path = c.type().equals("Issue") ? "/issues/" + c.id()
+			String path = c.type().equals("Issue") ? "/issues/" + c.id() : c.type().equals("News") ? "/news/" + c.id()
 					: "/projects/" + c.projectIdentifier() + "/wiki/" + java.net.URLEncoder.encode(c.wikiTitle(), java.nio.charset.StandardCharsets.UTF_8)
 							.replace("+", "%20");
 			b.add("container", Json.createObjectBuilder().add("type", c.type()).add("id", c.id()).add("label", c.label()).add("path", path));
@@ -113,7 +113,9 @@ public class AttachmentsApi extends ApiServlet {
 		}
 		long id = id(seg[0]);
 		var a = app().attachments().find(id).orElseThrow(() -> new NotFoundException("attachment " + id));
-		if ("WikiPage".equals(a.containerType()) && a.containerId() != null) {
+		if ("News".equals(a.containerType()) && a.containerId() != null) {
+			new org.tamacat.tickets.news.NewsService(app().db(), app().clock(), app().attachments()).deleteAttachment(id, user, app().access(user));
+		} else if ("WikiPage".equals(a.containerType()) && a.containerId() != null) {
 			new org.tamacat.tickets.wiki.WikiEditService(app().db(), app().settings(), app().clock(), app().attachments())
 					.deleteAttachment(id, user);
 		} else {

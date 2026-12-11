@@ -72,6 +72,14 @@ final class RestApi {
 		get("/projects/" + P + "/issue_categories.json", (r, p) -> RestProjectItems.categories(r, p[0]));
 		get("/issue_categories/([^/.]+).json", (r, p) -> RestProjectItems.category(r, p[0]));
 
+		get("/news.json", (r, p) -> RestNews.index(r, null));
+		get("/projects/" + P + "/news.json", (r, p) -> RestNews.index(r, p[0]));
+		get("/news/([^/.]+).json", (r, p) -> RestNews.show(r, p[0]));
+		post("/news.json", (r, p) -> RestNews.create(r, null));
+		post("/projects/" + P + "/news.json", (r, p) -> RestNews.create(r, p[0]));
+		update("/news/([^/.]+).json", (r, p) -> RestNews.update(r, p[0]));
+		delete("/news/([^/.]+).json", (r, p) -> RestNews.destroy(r, p[0]));
+
 		get("/time_entries.json", (r, p) -> RestTimeEntries.index(r, null));
 		get("/projects/" + P + "/time_entries.json", (r, p) -> RestTimeEntries.index(r, p[0]));
 		get("/time_entries/([^/.]+).json", (r, p) -> RestTimeEntries.show(r, p[0]));
@@ -167,8 +175,13 @@ final class RestApi {
 	/** Runs the handler: the errors are answered with their status and no body ({@code head}). */
 	static void handle(Route route, Rest rest) throws IOException {
 		HttpServletResponse res = rest.res;
+		org.tamacat.tickets.mail.MailEvents.begin(); // the notifications of what this request writes, as the screens' API
 		try {
 			route.handler().handle(rest, route.params());
+			java.util.List<org.tamacat.tickets.mail.MailEvents.Event> events = org.tamacat.tickets.mail.MailEvents.end();
+			if (res.getStatus() < 400) {
+				rest.app.mail(events);
+			}
 		} catch (RestStatus s) {
 			res.reset();
 			res.setStatus(s.status);
@@ -193,6 +206,8 @@ final class RestApi {
 				res.reset();
 				res.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
 			}
+		} finally {
+			org.tamacat.tickets.mail.MailEvents.end(); // a failed request sends nothing
 		}
 	}
 }

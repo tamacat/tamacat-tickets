@@ -36,7 +36,7 @@ interface IssueData {
 }
 
 interface ActivityEvent {
-  kind: 'issue' | 'journal' | 'wiki_edit' | 'time_entry' | 'attachment';
+  kind: 'issue' | 'journal' | 'news' | 'wiki_edit' | 'time_entry' | 'attachment';
   id: number;
   type: string;
   datetime: string | null;
@@ -85,6 +85,8 @@ function titleAndHref(e: ActivityEvent): [string, string] {
       const i = d as unknown as IssueData;
       return [issueTitle(i, i.newStatus), `${issuePath(i.issueId ?? 0)}#change-${e.id}`];
     }
+    case 'news':
+      return [String(d.title), `/news/${e.id}`];
     case 'wiki_edit':
       return [
         t('activity.wikiEdit', { title: String(d.title), version: Number(d.version) }),

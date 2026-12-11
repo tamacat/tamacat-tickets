@@ -99,6 +99,8 @@ public final class Notifier {
 		case JournalAdded j -> issueEdit(j.journalId(), s);
 		case WikiContentAdded w -> s.notified("wiki_content_added") ? wikiContent(w.contentId(), null, false, s) : List.of();
 		case WikiContentUpdated w -> s.notified("wiki_content_updated") ? wikiContent(w.contentId(), w.oldText(), true, s) : List.of();
+		case MailEvents.NewsAdded n -> s.notified("news_added") ? newsAdded(n.newsId(), s) : List.of();
+		case MailEvents.NewsCommentAdded c -> s.notified("news_comment_added") ? newsCommentAdded(c.commentId(), s) : List.of();
 		// the account mails are always sent (not in notified_events)
 		case LostPassword l -> toOne("lost_password", l.userId(), l.recipient(), s, (lang, u) -> body.lostPassword(lang, s,
 				s.baseUrl() + "/account/lost_password?token=" + l.token(), u.login()));
@@ -321,6 +323,83 @@ public final class Notifier {
 			compose(event, u, author, c.projectIdentifier(), h, token("wiki_content", c.id(), c.updatedOn(), u.id(), s), List.of(),
 					null, s, r, null, lang -> body.wikiContent(c, updated, u, author.map(Person::name).orElse(""), lang, s))
 					.ifPresent(out::add);
+		}
+		return out;
+	}
+
+	// ---- news (T-601) ---------------------------------------------------------------------------
+
+	record NewsRow(long id, long projectId, String projectName, String projectIdentifier, boolean projectPublic, String title,
+			String description, Long authorId, Instant createdOn) {
+	}
+
+	private Optional<NewsRow> newsRow(long id) {
+		return db.queryOne(PreparedSql.of("select n.id, n.project_id, p.name, p.identifier, p.is_public, n.title, n.description, n.author_id,"
+				+ " n.created_on from news n join projects p on p.id = n.project_id where n.id = ?", id),
+				r -> new NewsRow(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getBoolean(5), r.getString(6), r.getString(7),
+						r.getNullableLong("author_id"), r.getInstant("created_on")));
+	}
+
+	/** {@code News#notified_users}: the project's active users notified of something (not blank, not none) who see news. */
+	private List<Person> newsNotified(NewsRow n, Recipients r) {
+		return r.projectUsers(n.projectId()).stream().filter(p -> p.mailNotification() != null && !p.mailNotification().isBlank()
+				&& !"none".equals(p.mailNotification())).filter(p -> r.allowedTo(p.id(), "view_news", n.projectId())).toList();
+	}
+
+	/** {@code Mailer.deliver_news_added}: notified users and the watchers of the news module (members only in a private project). */
+	List<MailMessage> newsAdded(long newsId, MailSettings s) {
+		Optional<NewsRow> found = newsRow(newsId);
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		NewsRow n = found.get();
+		Recipients r = new Recipients(db);
+		Map<Long, Person> users = new LinkedHashMap<>();
+		newsNotified(n, r).forEach(p -> users.putIfAbsent(p.id(), p));
+		Optional<Long> module = db.queryOne(PreparedSql.of("select id from enabled_modules where project_id = ? and name = 'news' order by id",
+				n.projectId()), x -> x.getLong(1));
+		if (module.isPresent()) {
+			java.util.Set<Long> members = new java.util.HashSet<>(r.projectUsers(n.projectId()).stream().map(Person::id).toList());
+			r.notifiedWatchers("EnabledModule", module.get(), p -> n.projectPublic() || members.contains(p.id()))
+					.forEach(p -> users.putIfAbsent(p.id(), p));
+		}
+		Optional<Person> author = r.principal(n.authorId());
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Project", n.projectIdentifier());
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			String id = token("news", n.id(), n.createdOn(), u.id(), s);
+			compose("news_added", u, author, n.projectIdentifier(), h, id, List.of(id), null, s, r, null,
+					lang -> body.newsAdded(n, u, r, author.map(Person::name).orElse(""), lang, s)).ifPresent(out::add);
+		}
+		return out;
+	}
+
+	/** {@code Mailer.deliver_news_comment_added}: notified users and the news' watchers. */
+	List<MailMessage> newsCommentAdded(long commentId, MailSettings s) {
+		record C(long id, long newsId, Long authorId, String content, Instant createdOn) {
+		}
+		Optional<C> found = db.queryOne(PreparedSql.of("select id, commented_id, author_id, content, created_on from comments where id = ?"
+				+ " and commented_type = 'News'", commentId), x -> new C(x.getLong(1), x.getLong(2), x.getNullableLong("author_id"),
+						x.getString(4), x.getInstant("created_on")));
+		Optional<NewsRow> news = found.flatMap(c -> newsRow(c.newsId()));
+		if (news.isEmpty()) {
+			return List.of();
+		}
+		C c = found.get();
+		NewsRow n = news.get();
+		Recipients r = new Recipients(db);
+		Map<Long, Person> users = new LinkedHashMap<>();
+		newsNotified(n, r).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.notifiedWatchers("News", n.id(), p -> r.allowedTo(p.id(), "view_news", n.projectId())).forEach(p -> users.putIfAbsent(p.id(), p));
+		Optional<Person> author = r.principal(c.authorId());
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Project", n.projectIdentifier());
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			compose("news_comment_added", u, author, n.projectIdentifier(), h, token("comment", c.id(), c.createdOn(), u.id(), s),
+					List.of(token("news", n.id(), n.createdOn(), u.id(), s)), null, s, r, null,
+					lang -> body.newsComment(n, c.content(), u, r, author.map(Person::name).orElse(""), lang, s)).ifPresent(out::add);
 		}
 		return out;
 	}

@@ -31,7 +31,8 @@ import org.tamacat.tickets.web.WebSession;
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/my/twofa", "/projects", "/projects/*", "/issues", "/issues/*",
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
-		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*", "/imports/*" })
+		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*", "/imports/*", "/news",
+		"/news/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -59,6 +60,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/projects/*/issues/new", new PageDef("issue-new", "issue.new")),
 			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")),
 			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")),
+			Map.entry("/news", new PageDef("news", "news.title")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
@@ -134,8 +136,10 @@ public class PageServlet extends HttpServlet {
 			// /projects/{id}/activity, /projects/{id}/search (T-207)
 			boolean activity = seg.length == 2 && seg[1].equals("activity");
 			boolean search = seg.length == 2 && seg[1].equals("search");
+			// /projects/{id}/news[/new] (T-601)
+			boolean news = seg.length == 2 && seg[1].equals("news") || seg.length == 3 && seg[1].equals("news") && seg[2].equals("new");
 			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
-					&& !search) {
+					&& !search && !news) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -190,7 +194,18 @@ public class PageServlet extends HttpServlet {
 					return;
 				}
 			}
-			if (roadmap || newVersion || settings || newCategory) {
+			if (news) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				if (!access.allowedTo(seg.length == 3 ? "manage_news" : "view_news", pid)) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				pageTitle = m.getOrDefault("news.title", "news.title") + " - " + pageTitle;
+				path = "/news";
+			} else if (roadmap || newVersion || settings || newCategory) {
 				AppContext app = AppContext.of(getServletContext());
 				var access = app.access(WebSession.currentUser(req));
 				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
@@ -237,6 +252,36 @@ public class PageServlet extends HttpServlet {
 				return;
 			} catch (org.tamacat.tickets.common.ForbiddenException e) {
 				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+		}
+		if (req.getServletPath().equals("/news") && info != null && !info.equals("/")) {
+			// /news/new (manage_news somewhere), /news/{id}[/edit]: a news the user may see (T-601)
+			AppContext app = AppContext.of(getServletContext());
+			var access = app.access(WebSession.currentUser(req));
+			if (info.equals("/new")) {
+				if (!access.allowedToGlobally("manage_news")) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+			} else if (info.matches("/\\d{1,18}(/edit)?")) {
+				try {
+					var n = new org.tamacat.tickets.news.NewsService(app.db(), app.clock(), null).find(Long.parseLong(info.substring(1).split("/")[0]),
+							access);
+					if (info.endsWith("/edit") && !access.allowedTo("manage_news", n.projectId())) {
+						res.sendError(HttpServletResponse.SC_FORBIDDEN);
+						return;
+					}
+					pageTitle = n.title();
+				} catch (org.tamacat.tickets.common.NotFoundException e) {
+					res.sendError(HttpServletResponse.SC_NOT_FOUND);
+					return;
+				} catch (org.tamacat.tickets.common.ForbiddenException e) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+			} else {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
 		}

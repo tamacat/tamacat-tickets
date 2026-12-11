@@ -30,7 +30,7 @@ import org.tamacat.tickets.user.UserAccount;
 
 /**
  * Reactions (T-501): Redmine 7.0.3's {@code reactions} ("thumbs up", one per user and object) on
- * issues and their journals ({@code Redmine::Reaction}, {@code ReactionsController}).
+ * issues and their journals, news and their comments (T-601) ({@code Redmine::Reaction}, {@code ReactionsController}).
  * <ul>
  * <li>shown when {@code reactions_enabled} and the object is visible; counted and named for the
  * users the viewer may see ({@code Principal.visible}: active users, and for a role without
@@ -46,6 +46,8 @@ public final class ReactionService {
 
 	public static final String ISSUE = "Issue";
 	public static final String JOURNAL = "Journal";
+	public static final String NEWS = "News";
+	public static final String COMMENT = "Comment";
 
 	/** {@code DISPLAY_REACTION_USERS_LIMIT}: names in the tooltip. */
 	public static final int NAMES_LIMIT = 10;
@@ -148,8 +150,19 @@ public final class ReactionService {
 				userId), r -> r.getLong(1));
 	}
 
-	/** The object, when the user may see it ({@code REACTABLE_TYPES}: only issues and journals here). */
+	/** The object, when the user may see it ({@code REACTABLE_TYPES}: issues, journals, news and comments here). */
 	private Optional<Target> target(AccessControl access, UserAccount user, String type, long id) {
+		if (type.equals(NEWS) || type.equals(COMMENT)) {
+			// News#visible? (Comment delegates to its news): view_news in the project
+			Long newsId = type.equals(NEWS) ? id : db.queryOne(PreparedSql.of("select commented_id from comments where id = ?"
+					+ " and commented_type = 'News'", id), r -> r.getLong(1)).orElseThrow(() -> new NotFoundException("comment " + id));
+			Optional<Target> t = db.queryOne(PreparedSql.of("select p.id, p.status from news n join projects p on p.id = n.project_id"
+					+ " where n.id = ?", newsId), r -> new Target(r.getLong(1), r.getInt(2) == 1));
+			if (t.isEmpty()) {
+				throw new NotFoundException("news " + newsId);
+			}
+			return t.filter(x -> access.allowedTo("view_news", x.projectId()));
+		}
 		Long issueId;
 		switch (type) {
 			case ISSUE -> issueId = id;

@@ -66,7 +66,8 @@ public class ReactionsApi extends ApiServlet {
 
 	/** REACTABLE_TYPES that exist here; anything else is not found. */
 	private static String type(String t) {
-		if (ReactionService.ISSUE.equals(t) || ReactionService.JOURNAL.equals(t)) {
+		if (ReactionService.ISSUE.equals(t) || ReactionService.JOURNAL.equals(t) || ReactionService.NEWS.equals(t)
+				|| ReactionService.COMMENT.equals(t)) {
 			return t;
 		}
 		throw new NotFoundException("reactable " + t);

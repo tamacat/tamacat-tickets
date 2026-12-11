@@ -40,7 +40,7 @@ import org.tamacat.tickets.yaml.RubySymbol;
  * Redmine 7.0.3's activity ({@code ActivitiesController#index}, {@code Redmine::Activity::Fetcher},
  * {@code acts_as_activity_provider}) for the event types tamacat-tickets has (DESIGN.md 5.14):
  * issues (new issues, and journals with notes or a status change), files (attachments of versions
- * and projects), wiki edits and spent time. News, documents, messages and changesets are P5.
+ * and projects), wiki edits, spent time and news (T-601). Documents, messages and changesets are P6.
  * <p>
  * Events are those of the days {@code [from, to]}: as Redmine, the bounds are compared with the
  * stored UTC times at midnight, and the events are grouped by the day in the user's time zone.
@@ -48,12 +48,12 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class ActivityService {
 
 	/** Redmine's {@code available_event_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> EVENT_TYPES = List.of("issues", "files", "wiki_edits", "time_entries");
+	public static final List<String> EVENT_TYPES = List.of("issues", "news", "files", "wiki_edits", "time_entries");
 	/** Redmine's {@code default_event_types} among them. */
-	public static final List<String> DEFAULT_TYPES = List.of("issues", "files");
+	public static final List<String> DEFAULT_TYPES = List.of("issues", "news", "files");
 
-	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "files", "view_files", "wiki_edits",
-			"view_wiki_edits", "time_entries", "view_time_entries");
+	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files",
+			"wiki_edits", "view_wiki_edits", "time_entries", "view_time_entries");
 
 	/** The request parameters ({@code from}, {@code with_subprojects}, {@code user_id}, the checked {@code show_*}, {@code submit}). */
 	public record Params(String from, String withSubprojects, String userId, Collection<String> show, boolean submit) {
@@ -196,6 +196,7 @@ public final class ActivityService {
 					events.addAll(issues(range, access));
 					events.addAll(journals(range, access));
 				}
+				case "news" -> events.addAll(news(range, access));
 				case "files" -> events.addAll(files(range, access));
 				case "wiki_edits" -> events.addAll(wikiEdits(range, access));
 				case "time_entries" -> events.addAll(timeEntries(range, access));
@@ -308,6 +309,21 @@ public final class ActivityService {
 		args.add(uid == null ? -1L : uid);
 		args.addAll(perm.args());
 		return new SqlFragment("(journals.private_notes = ? OR journals.user_id = ? OR (" + perm.sql() + "))", args);
+	}
+
+	/** News ({@code acts_as_event}: the title, the description; {@code event_group} itself). */
+	private List<Event> news(Range range, AccessControl access) {
+		return db.queryList(range.where("news.created_on", "news.author_id", access.projectCondition("view_news")).toSql(
+				"select news.id, news.created_on, news.title, news.description, news.author_id, projects.id project_id, projects.identifier,"
+						+ " projects.name project_name," + USER_COLUMNS + " from news left join projects on projects.id = news.project_id"
+						+ " left join users u on u.id = news.author_id where"),
+				r -> {
+					Map<String, Object> data = new LinkedHashMap<>();
+					data.put("title", nz(r.getString("title")));
+					return new Event("news", r.getLong("id"), r.getInstant("created_on"), "news", r.getNullableLong("author_id"), userName(r),
+							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "news:" + r.getLong("id"), data,
+							description(r.getString("description")));
+				});
 	}
 
 	private List<Event> files(Range range, AccessControl access) {
