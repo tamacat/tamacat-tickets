@@ -223,6 +223,10 @@ public class IssuesApi extends ApiServlet {
 					.add("name", project.name()));
 			top.add("canAddIssues", access.allowedTo("add_issues", project.id()));
 		}
+		// the "Import" link (T-502): import_issues and add_issues in the project, or in some project
+		top.add("canImportIssues", project != null
+				? access.allowedTo("import_issues", project.id()) && access.allowedTo("add_issues", project.id())
+				: org.tamacat.tickets.imports.IssueImportService.authorized(access));
 		ApiSupport.ok(res, top
 				.add("query", q)
 				.add("savedQueries", savedJson)

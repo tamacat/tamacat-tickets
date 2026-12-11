@@ -6,6 +6,8 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly key: string,
     public readonly fields: Record<string, string> = {},
+    /** the argument of the message ({value}), when the answer has one */
+    public readonly value?: string,
   ) {
     super(key);
   }
@@ -44,11 +46,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     data = null;
   }
   if (!res.ok) {
-    const d = (data ?? {}) as { error?: string; fields?: Record<string, string> };
+    const d = (data ?? {}) as { error?: string; fields?: Record<string, string>; value?: string };
     if (res.status === 401 && boot.page !== 'login') {
       window.location.href = url('/login');
     }
-    throw new ApiError(res.status, d.error ?? 'error.internal', d.fields ?? {});
+    throw new ApiError(res.status, d.error ?? 'error.internal', d.fields ?? {}, d.value);
   }
   return data as T;
 }
@@ -62,7 +64,7 @@ export const api = {
 
 /** User-facing text of an error. */
 export function errorText(e: unknown): string {
-  return e instanceof ApiError ? t(e.key) : t('error.internal');
+  return e instanceof ApiError ? t(e.key, e.value === undefined ? undefined : { value: e.value }) : t('error.internal');
 }
 
 /** Field error text for a form field, or undefined. */

@@ -177,6 +177,23 @@ assigned_to_id:
 ```
 日本語はそのまま（エスケープしない）。`format_store` はハッシュ（`!ruby/hash:ActiveSupport::HashWithIndifferentAccess` のタグが付くことがある。要確認）。
 
+### 4.7 `imports.settings`：文字列キーのハッシュ（T-502、確認済み）
+```yaml
+---
+separator: ","
+newline: "\r\n"
+wrapper: "\""
+encoding: UTF-8
+date_format: "%Y/%m/%d"
+notifications: '0'
+mapping:
+  project_id: '1'
+  subject: '0'
+  tracker: value:1
+callbacks: {}
+```
+- `mapping` の値は文字列（列の番号、固定のトラッカーは `value:{id}`）。`callbacks` は後ろの行を待つ親・関連（使い終わると `{}`）。tamacat-tickets は `ttkt_digest`（ファイルの SHA-256）を足す。`imports.filename` は 32 桁の 16 進数で、Redmine は `tmp/imports` のファイル名にも使う（tamacat-tickets はファイルを作らない）。
+
 ---
 
 ## 5. 認証・トークン

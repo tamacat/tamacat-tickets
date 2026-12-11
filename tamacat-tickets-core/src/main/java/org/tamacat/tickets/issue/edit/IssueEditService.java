@@ -2622,13 +2622,56 @@ public final class IssueEditService {
 		// the issue keeps one journal for the whole request (init_journal is "||=")
 		long[] fromJournal = { 0 };
 		for (String idParam : ids) {
-			results.add(addRelation(from, access, user, st, relationType == null ? "relates" : relationType, idParam, delay, fromJournal));
+			results.add(addRelation(from, access, user, st, relationType == null ? "relates" : relationType, idParam, delay, fromJournal,
+					true));
 		}
 		return results;
 	}
 
+	/**
+	 * {@code IssueImport#build_relations} (T-502): {@code IssueRelation.new(...).save!} without the
+	 * controller, so no {@code manage_issue_relations} and no journals ({@code relation_added} only
+	 * journals an issue that has a current journal; the following issue is rescheduled without one).
+	 * The other issue must be visible. Returns the relation, or null when it does not validate.
+	 */
+	public Long importRelation(UserAccount user, long fromId, String relationType, long toId, String delay) {
+		IssueRecord from = IssueRecord.load(db, fromId).orElse(null);
+		if (from == null) {
+			return null;
+		}
+		AccessControl access = AccessControl.forUser(db, user);
+		return addRelation(from, access, user, IssueSettings.of(settingsRepository), relationType, "#" + toId, delay, new long[] { 0 }, false)
+				.relationId();
+	}
+
+	/**
+	 * {@code IssueImport#set_as_parent_callback} (T-502): {@code child.parent_issue_id = parent;
+	 * child.save!} on an issue imported before its parent. No journal on the child (no
+	 * {@code init_journal}); the parent gets its "subtask" journal. False when it does not validate.
+	 */
+	public boolean importParent(UserAccount user, long childId, long parentId) {
+		IssueRecord found = IssueRecord.load(db, childId).orElse(null);
+		if (found == null) {
+			return false;
+		}
+		Edit e = new Edit(user, AccessControl.forUser(db, user), IssueSettings.of(settingsRepository));
+		e.before = found;
+		e.r = found.copy();
+		loadCustomValues(e);
+		e.cfBefore = snapshot(e.cf);
+		e.parentAssigned = true;
+		e.parentIssueId = parentId;
+		try {
+			save(e);
+			return true;
+		} catch (ValidationException | ConflictException ex) {
+			LOG.debug("Parent #{} of imported issue #{} not set: {}", parentId, childId, ex.getMessage());
+			return false;
+		}
+	}
+
 	private RelationResult addRelation(IssueRecord from, AccessControl access, UserAccount user, IssueSettings st, String type,
-			String idParam, String delayParam, long[] fromJournal) {
+			String idParam, String delayParam, long[] fromJournal, boolean journals) {
 		ValidationException.Collector errors = new ValidationException.Collector();
 		IssueRecord to = null;
 		Matcher m = Pattern.compile("\\A#?(\\d+)\\z").matcher(idParam.strip());
@@ -2704,13 +2747,16 @@ public final class IssueEditService {
 				DateCalc calc = new DateCalc(st.nonWorkingDays());
 				LocalDate soonest = calc.addWorkingDays(sf.dueDate != null ? sf.dueDate : sf.startDate, 1 + storedDelay);
 				Edit je = new Edit(user, access, st);
-				je.journal = true;
+				je.journal = journals;
 				je.journalUserId = user.id();
 				toJournal = rescheduleOn(tx, je, stt.id, soonest, now, calc);
 			}
 			long id = tx.insertAndGetKey(PreparedSql.of("insert into issue_relations (issue_from_id, issue_to_id, relation_type, delay)"
 					+ " values (?, ?, ?, ?)", sf.id, stt.id, storedType,
 					storedDelay == null ? org.tamacat.dao.BindValue.ofNull(java.sql.Types.INTEGER) : storedDelay));
+			if (!journals) {
+				return id;
+			}
 			// relation_added: a journal on each issue ("Blocks #12 added")
 			// the requested issue reuses its journal of this request; the other one has its own
 			boolean fromIsIssue = sf.id.equals(from.id);

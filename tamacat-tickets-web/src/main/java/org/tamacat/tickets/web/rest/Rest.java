@@ -175,26 +175,7 @@ final class Rest {
 	}
 
 	private String fullMessage(String lang, String field, String key) {
-		String message = org.tamacat.tickets.web.Messages.get(lang, key);
-		if (field == null || field.equals("base")) {
-			return message;
-		}
-		String label;
-		if (field.startsWith("custom_field_values.")) {
-			label = db().queryOne(PreparedSql.of("select name from custom_fields where id = ?",
-					rubyToI(field.substring("custom_field_values.".length()))), r -> r.getString(1)).orElse(field);
-		} else {
-			String name = field.endsWith("_id") ? field.substring(0, field.length() - 3) : field;
-			StringBuilder camel = new StringBuilder();
-			for (String part : name.split("_")) {
-				camel.append(camel.isEmpty() ? part : part.isEmpty() ? "" : Character.toUpperCase(part.charAt(0)) + part.substring(1));
-			}
-			String found = org.tamacat.tickets.web.Messages.get(lang, "field." + camel);
-			label = !found.equals("field." + camel) ? found
-					: Character.toUpperCase(name.charAt(0)) + name.substring(1).replace('_', ' '); // humanize
-		}
-		// Rails' "%{attribute} %{message}"; the Japanese messages follow the attribute directly
-		return lang.equals("ja") ? label + message : label + " " + message;
+		return org.tamacat.tickets.web.ErrorMessages.full(db(), lang, field, key);
 	}
 
 	/** {@code include_in_api_response?}: the {@code include} parameter, split on commas. */

@@ -85,6 +85,22 @@ public final class MailEvents {
 		return l == null ? List.of() : List.copyOf(l);
 	}
 
+	/**
+	 * Runs the work without collecting its events ({@code issue.notify = false} of an import, T-502):
+	 * the request's events so far are kept.
+	 */
+	public static <T> T without(java.util.function.Supplier<T> work) {
+		List<Event> l = CURRENT.get();
+		CURRENT.remove();
+		try {
+			return work.get();
+		} finally {
+			if (l != null) {
+				CURRENT.set(l);
+			}
+		}
+	}
+
 	public static void add(Event e) {
 		List<Event> l = CURRENT.get();
 		if (l != null) {

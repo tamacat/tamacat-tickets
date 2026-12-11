@@ -31,7 +31,7 @@ import org.tamacat.tickets.web.WebSession;
 @WebServlet(urlPatterns = { "", "/login", "/my/password", "/my/account", "/my/twofa", "/projects", "/projects/*", "/issues", "/issues/*",
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
-		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*" })
+		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*", "/imports/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -66,7 +66,8 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/attachments/*", new PageDef("attachment", "attachment.title")),
 			Map.entry("/admin", new PageDef("admin", "admin.title")),
 			Map.entry("/account/lost_password", new PageDef("lost-password", "account.lostPassword")),
-			Map.entry("/account/register", new PageDef("register", "account.register")));
+			Map.entry("/account/register", new PageDef("register", "account.register")),
+			Map.entry("/imports", new PageDef("import", "import.issues")));
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
@@ -75,6 +76,11 @@ public class PageServlet extends HttpServlet {
 		String pageTitle = null;
 		if (path.equals("/account")) {
 			account(req, res, info);
+			return;
+		}
+		if (path.equals("/imports") || path.equals("/issues") && "/imports/new".equals(info)
+				|| path.equals("/projects") && info != null && info.matches("/[^/]{1,100}/issues/imports/new")) {
+			imports(req, res, path, info);
 			return;
 		}
 		if (path.equals("/auth_sources") && !AppContext.of(getServletContext()).ldapEnabled()) {
@@ -309,6 +315,40 @@ public class PageServlet extends HttpServlet {
 			return;
 		}
 		render(req, res, getServletContext(), path, pageTitle);
+	}
+
+	/**
+	 * T-502, Redmine's {@code ImportsController}: {@code /issues/imports/new},
+	 * {@code /projects/{id}/issues/imports/new} and an import's result {@code /imports/{id}}, for a
+	 * user with {@code import_issues} and {@code add_issues} in some project.
+	 */
+	private void imports(HttpServletRequest req, HttpServletResponse res, String path, String info) throws ServletException, IOException {
+		UserAccount u = WebSession.currentUser(req);
+		if (u == null) {
+			res.sendRedirect(req.getContextPath() + "/login?back_url=" + java.net.URLEncoder.encode(req.getRequestURI(),
+					java.nio.charset.StandardCharsets.UTF_8));
+			return;
+		}
+		AppContext app = AppContext.of(getServletContext());
+		var access = app.access(u);
+		if (path.equals("/imports") && (info == null || !info.matches("/[0-9a-f]{1,64}"))) {
+			res.sendError(HttpServletResponse.SC_NOT_FOUND);
+			return;
+		}
+		if (path.equals("/projects")) {
+			try {
+				new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(info.substring(1).split("/")[0],
+						access);
+			} catch (org.tamacat.tickets.common.NotFoundException | org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+		}
+		if (!org.tamacat.tickets.imports.IssueImportService.authorized(access)) {
+			res.sendError(HttpServletResponse.SC_FORBIDDEN);
+			return;
+		}
+		render(req, res, getServletContext(), "/imports", null);
 	}
 
 	/**

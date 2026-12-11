@@ -595,6 +595,18 @@ Redmine 7.0.3 の `reactions`（いいね、1 人 1 回）。`ReactionService`�
 - 削除：チケット・注記・ユーザー・プロジェクトの削除で一緒に消す（既存の処理）。
 - 確かめたこと：tamacat-tickets で押したリアクションを Redmine 7.0.3 が同じ数・名前・自分のリアクションとして読み、Redmine で作った行を tamacat-tickets が同じ順で表示すること（`created_at` は同じ UTC のマイクロ秒）。
 
+### 5.26 チケットのインポート（T-502）
+Redmine 7.0.3 の `IssueImport`・`ImportsController`。`IssueImportService`（`org.tamacat.tickets.imports`）、API `/api/imports`、画面 `/issues/imports/new`・`/projects/{id}/issues/imports/new`・`/imports/{id}`（Redmine と同じ URL）。チケット一覧の「インポート」から開く。
+- **ファイルの置き場所**：サーバーに置かない。ブラウザーがファイルを持ち、手順（設定の推定・対応付け・実行）ごとに Base64 で送る（5 MiB まで）。複数台でも共有の保存先が要らない。DB には Redmine と同じ `imports`（設定・件数・終了）と `import_items`（行ごとのチケットかエラー）だけを書く。`imports.filename` は Redmine と同じ 32 桁の乱数（ファイルは作らない）。
+- **実行**：`Import#run` と同じく 1 回のリクエストで 10 秒まで取り込み、ブラウザーが続きを頼む（`import_items` の最大の行から再開）。途中でページを閉じたインポートは、結果の画面で同じファイルを選ぶと続きを実行する。別のファイルは拒否する（設定に SHA-256 を `ttkt_digest` として持つ。Redmine は知らないキーを読み飛ばす）。
+- **設定**：区切り文字（`,` `;`）・引用符（`"` `'`）・行区切り（自動か `\r\n`）・エンコーディング（`Setting::ENCODINGS`）・日付の形式（`Import::DATE_FORMATS`）・メール通知。推定は Redmine と同じ（先頭 4 KiB の数、`repositories_encodings` でエンコーディングを推定、なければ言語の CSV エンコーディング）。CSV の読み方は Ruby の CSV に合わせた（UTF-8 の BOM、空行は空の行、不正な引用は Ruby と同じ文言のエラー）。
+- **対応付け**：プロジェクト（`import_issues` と `add_issues`）、トラッカー（固定か列）、ステータス・題名・説明・優先度・カテゴリ・担当者・対象バージョン・プライベート・開始日・期日・予定工数・進捗率・カスタムフィールド・親チケット・Unique ID・関連 9 種類。見出しの名前かラベルで自動の対応付け（`auto_map_fields`）。
+- **行ごとの処理**（`build_object`）：名前は大文字小文字を区別せずに探す。担当者は `Principal.detect_by_keyword`（ログイン ID・メール・「名 姓」・表示名）。カテゴリ・バージョンは権限があり、指定されたときだけ作る。親チケットは `#番号`・行番号・Unique ID で、後ろの行を指すときはその行の後で付ける（コールバック。子には履歴を付けない）。関連（遅延は先行・後続だけ）も同じ。チケットは画面の新規作成と同じ処理（`safe_attributes`・検証・ワークフロー）で保存する。エラーは Rails の `full_messages` と同じ形で `import_items.message` に書く。
+- **言語**：既定の日付形式・エンコーディング・プライベートの「はい」は利用者の言語（`lu(user)`）、自動の対応付け・真偽値の「はい／いいえ」・エラー文は画面の言語（`l()`）。Redmine と同じ使い分け。
+- **メール通知**：オフ（既定）なら取り込みの間の通知を作らない。オンなら新規チケットの通知。
+- Redmine との違い：関連の相手は見えるチケットに限る。トラッカーを固定しないときのカスタムフィールドの一覧は見えるものだけ。トラッカーが見つからない行のエラーは「トラッカー」「ステータス」（と題名）だけ。Redmine でコールバックの失敗が 500 になる場合も、その関連・親を付けずに続ける。
+- 確かめたこと：同じ CSV（6 行：子が後ろの親を Unique ID で指す、後続と遅延、カスタムフィールド、カテゴリの作成、不正な日付、ないトラッカー、`#番号` の親）を Redmine 7.0.3 と tamacat-tickets で取り込み、チケットの全項目・親子と入れ子集合・関連・履歴・`import_items`・`imports.settings` の YAML が一致すること（違いは `ttkt_digest` だけ）。Redmine の結果画面で tamacat-tickets のインポートを、tamacat-tickets で Redmine のインポートを表示できること。
+
 ---
 
 ## 6. セキュリティ

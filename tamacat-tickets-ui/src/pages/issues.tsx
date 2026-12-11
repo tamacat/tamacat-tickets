@@ -48,6 +48,7 @@ interface Group {
 interface ListResponse {
   project?: { id: number; identifier: string; name: string };
   canAddIssues?: boolean;
+  canImportIssues?: boolean;
   query: {
     id?: number;
     name?: string;
@@ -491,6 +492,11 @@ function IssuesPage() {
                 )}
                 {data?.canSaveQuery && !boot.readOnly && <Button onClick={() => setSaving('new')}>{t('query.saveAs')}</Button>}
                 {data && <Button iconName="download" onClick={() => setCsvOpen(true)}>CSV</Button>}
+                {data?.canImportIssues && !boot.readOnly && (
+                  <Button iconName="upload" href={url(project ? `${projectPath(project.identifier)}/issues/imports/new` : '/issues/imports/new')}>
+                    {t('import.button')}
+                  </Button>
+                )}
                 <Select
                   selectedOption={{ value: String(data?.perPage ?? 25), label: t('issues.perPage', { n: data?.perPage ?? 25 }) }}
                   options={(data?.perPageOptions ?? [25, 50, 100]).map((n) => ({ value: String(n), label: t('issues.perPage', { n }) }))}
