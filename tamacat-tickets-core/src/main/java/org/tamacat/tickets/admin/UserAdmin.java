@@ -385,6 +385,18 @@ public final class UserAdmin {
 
 	private void validate(SqlOperations tx, State s, User old) {
 		Checks c = new Checks();
+		// Principal's first: the email address (has_one :email_address, autosave), then validate_status; then User's
+		if (s.mailChanged) {
+			Long exceptId = old == null ? null : tx.queryOne(PreparedSql.of("select id from email_addresses where user_id = ? and is_default = 1"
+					+ " order by id", old.id()), r -> r.getLong(1)).orElse(null);
+			String err = accounts.mailError(tx, s.mail, true, exceptId);
+			if (err != null) {
+				c.add("email_address.address", err);
+			}
+		}
+		if (s.statusChanged && (s.status == null || s.status < STATUS_ACTIVE || s.status > STATUS_LOCKED)) {
+			c.add("status", "error.invalid");
+		}
 		c.presence("login", s.login).presence("firstname", s.firstname).presence("lastname", s.lastname);
 		boolean loginChanged = old == null ? s.login != null && !s.login.isEmpty() : !Objects.equals(s.login, old.login());
 		if (loginChanged && s.login != null && !s.login.isBlank() && tx.queryOne(PreparedSql.of("select count(*) from users where"
@@ -398,9 +410,6 @@ public final class UserAdmin {
 		c.maxLength("login", s.login, 60).maxLength("firstname", s.firstname, 30).maxLength("lastname", s.lastname, 255);
 		if (s.mailNotification != null && !s.mailNotification.isBlank() && !AccountService.MAIL_NOTIFICATIONS.contains(s.mailNotification)) {
 			c.add("mail_notification", "error.inclusion");
-		}
-		if (s.statusChanged && (s.status == null || s.status < STATUS_ACTIVE || s.status > STATUS_LOCKED)) {
-			c.add("status", "error.invalid");
 		}
 		String pw = s.password;
 		if (pw != null && !pw.isEmpty()) {
@@ -430,14 +439,6 @@ public final class UserAdmin {
 		}
 		if (s.passwordConfirmation != null && !Objects.equals(pw, s.passwordConfirmation)) {
 			c.add("password", "error.password.confirmation");
-		}
-		if (s.mailChanged) {
-			Long exceptId = old == null ? null : tx.queryOne(PreparedSql.of("select id from email_addresses where user_id = ? and is_default = 1"
-					+ " order by id", old.id()), r -> r.getLong(1)).orElse(null);
-			String err = accounts.mailError(tx, s.mail, true, exceptId);
-			if (err != null) {
-				c.add("email_address.address", err);
-			}
 		}
 		if (s.custom != null) {
 			for (CustomField cf : userFields()) {

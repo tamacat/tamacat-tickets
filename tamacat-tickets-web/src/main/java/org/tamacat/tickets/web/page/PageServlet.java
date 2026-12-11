@@ -78,7 +78,7 @@ public class PageServlet extends HttpServlet {
 			account(req, res, info);
 			return;
 		}
-		if (path.equals("/imports") || (path.equals("/issues") || path.equals("/time_entries")) && "/imports/new".equals(info)
+		if (path.equals("/imports") || (path.equals("/issues") || path.equals("/time_entries") || path.equals("/users")) && "/imports/new".equals(info)
 				|| path.equals("/projects") && info != null && info.matches("/[^/]{1,100}/issues/imports/new")) {
 			imports(req, res, path, info);
 			return;
@@ -318,8 +318,9 @@ public class PageServlet extends HttpServlet {
 	}
 
 	/**
-	 * T-502 / T-503, Redmine's {@code ImportsController}: {@code /issues/imports/new},
-	 * {@code /projects/{id}/issues/imports/new}, {@code /time_entries/imports/new[?project_id=]} and
+	 * T-502 / T-503 / T-504, Redmine's {@code ImportsController}: {@code /issues/imports/new},
+	 * {@code /projects/{id}/issues/imports/new}, {@code /time_entries/imports/new[?project_id=]},
+	 * {@code /users/imports/new} (administrators) and
 	 * an import's result {@code /imports/{id}} (of the user), for a user allowed to import that kind
 	 * ({@code Import.authorized?}).
 	 */
@@ -346,23 +347,27 @@ public class PageServlet extends HttpServlet {
 			}
 		}
 		boolean timeEntries = path.equals("/time_entries");
+		boolean users = path.equals("/users");
 		if (path.equals("/imports")) {
 			// find_import: an import of the user (404), then authorize_import of its type
 			String type = new org.tamacat.tickets.imports.ImportSupport(app.db(), app.settings(), app.clock()).type(u, info.substring(1))
 					.orElse(null);
 			if (type == null || !type.equals(org.tamacat.tickets.imports.IssueImportService.TYPE)
-					&& !type.equals(org.tamacat.tickets.imports.TimeEntryImportService.TYPE)) {
+					&& !type.equals(org.tamacat.tickets.imports.TimeEntryImportService.TYPE)
+					&& !type.equals(org.tamacat.tickets.imports.UserImportService.TYPE)) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
 			timeEntries = type.equals(org.tamacat.tickets.imports.TimeEntryImportService.TYPE);
+			users = type.equals(org.tamacat.tickets.imports.UserImportService.TYPE);
 		}
-		if (!(timeEntries ? org.tamacat.tickets.imports.TimeEntryImportService.authorized(access)
+		if (!(users ? org.tamacat.tickets.imports.UserImportService.authorized(u)
+				: timeEntries ? org.tamacat.tickets.imports.TimeEntryImportService.authorized(access)
 				: org.tamacat.tickets.imports.IssueImportService.authorized(access))) {
 			res.sendError(HttpServletResponse.SC_FORBIDDEN);
 			return;
 		}
-		String key = timeEntries ? "import.timeEntries" : "import.issues";
+		String key = users ? "import.users" : timeEntries ? "import.timeEntries" : "import.issues";
 		render(req, res, getServletContext(), "/imports", Messages.all(WebSession.locale(req)).getOrDefault(key, key));
 	}
 

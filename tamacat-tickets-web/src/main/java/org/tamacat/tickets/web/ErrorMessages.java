@@ -26,12 +26,17 @@ public final class ErrorMessages {
 
 	/** One full message. */
 	public static String full(Database db, String lang, String field, String key) {
+		return full(db, lang, field, key, null);
+	}
+
+	/** One full message; the label {@code labelPrefix + field} (e.g. "admin.field.login") first when given. */
+	public static String full(Database db, String lang, String field, String key, String labelPrefix) {
 		if (field != null) {
 			field = field.replaceFirst("#\\d+$", ""); // a second message of the field ("project_id#2")
 		}
 		String message = Messages.get(lang, key);
-		if (field == null || field.equals("base")) {
-			return message;
+		if (field == null || field.equals("base") || key.startsWith("error.password.")) {
+			return message; // the password messages are sentences of their own
 		}
 		String label;
 		if (field.startsWith("custom_field_values.")) {
@@ -44,8 +49,9 @@ public final class ErrorMessages {
 			for (String part : name.split("_")) {
 				camel.append(camel.isEmpty() ? part : part.isEmpty() ? "" : Character.toUpperCase(part.charAt(0)) + part.substring(1));
 			}
-			String found = Messages.get(lang, "field." + camel);
-			label = !found.equals("field." + camel) ? found
+			String preferred = labelPrefix == null ? null : Messages.get(lang, labelPrefix + name);
+			String found = preferred != null && !preferred.equals(labelPrefix + name) ? preferred : Messages.get(lang, "field." + camel);
+			label = !found.equals("field." + camel) && !found.equals(labelPrefix + name) ? found
 					: Character.toUpperCase(name.charAt(0)) + name.substring(1).replace('_', ' '); // humanize
 		}
 		// Rails' "%{attribute} %{message}" (Redmine's ja.yml has no errors.format: a space in Japanese too)
@@ -54,8 +60,13 @@ public final class ErrorMessages {
 
 	/** All the messages, one per line ({@code full_messages.join("\n")}). */
 	public static String join(Database db, String lang, Map<String, String> errors) {
+		return join(db, lang, errors, null);
+	}
+
+	/** All the messages with the labels of {@code labelPrefix} first (see {@link #full(Database, String, String, String, String)}). */
+	public static String join(Database db, String lang, Map<String, String> errors, String labelPrefix) {
 		StringJoiner j = new StringJoiner("\n");
-		errors.forEach((field, key) -> j.add(full(db, lang, field, key)));
+		errors.forEach((field, key) -> j.add(full(db, lang, field, key, labelPrefix)));
 		return j.toString();
 	}
 }

@@ -63,10 +63,12 @@ interface MappingData extends Defaults {
   users?: Opt[];
   otherUsers?: boolean;
   currentUserId?: number;
+  // users
+  authSources?: boolean;
 }
 
 /** What is imported: Redmine's IssueImport or TimeEntryImport. */
-type Kind = 'issues' | 'time_entries';
+type Kind = 'issues' | 'time_entries' | 'users';
 
 interface Progress {
   id: string;
@@ -102,7 +104,7 @@ interface Result {
   type: Kind;
   total: number;
   finished: boolean;
-  saved: (SavedIssue | SavedEntry)[];
+  saved: (SavedIssue | SavedEntry | SavedUser)[];
   failed: { position: number; message: string }[];
 }
 
@@ -114,7 +116,21 @@ const ENTRY_FIELDS: [string, string, boolean][] = [
   ['comments', 'timelog.comments', false],
 ];
 
-const title = (kind: Kind) => t(kind === 'issues' ? 'import.issues' : 'import.timeEntries');
+const title = (kind: Kind) => t(kind === 'issues' ? 'import.issues' : kind === 'users' ? 'import.users' : 'import.timeEntries');
+
+/** The fields of the users' mapping page (UserImport), in Redmine's order; login and names required. */
+const USER_FIELDS = ['login', 'firstname', 'lastname', 'mail', 'language', 'admin', 'auth_source', 'password', 'must_change_passwd', 'status'];
+const userLabel = (k: string) => t(`admin.field.${k}`);
+
+interface SavedUser {
+  id: number;
+  login: string;
+  firstname: string;
+  lastname: string;
+  mail: string;
+  admin: boolean;
+  status: number;
+}
 
 /** The core fields of the mapping page (IssueImport), in Redmine's order. */
 const FIELDS: [string, string][] = [
@@ -220,7 +236,7 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
       const d = await api.post<MappingData>(`/api/imports/${kind}/mapping`, { file, settings, mapping: m });
       // like Redmine's form, every field is in the mapping from now on (no automatic mapping again)
       const all: Record<string, string> = {};
-      const keys = kind === 'issues'
+      const keys = kind === 'users' ? USER_FIELDS.filter((k) => k !== 'auth_source' || d.authSources) : kind === 'issues'
         ? ['project_id', 'tracker', 'status', 'parent_issue_id', 'unique_id', ...FIELDS.map((f) => f[0]), ...RELATIONS.map((r) => `relation_${r}`)]
         : ['project_id', 'activity', ...(d.otherUsers ? ['user'] : []), ...ENTRY_FIELDS.map((f) => f[0])];
       for (const k of [...keys, ...d.customFields.map((f) => `cf_${f.id}`)]) {
@@ -276,7 +292,7 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
       </FormField>
     );
   };
-  const required = kind === 'issues' ? ['tracker', 'subject']
+  const required = kind === 'users' ? ['login', 'firstname', 'lastname'] : kind === 'issues' ? ['tracker', 'subject']
     : ['activity', ...(data?.otherUsers ? ['user'] : []), ...ENTRY_FIELDS.filter((f) => f[2]).map((f) => f[0])];
 
   const option = (value: string, label: string) => ({ value, label });
@@ -319,7 +335,7 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
     }
   };
 
-  const cancelPath = kind === 'issues'
+  const cancelPath = kind === 'users' ? '/users' : kind === 'issues'
     ? (project ? `${projectPath(project)}/issues` : '/issues')
     : (project ? `${projectPath(project)}/time_entries` : '/time_entries');
 
@@ -396,6 +412,15 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
             <SpaceBetween size="l">
               <Container header={<Header variant="h2">{t('import.mapping')}</Header>}>
                 <SpaceBetween size="m">
+                  {kind === 'users' ? (
+                    <ColumnLayout columns={2}>
+                      <SpaceBetween size="s">
+                        {USER_FIELDS.filter((k) => k !== 'auth_source' || data.authSources)
+                          .map((k) => column(k, userLabel(k), ['login', 'firstname', 'lastname'].includes(k)))}
+                      </SpaceBetween>
+                      <SpaceBetween size="s">{data.customFields.map((f) => column(`cf_${f.id}`, f.name))}</SpaceBetween>
+                    </ColumnLayout>
+                  ) : (<>
                   <ColumnLayout columns={2}>
                     <FormField label={t('field.project')}>
                       <Select
@@ -444,6 +469,7 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
                     </SpaceBetween>
                   </ColumnLayout>
                   )}
+                  </>)}
                 </SpaceBetween>
               </Container>
               {kind === 'issues' && (
@@ -472,7 +498,7 @@ function ImportWizard({ kind, project }: { kind: Kind; project?: string }) {
             <Container>
               <SpaceBetween size="m">
                 <Box>{t('import.confirm', { total: data?.total ?? 0 })}</Box>
-                {settings && (
+                {settings && kind !== 'users' && (
                   <Checkbox checked={settings.notifications} disabled={loading}
                     onChange={(e) => setSettings({ ...settings, notifications: e.detail.checked })}>
                     {t('import.notifications')}
@@ -606,21 +632,38 @@ function ImportResult({ id, onKind }: { id: string; onKind: (kind: Kind) => void
           ]}
         />
       )}
+      {done > 0 && result.type === 'users' && (
+        <Table
+          header={<Header variant="h2" counter={`(${done})`}>{t('import.savedUsers')}</Header>}
+          variant="container"
+          wrapLines
+          items={result.saved as SavedUser[]}
+          columnDefinitions={[
+            { id: 'login', header: userLabel('login'), cell: (u) => <Link href={url(`/users/${u.id}/edit`)}>{u.login}</Link> },
+            { id: 'firstname', header: userLabel('firstname'), cell: (u) => u.firstname },
+            { id: 'lastname', header: userLabel('lastname'), cell: (u) => u.lastname },
+            { id: 'mail', header: userLabel('mail'), cell: (u) => u.mail },
+            { id: 'admin', header: userLabel('admin'), cell: (u) => (u.admin ? '✓' : '') },
+            { id: 'status', header: userLabel('status'), cell: (u) => t(`admin.userStatus.${['anon', 'active', 'registered', 'locked'][u.status] ?? 'active'}`) },
+          ]}
+        />
+      )}
     </SpaceBetween>
   );
 }
 
 /**
- * Redmine's imports pages: /issues/imports/new, /projects/{id}/issues/imports/new,
+ * Redmine's imports pages (also /users/imports/new): /issues/imports/new, /projects/{id}/issues/imports/new,
  * /time_entries/imports/new[?project_id=], /imports/{id}.
  */
 function ImportPage() {
   const seg = window.location.pathname.substring(boot.contextPath.length).split('/').filter(Boolean).map(decodeURIComponent);
   const importId = seg[0] === 'imports' ? seg[1] : undefined;
-  const [kind, setKind] = useState<Kind>(seg[0] === 'time_entries' ? 'time_entries' : 'issues');
+  const [kind, setKind] = useState<Kind>(seg[0] === 'time_entries' ? 'time_entries' : seg[0] === 'users' ? 'users' : 'issues');
   const project = seg[0] === 'projects' ? seg[1]
     : seg[0] === 'time_entries' ? new URLSearchParams(window.location.search).get('project_id') ?? undefined : undefined;
-  const list = kind === 'issues' ? { text: t('nav.issues'), path: 'issues' } : { text: t('timelog.title'), path: 'time_entries' };
+  const list = kind === 'issues' ? { text: t('nav.issues'), path: 'issues' } : kind === 'users' ? { text: t('admin.users'), path: 'users' }
+    : { text: t('timelog.title'), path: 'time_entries' };
   const here = importId ? `/imports/${importId}` : project && kind === 'issues' ? `${projectPath(project)}/issues/imports/new`
     : `/${list.path}/imports/new${project ? `?project_id=${encodeURIComponent(project)}` : ''}`;
   const breadcrumbs = project
@@ -635,7 +678,7 @@ function ImportPage() {
         { text: title(kind), href: here },
       ];
   return (
-    <Shell active={project || kind === 'time_entries' ? '/projects' : '/issues'} breadcrumbs={breadcrumbs}
+    <Shell active={kind === 'users' ? '/admin' : project || kind === 'time_entries' ? '/projects' : '/issues'} breadcrumbs={breadcrumbs}
       contentType={importId ? 'default' : 'form'}>
       {importId ? (
         <ContentLayout header={<Header variant="h1">{title(kind)}</Header>}>

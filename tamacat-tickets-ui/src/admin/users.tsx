@@ -95,7 +95,10 @@ export function UsersPage() {
     <AdminShell crumbs={[usersCrumb]} flash={flash} contentType="table">
       <Table loading={!d} items={users} variant="full-page"
         header={<Header variant="awsui-h1-sticky" counter={`(${users.length})`}
-          actions={<Button variant="primary" href={url('/users/new')} disabled={boot.readOnly}>{t('admin.userNew')}</Button>}>
+          actions={<SpaceBetween direction="horizontal" size="xs">
+            {!boot.readOnly && <Button iconName="upload" href={url('/users/imports/new')}>{t('import.button')}</Button>}
+            <Button variant="primary" href={url('/users/new')} disabled={boot.readOnly}>{t('admin.userNew')}</Button>
+          </SpaceBetween>}>
           {t('admin.users')}</Header>}
         filter={
           <SpaceBetween direction="horizontal" size="xs" alignItems="end">
