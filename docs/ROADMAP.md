@@ -129,8 +129,27 @@
 | T-503 ✅ | 作業時間のインポート（CSV）。権限 `import_time_entries` | T-502 の仕組みを使う（共通部分は `ImportSupport`） |
 | T-504 ✅ | ユーザーのインポート（CSV、管理者） | T-502 の仕組みを使う。アカウント情報のメールは送らない（パスワードが平文で残るため） |
 
-## P6 以降（要望順）
-ニュース、フォーラム、文書、ファイル、カレンダー、ガントチャート、メール受信、リポジトリ連携（閲覧のみ）、Webhook、OAuth2。
+## P6：Redmine の残りの機能（要望順）
+
+Redmine 7.0.3 の既存のテーブルとプロジェクトのモジュール（`enabled_modules`）・権限をそのまま使う。各タスクで、活動・検索・通知メール・REST API（Redmine にあるもの）も合わせて対応する（P2 の活動・検索で後回しにしたもの）。
+
+| # | タスク | 備考 |
+|---|---|---|
+| T-601 | ニュース（`news`・`comments`、モジュール `news`）：一覧（全体・プロジェクト）・表示・作成・編集・削除・コメント・添付・ウォッチ。活動・検索・通知メール（`news_added`・`news_comment_added`）・REST（`/news.json`）。プロジェクトの概要に最新のニュース | 権限 `view_news`・`manage_news`・`comment_news` |
+| T-602 | フォーラム（`boards`・`messages`、モジュール `boards`）：フォーラムの管理（プロジェクトの設定、並べ替え、親子）・スレッド一覧・表示・投稿・返信・引用・編集・削除・固定・ロック・ウォッチ・添付。活動・検索・通知メール（`message_posted`） | 権限 `view_messages`〜`manage_boards`（9 つ）。カウンター列（`topics_count` など）を Redmine と同じに保つ |
+| T-603 | 文書（`documents`、モジュール `documents`、列挙 `DocumentCategory`）：一覧（カテゴリ・日付・題名・作成者でのまとめ）・表示・作成・編集・削除・添付。活動・検索・通知メール（`document_added`・`attachments_added`）。管理画面の列挙に文書のカテゴリ | 権限 `view_documents`・`add_documents`・`edit_documents`・`delete_documents` |
+| T-604 | ファイル（モジュール `files`。プロジェクトかバージョンに付いた添付）：一覧（バージョンごと、ダウンロード数・ダイジェスト）・アップロード。活動・通知メール（`file_added`）・REST（`/projects/{id}/files.json`） | 権限 `view_files`・`manage_files`。保存先は T-402 の仕組み（local / S3） |
+| T-605 | カレンダー（モジュール `calendar`）：月ごとのチケットの開始日・期日とバージョンの期日。チケット一覧と同じ絞り込み（保存したクエリも） | 読むだけ。権限 `view_calendar` |
+| T-606 | ガントチャート（モジュール `gantt`）：チケットとバージョンの期間・進捗・関連（先行・後続）、チケット一覧と同じ絞り込み、月数・開始月の指定 | 読むだけ（Redmine と同じく画面からの日付の変更はしない）。PDF・PNG の書き出しはしない。権限 `view_gantt` |
+| T-607 | リポジトリ（閲覧のみ、モジュール `repository`）：DB にある `changesets`・`changes` の一覧と表示、チケットに関係するリビジョン、活動・検索 | ファイルの閲覧・差分・取り込み（`fetch_changesets`）は SCM のコマンドが要るため Redmine に残す。リポジトリの設定も Redmine で行う。権限 `view_changesets` |
+| T-608 | Webhook（Redmine 7.0 の `webhooks`・`projects_webhooks`、権限 `use_webhooks`）：個人設定での登録（URL・イベント・プロジェクト・秘密鍵）、チケット・ニュース・作業時間・バージョンのイベントで JSON を POST（`X-Redmine-Signature-256`）。送信はメールと同じくキューで非同期 | **SSRF 対策**が要（Redmine と同じく接続先の IP を検査し、内部のアドレスを既定で拒否する）。ペイロードは Redmine と比較する |
+| T-609 | メールの受信（`MailHandler`）：返信の注記の追加とチケットの作成。IMAP / POP3 の取り込み（定期実行）か、受け取ったメールを渡すエンドポイント（`mail_handler`、API キー） | 実装するかを着手前に決める（攻撃面が増える。Redmine の rake タスクで代わりになる。OPERATIONS.md 2） |
+| T-610 | OAuth2（Redmine 6 以降の Doorkeeper、`oauth_applications`・`oauth_access_grants`・`oauth_access_tokens`）：管理画面でのアプリケーションの登録、認可コード（Redmine と同じくこのフローだけ。PKCE も受ける）、トークンでの REST API の利用、利用者による許可の取り消し | 実装するかを着手前に決める。Redmine のトークンと互換（秘密鍵は BCrypt でハッシュ）。スコープは Redmine の権限 |
+
+**完了条件**：上のモジュールを有効にしたプロジェクトを、Redmine に戻らずに使える（T-607・T-609・T-610 は決めた範囲で）。OPERATIONS.md の「なし」の表から該当の行が消える。
+
+## P7 以降
+未定（要望があれば追加）。
 
 ---
 
