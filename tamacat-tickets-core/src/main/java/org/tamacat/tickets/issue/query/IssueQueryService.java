@@ -165,6 +165,18 @@ public final class IssueQueryService {
 		return db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy), IssueQueryService::row);
 	}
 
+	/**
+	 * {@code CalendarsController#show}: the query's issues starting or due between the two dates
+	 * ({@code (start_date BETWEEN ? AND ?) OR (due_date BETWEEN ? AND ?)}), without grouping and
+	 * sorted by the default {@code issues.id DESC}. Nothing for an invalid query (shown with its errors).
+	 */
+	public List<Row> startingOrDue(IssueQuery query, AccessControl access, QueryContext ctx, LocalDate from, LocalDate to) {
+		touchPreferences(ctx);
+		SqlFragment where = SqlFragment.join("AND", List.of(where(query, access, ctx), SqlFragment.of(
+				"((issues.start_date BETWEEN ? AND ?) OR (issues.due_date BETWEEN ? AND ?))", from, to, from, to)));
+		return rows(where, "issues.id DESC");
+	}
+
 	/** All matching ids in order (tests, exports). */
 	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
 		touchPreferences(ctx);

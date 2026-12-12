@@ -93,16 +93,9 @@ public class IssuesApi extends ApiServlet {
 		SavedQueryRepository saved = new SavedQueryRepository(app().db(), app().settings());
 		List<SavedQuery> savedQueries = saved.visible(access, user, projectId);
 
-		SavedQuery selected = null;
+		SavedQuery selected = selectedQuery(req, saved, savedQueries, access, user, projectId);
 		List<Filter> filters;
 		List<String> columns = IssueQueryService.DEFAULT_COLUMNS;
-		String queryId = req.getParameter("query_id");
-		if (queryId != null && queryId.matches("\\d+")) {
-			selected = savedQueries.stream().filter(q -> q.id() == Long.parseLong(queryId)).findFirst()
-					.orElseThrow(() -> new NotFoundException("query " + queryId));
-		} else if (!hasFilterParams(req)) {
-			selected = saved.defaultQuery(access, user, projectId).orElse(null);
-		}
 		List<Sort> sort = parseSort(req.getParameter("sort"));
 		String groupBy = req.getParameter("group_by");
 		List<String> totals = req.getParameterValues("t[]") == null ? null : List.of(req.getParameterValues("t[]"));
@@ -260,6 +253,35 @@ public class IssuesApi extends ApiServlet {
 	}
 
 	// ---- parameters (Redmine's names) ------------------------------------------------------
+
+	/**
+	 * {@code retrieve_query}: the saved query of {@code query_id} (404 when not visible), else
+	 * without filter parameters the default query ({@code IssueQuery.default}), else none.
+	 */
+	public static SavedQuery selectedQuery(HttpServletRequest req, SavedQueryRepository saved, List<SavedQuery> visible, AccessControl access,
+			UserAccount user, Long projectId) {
+		String queryId = req.getParameter("query_id");
+		if (queryId != null && queryId.matches("\\d+")) {
+			return visible.stream().filter(q -> q.id() == Long.parseLong(queryId)).findFirst()
+					.orElseThrow(() -> new NotFoundException("query " + queryId));
+		}
+		return hasFilterParams(req) ? null : saved.defaultQuery(access, user, projectId).orElse(null);
+	}
+
+	/**
+	 * The filters of a query: the saved query's when one is selected and no filter parameters are
+	 * given, else the parameters' (or the built-in open issues), keeping only the available ones.
+	 */
+	public static List<Filter> queryFilters(HttpServletRequest req, SavedQuery selected, java.util.Set<String> available) {
+		List<Filter> filters = selected != null && !hasFilterParams(req) ? selected.filters()
+				: hasFilterParams(req) ? parseFilters(req) : IssueQuery.DEFAULT_FILTERS;
+		return filters.stream().filter(f -> available.contains(f.field())).toList();
+	}
+
+	/** The filters as JSON ({field, operator, values}). */
+	public static JsonArrayBuilder filtersArray(List<Filter> filters) {
+		return filtersJson(filters);
+	}
 
 	public static boolean hasFilterParams(HttpServletRequest req) {
 		if (req.getParameter("set_filter") != null || req.getParameterValues("f[]") != null) {
