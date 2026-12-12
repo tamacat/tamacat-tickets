@@ -134,6 +134,9 @@ public class ProjectsApi extends ApiServlet {
 				// T-601: the news tab and the latest news (ProjectsController#show: the project's 5 newest)
 				.add("news", access.allowedTo("view_news", p.id()))
 				.add("latestNews", latestNews(p, access))
+				// T-602: the forums tab when the project has a board (project_menu :boards, :if => boards.any?)
+				.add("boards", access.allowedTo("view_messages", p.id()) && !new org.tamacat.tickets.board.BoardService(app().db(), null)
+						.boards(p.id()).isEmpty())
 				.add("wiki", access.allowedTo("view_wiki_pages", p.id())
 						&& new org.tamacat.tickets.wiki.WikiService(app().db()).wiki(p.id()).isPresent())
 				.build());

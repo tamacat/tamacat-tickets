@@ -36,7 +36,7 @@ interface IssueData {
 }
 
 interface ActivityEvent {
-  kind: 'issue' | 'journal' | 'news' | 'wiki_edit' | 'time_entry' | 'attachment';
+  kind: 'issue' | 'journal' | 'news' | 'messages' | 'wiki_edit' | 'time_entry' | 'attachment';
   id: number;
   type: string;
   datetime: string | null;
@@ -87,6 +87,11 @@ function titleAndHref(e: ActivityEvent): [string, string] {
     }
     case 'news':
       return [String(d.title), `/news/${e.id}`];
+    case 'messages': {
+      const topic = Number(d.topicId);
+      const link = `/boards/${Number(d.boardId)}/topics/${topic}${topic !== e.id ? `?r=${e.id}#message-${e.id}` : ''}`;
+      return [`${String(d.board)}: ${String(d.subject)}`, link];
+    }
     case 'wiki_edit':
       return [
         t('activity.wikiEdit', { title: String(d.title), version: Number(d.version) }),

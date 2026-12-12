@@ -40,9 +40,9 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class SearchService {
 
 	/** Redmine's {@code available_search_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> TYPES = List.of("issues", "news", "wiki_pages", "projects");
+	public static final List<String> TYPES = List.of("issues", "news", "wiki_pages", "messages", "projects");
 
-	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "projects",
+	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "messages", "view_messages", "projects",
 			"view_projects");
 
 	private static final Pattern TOKEN = Pattern.compile("\"[^\"]+\"|[^\\p{Zs}]+");
@@ -219,6 +219,7 @@ public final class SearchService {
 			case "issues" -> List.of("issues.subject", "issues.description");
 			case "wiki_pages" -> List.of("wiki_pages.title", "wiki_contents.text");
 			case "news" -> List.of("news.title", "news.summary", "news.description");
+			case "messages" -> List.of("messages.subject", "messages.content");
 			default -> List.of("projects.name", "projects.identifier", "projects.description");
 		};
 		if (options.titlesOnly()) {
@@ -249,6 +250,7 @@ public final class SearchService {
 				case "issues" -> "Issue";
 				case "wiki_pages" -> "WikiPage";
 				case "news" -> "News";
+				case "messages" -> "Message";
 				default -> "Project";
 			};
 			r = union(r, fetch(scope, " INNER JOIN attachments ON attachments.container_id = " + scope.table() + ".id"
@@ -293,6 +295,11 @@ public final class SearchService {
 				from = "news INNER JOIN projects ON projects.id = news.project_id";
 				where = access.projectCondition("view_news");
 				projectKey = "news.project_id";
+			}
+			case "messages" -> {
+				from = "messages INNER JOIN boards ON boards.id = messages.board_id INNER JOIN projects ON projects.id = boards.project_id";
+				where = access.projectCondition("view_messages");
+				projectKey = "boards.project_id";
 			}
 			case "projects" -> {
 				from = "projects";
@@ -459,6 +466,22 @@ public final class SearchService {
 							data.put("title", nz(r.getString("title")));
 							return new Hit(type, r.getLong("id"), "news", r.getInstant("created_on"), r.getLong("project_id"),
 									r.getString("identifier"), r.getString("project_name"), data, r.getString("description"));
+						}).forEach(h -> out.put(h.id(), h));
+			}
+			case "messages" -> {
+				in = SqlFragment.in("messages.id", ids);
+				db.queryList(in.toSql("select messages.id, messages.subject, messages.content, messages.created_on, messages.parent_id,"
+						+ " messages.board_id, boards.name board_name, projects.id project_id, projects.identifier, projects.name project_name"
+						+ " from messages join boards on boards.id = messages.board_id join projects on projects.id = boards.project_id where"),
+						r -> {
+							Long parent = r.getNullableLong("parent_id");
+							Map<String, Object> data = new LinkedHashMap<>();
+							data.put("board", nz(r.getString("board_name")));
+							data.put("subject", nz(r.getString("subject")));
+							data.put("boardId", r.getLong("board_id"));
+							data.put("topicId", parent == null ? r.getLong("id") : parent);
+							return new Hit(type, r.getLong("id"), parent == null ? "message" : "reply", r.getInstant("created_on"),
+									r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), data, r.getString("content"));
 						}).forEach(h -> out.put(h.id(), h));
 			}
 			default -> {

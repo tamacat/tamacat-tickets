@@ -122,6 +122,9 @@ public final class ProjectSettingsService {
 		if (access.allowedTo("manage_categories", p.id())) {
 			tabs.add("categories");
 		}
+		if (access.allowedTo("manage_boards", p.id())) {
+			tabs.add("boards"); // T-602
+		}
 		return tabs;
 	}
 

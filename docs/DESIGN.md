@@ -645,6 +645,21 @@ Redmine 7.0.3 の `NewsController`・`CommentsController`・`News`・`Comment`�
 - **REST API**（5.9）：`GET /news.json`・`/projects/{id}/news.json`（offset・limit・total_count）、`GET /news/{id}.json`（`include=attachments,comments`）、`POST /projects/{id}/news.json`（または `/news.json` と `project_id`）、`PUT`・`DELETE /news/{id}.json`（204）。あわせて、REST API の書き込み（チケット・作業時間・Wiki・ニュース）でも画面 API と同じく通知メールを送るようにした（T-401 では送っていなかった）。
 - 確かめたこと：Redmine 7.0.3 と同じ DB で、REST API による作成（行・ウォッチャー）・検証エラー（数と順。文言は言語ファイルによる）・更新と添付・削除（コメント・ウォッチャー・添付の行）・一覧と表示（`include` を含む JSON が一致）・権限（メンバーでロールに権限がない人の 403、存在しないもの 404）が一致すること。通知メールの宛先（作成者の `no_self_notified`、モジュールのウォッチャー）・件名・Message-ID・References・本文が一致すること。検索の結果（種類・タイトルのみ・添付のみ）が一致すること。画面（一覧・表示・コメント・編集の検証・追加・ホーム・概要・活動・検索）をブラウザーで確認。
 
+### 5.30 フォーラム（T-602）
+Redmine 7.0.3 の `BoardsController`・`MessagesController`・`Board`・`Message`。テーブル（`boards`・`messages`・`watchers`・`attachments`・`reactions`）とプロジェクトのモジュール `boards` をそのまま使う。サービスは `BoardService`・`MessageService`、画面 API は `/api/boards/...`（`BoardsApi`）、画面は `/projects/{id}/boards[/{board}]`・`/projects/{id}/boards/new`・`/projects/{id}/boards/{board}/edit`・`/boards/{board}/topics/new`・`/boards/{board}/topics/{id}[/edit]`（Redmine と同じ URL、画面のまとまりは `boards`）。Redmine と同じく REST API はない。
+- **権限**：見る `view_messages`、投稿・返信・引用 `add_messages`、編集 `edit_messages`（作成者は `edit_own_messages`）、削除 `delete_messages`（作成者は `delete_own_messages`）、ウォッチャー `view_message_watchers`・`add_message_watchers`・`delete_message_watchers`、フォーラムの管理 `manage_boards`。スティッキー・ロック・フォーラムの移動と添付の削除は `edit_messages` だけ。閉じたプロジェクト・アーカイブは読み取りだけ。見えないものは 403、ないもの・別のフォーラムのものは 404。
+- **フォーラム**：名称（必須、30 文字まで）・説明（必須、255 文字まで）・親（同じプロジェクトの、自分と子孫以外）。並びは親ごとの `position`（`acts_as_positioned`）、設定のタブ「フォーラム」で上下に動かす。一覧は親の下に子を並べ、フォーラムが 1 つだけならそのフォーラムを表示する（Redmine と同じ）。削除するとメッセージ（返信・添付・ウォッチャー・リアクション）も消し、子は親なしにする。
+- **トピック**：スティッキーを先に、並べ替えは作成日時・返答数・最新の投稿（既定、降順）。1 ページの件数は一覧の設定（25・50・100）。返答は 25 件ずつ古い順、`?r={id}` でその返答のページを開く。
+- **投稿・返信・編集**：題名（必須、255 文字まで）・内容（必須）・添付。ロックされたトピックへの返信は誤り（`base`）。検証の順は Redmine と同じ。作成者はトピックのウォッチャーになる。カウンター（`replies_count`・`last_reply_id`・`topics_count`・`messages_count`・`last_message_id`）は Redmine の `reset_counters!` と同じに数え直す。トピックを別のフォーラムへ移すと返答も移り、両方のフォーラムを数え直す。Redmine の返信は誤りがあっても成功と表示して捨てるが、tamacat-tickets は誤りを返して入力を残す。
+- **引用**：題名に「RE: 」（すでに付いていれば付けない）、内容は既定の言語で「X wrote:」（返答なら「X wrote in message#ID:」）と「> 」付きの本文（`<pre>` は「[...]」）。
+- **削除**：トピックを消すと返答も消す。返答を消すとトピックとフォーラムを数え直す。
+- **ウォッチ**：フォーラム（`Board`）とトピック（`Message`）。トピックの画面のウォッチャー欄（追加・削除）。
+- **リアクション**（T-501）：メッセージ（`Message`）。
+- **通知メール**（5.21）：`message_posted` は `project.notified_users`（`view_messages` のある人）とトピック・フォーラムのウォッチャー。件名「[プロジェクト - フォーラム - msg{トピックID}] 題名」、ヘッダー `X-Redmine-Project`・`X-Redmine-Topic-Id`、Message-ID・References（トピック）、本文（テキスト・HTML、添付の一覧）は Redmine と同じ形。
+- **活動・検索**：活動の種類 `messages`（既定では表示しない、`view_messages`。トピックは「フォーラム: 題名」、返答はトピックとまとめる）、検索の種類 `messages`（題名・内容、添付のファイル名・説明）。
+- **プロジェクトの概要**：フォーラムがあり `view_messages` があれば「フォーラム」へのリンク。
+- 確かめたこと：Redmine 7.0.3 と同じ DB で、同じ操作（フォーラムの作成・親子・並べ替え、トピック・返答、ロック、返答の削除、トピックの移動）をしたあとの行（`boards`・`messages`・`watchers`、カウンター・位置）が一致すること。検証エラー（数と順）、通知メールの宛先（作成者の `no_self_notified`、フォーラム・トピックのウォッチャー）・件名・ヘッダー・Message-ID・References・本文、活動と検索の結果が一致すること。画面（一覧・フォーラム・トピック・引用・返信・ウォッチャー・新しいメッセージ・フォーラムの編集・設定の並べ替え）をブラウザーで確認。
+
 ## 6. セキュリティ
 tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 

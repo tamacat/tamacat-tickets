@@ -25,7 +25,7 @@ function tooltip(r: Reaction): string | undefined {
 }
 
 /** Redmine's reaction_button: a thumbs up with the count; pressed again, the reaction is taken back. */
-export function ReactionButton(props: { objectType: 'Issue' | 'Journal' | 'News' | 'Comment'; objectId: number; reaction: Reaction; onError: (m: string) => void }) {
+export function ReactionButton(props: { objectType: 'Issue' | 'Journal' | 'News' | 'Comment' | 'Message'; objectId: number; reaction: Reaction; onError: (m: string) => void }) {
   const [r, setR] = useState(props.reaction);
   useEffect(() => setR(props.reaction), [props.reaction]);
   const [busy, setBusy] = useState(false);

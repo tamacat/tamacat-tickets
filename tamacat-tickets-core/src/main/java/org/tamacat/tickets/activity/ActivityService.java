@@ -48,11 +48,11 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class ActivityService {
 
 	/** Redmine's {@code available_event_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> EVENT_TYPES = List.of("issues", "news", "files", "wiki_edits", "time_entries");
+	public static final List<String> EVENT_TYPES = List.of("issues", "news", "files", "wiki_edits", "messages", "time_entries");
 	/** Redmine's {@code default_event_types} among them. */
 	public static final List<String> DEFAULT_TYPES = List.of("issues", "news", "files");
 
-	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files",
+	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files", "messages", "view_messages",
 			"wiki_edits", "view_wiki_edits", "time_entries", "view_time_entries");
 
 	/** The request parameters ({@code from}, {@code with_subprojects}, {@code user_id}, the checked {@code show_*}, {@code submit}). */
@@ -199,6 +199,7 @@ public final class ActivityService {
 				case "news" -> events.addAll(news(range, access));
 				case "files" -> events.addAll(files(range, access));
 				case "wiki_edits" -> events.addAll(wikiEdits(range, access));
+				case "messages" -> events.addAll(messages(range, access));
 				case "time_entries" -> events.addAll(timeEntries(range, access));
 				default -> {
 					// not provided by tamacat-tickets
@@ -323,6 +324,30 @@ public final class ActivityService {
 					return new Event("news", r.getLong("id"), r.getInstant("created_on"), "news", r.getNullableLong("author_id"), userName(r),
 							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "news:" + r.getLong("id"), data,
 							description(r.getString("description")));
+				});
+	}
+
+	/**
+	 * Forum messages (T-602, {@code acts_as_event}: "board: subject", the content; a topic is
+	 * {@code message}, a reply {@code reply}, grouped with its topic).
+	 */
+	private List<Event> messages(Range range, AccessControl access) {
+		return db.queryList(range.where("messages.created_on", "messages.author_id", access.projectCondition("view_messages")).toSql(
+				"select messages.id, messages.created_on, messages.subject, messages.content, messages.author_id, messages.parent_id,"
+						+ " messages.board_id, boards.name board_name, projects.id project_id, projects.identifier, projects.name project_name,"
+						+ USER_COLUMNS + " from messages left join boards on boards.id = messages.board_id left join projects on projects.id ="
+						+ " boards.project_id left join users u on u.id = messages.author_id where"),
+				r -> {
+					Long parent = r.getNullableLong("parent_id");
+					Map<String, Object> data = new LinkedHashMap<>();
+					data.put("board", nz(r.getString("board_name")));
+					data.put("subject", nz(r.getString("subject")));
+					data.put("boardId", r.getLong("board_id"));
+					data.put("topicId", parent == null ? r.getLong("id") : parent);
+					return new Event("messages", r.getLong("id"), r.getInstant("created_on"), parent == null ? "message" : "reply",
+							r.getNullableLong("author_id"), userName(r), r.getLong("project_id"), r.getString("identifier"),
+							r.getString("project_name"), "message:" + (parent == null ? r.getLong("id") : parent), data,
+							description(r.getString("content")));
 				});
 	}
 

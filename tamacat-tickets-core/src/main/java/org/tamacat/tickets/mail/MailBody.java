@@ -265,16 +265,51 @@ final class MailBody {
 		String[] base = splitBase(s.baseUrl());
 		h.append(absolute(new TextFormatter(db, settings).toHtml(description, new FormatContext(v.access(), v.account(), n.projectId(), refs,
 				base[1], null, lang)), base[0])).append("\n\n");
-		if (!files.isEmpty()) {
-			t.append(pad("---" + texts.get(lang, "mail.files"), 40)).append('\n');
-			files.forEach(a -> t.append(a.filename()).append(" (").append(humanSize(a.filesize(), lang)).append(")\n"));
-			h.append("<fieldset class=\"attachments\"><legend>").append(esc(texts.get(lang, "mail.files"))).append("</legend>\n");
-			files.forEach(a -> h.append("  <a href=\"").append(esc(s.baseUrl() + "/attachments/download/" + a.id() + "/"
-					+ URLEncoder.encode(a.filename(), StandardCharsets.UTF_8).replace("+", "%20")))
-					.append("\">").append(esc(a.filename())).append("</a> (").append(esc(humanSize(a.filesize(), lang))).append(")<br />\n"));
-			h.append("</fieldset>\n");
+		attachmentsSection(files, t, h, lang, s);
+		return new Parts(subject, layoutText(t.toString(), s), layoutHtml(h.toString(), s));
+	}
+
+	/**
+	 * {@code message_posted.text} / {@code .html} (T-602): the URL (a reply: the topic with {@code r}
+	 * and the anchor), the author, the content and the attachments.
+	 */
+	Parts messagePosted(Notifier.MessageRow m, Person u, Recipients r, String authorName, String lang, MailSettings s) {
+		String subject = "[" + m.projectName() + " - " + m.boardName() + " - msg" + m.rootId() + "] " + m.subject();
+		String url = s.baseUrl() + "/boards/" + m.boardId() + "/topics/" + m.rootId()
+				+ (m.parentId() == null ? "" : "?r=" + m.id() + "#message-" + m.id());
+		List<IssueDetailService.AttachmentView> files = db.queryList(PreparedSql.of("select id, filename, filesize, description, created_on"
+				+ " from attachments where container_type = 'Message' and container_id = ? order by created_on, id", m.id()),
+				x -> new IssueDetailService.AttachmentView(x.getLong(1), x.getString(2), x.getLong(3), null, x.getString(4), null, null,
+						x.getInstant("created_on")));
+		String content = m.content() == null ? "" : m.content();
+		StringBuilder t = new StringBuilder(url).append('\n').append(authorName).append("\n\n").append(content).append("\n\n");
+		StringBuilder h = new StringBuilder("<h1>").append(esc(m.projectName())).append(" - ").append(esc(m.boardName())).append(": <a href=\"")
+				.append(esc(url)).append("\">").append(esc(m.subject())).append("</a></h1>\n<em>").append(esc(authorName)).append("</em>\n\n");
+		Viewer v = viewer(u, r);
+		List<FormatContext.AttachmentRef> refs = files.stream()
+				.map(a -> new FormatContext.AttachmentRef(a.id(), a.filename(), a.description(), a.createdOn())).toList();
+		String[] base = splitBase(s.baseUrl());
+		h.append(absolute(new TextFormatter(db, settings).toHtml(content, new FormatContext(v.access(), v.account(), m.projectId(), refs,
+				base[1], null, lang)), base[0])).append("\n\n");
+		attachmentsSection(files, t, h, lang, s);
+		if (files.isEmpty()) {
+			t.append('\n'); // message_posted.text.erb: the empty attachments block leaves a blank line
 		}
 		return new Parts(subject, layoutText(t.toString(), s), layoutHtml(h.toString(), s));
+	}
+
+	/** The attachments of a news or a message: "---Files---..." and the list, the fieldset in HTML. */
+	private void attachmentsSection(List<IssueDetailService.AttachmentView> files, StringBuilder t, StringBuilder h, String lang, MailSettings s) {
+		if (files.isEmpty()) {
+			return;
+		}
+		t.append(pad("---" + texts.get(lang, "mail.files"), 40)).append('\n');
+		files.forEach(a -> t.append(a.filename()).append(" (").append(humanSize(a.filesize(), lang)).append(")\n"));
+		h.append("<fieldset class=\"attachments\"><legend>").append(esc(texts.get(lang, "mail.files"))).append("</legend>\n");
+		files.forEach(a -> h.append("  <a href=\"").append(esc(s.baseUrl() + "/attachments/download/" + a.id() + "/"
+				+ URLEncoder.encode(a.filename(), StandardCharsets.UTF_8).replace("+", "%20")))
+				.append("\">").append(esc(a.filename())).append("</a> (").append(esc(humanSize(a.filesize(), lang))).append(")<br />\n"));
+		h.append("</fieldset>\n");
 	}
 
 	/** {@code news_comment_added.text} / {@code .html}: the news, "X wrote:" and the comment. */

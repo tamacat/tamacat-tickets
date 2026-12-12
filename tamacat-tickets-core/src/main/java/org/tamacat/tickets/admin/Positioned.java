@@ -18,18 +18,18 @@ import org.tamacat.sql.SqlOperations;
  * position is given, the others move to make room, and they close the gap when one leaves. The
  * scope columns (e.g. {@code builtin} for roles) make separate lists.
  */
-final class Positioned {
+public final class Positioned {
 
 	private final String table;
 	private final List<String> scopeColumns;
 
-	Positioned(String table, String... scopeColumns) {
+	public Positioned(String table, String... scopeColumns) {
 		this.table = table;
 		this.scopeColumns = List.of(scopeColumns);
 	}
 
 	/** The scope values of a record, in column order. */
-	Map<String, Object> scope(Object... values) {
+	public Map<String, Object> scope(Object... values) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		for (int i = 0; i < scopeColumns.size(); i++) {
 			m.put(scopeColumns.get(i), values[i]);
@@ -51,7 +51,7 @@ final class Positioned {
 	}
 
 	/** set_default_position: the position of a record saved without one. */
-	int defaultPosition(SqlOperations tx, Map<String, Object> scope, boolean isNew) {
+	public int defaultPosition(SqlOperations tx, Map<String, Object> scope, boolean isNew) {
 		List<Object> binds = new ArrayList<>();
 		String w = where(scope, binds);
 		int max = tx.queryOne(PreparedSql.of("select coalesce(max(position), 0) from " + table + " where " + w, binds.toArray()),
@@ -64,7 +64,7 @@ final class Positioned {
 	 * record or one without a position), {@code scopeWas} the scope before (equal to {@code scope}
 	 * when it did not change).
 	 */
-	void afterSave(SqlOperations tx, long id, boolean isNew, Map<String, Object> scope, Map<String, Object> scopeWas, Integer before,
+	public void afterSave(SqlOperations tx, long id, boolean isNew, Map<String, Object> scope, Map<String, Object> scopeWas, Integer before,
 			int position) {
 		if (!isNew && !Objects.equals(scope, scopeWas)) {
 			remove(tx, id, scopeWas, before);
@@ -79,7 +79,7 @@ final class Positioned {
 	}
 
 	/** remove_position (after_destroy). */
-	void afterDestroy(SqlOperations tx, long id, Map<String, Object> scope, Integer position) {
+	public void afterDestroy(SqlOperations tx, long id, Map<String, Object> scope, Integer position) {
 		remove(tx, id, scope, position);
 	}
 

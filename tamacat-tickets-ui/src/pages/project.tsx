@@ -36,6 +36,7 @@ interface Overview {
   issues: { withSubprojects: boolean; visible: boolean; trackers: TrackerCount[]; open: number; closed: number; total: number };
   wiki: boolean;
   news: boolean;
+  boards: boolean;
   latestNews: { id: number; title: string; summary: string; author: string | null; createdOn: string | null; commentsCount: number }[];
   timeEntries: boolean;
   roadmap: boolean;
@@ -112,6 +113,7 @@ function ProjectPage() {
                   <Link href={url(`${projectPath(p.identifier)}/activity`)}>{t('nav.activity')}</Link>
                   {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
                   {data.news && <Link href={url(`${projectPath(p.identifier)}/news`)}>{t('news.title')}</Link>}
+                  {data.boards && <Link href={url(`${projectPath(p.identifier)}/boards`)}>{t('board.plural')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
                   {data.roadmap && <Link href={url(`${projectPath(p.identifier)}/roadmap`)}>{t('roadmap.title')}</Link>}
                   {data.timeEntries && <Link href={url(`${projectPath(p.identifier)}/time_entries`)}>{t('timelog.title')}</Link>}

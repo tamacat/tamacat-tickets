@@ -91,6 +91,16 @@ public final class AttachmentPreviewService {
 					+ " where n.id = ?", a.containerId()), r -> new Container("News", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
 							null)).orElse(null);
 		}
+		if ("Message".equals(a.containerType())) {
+			// the last field holds the message's path (its topic, and the reply's anchor)
+			return db.queryOne(PreparedSql.of("select m.id, b.project_id, p.identifier, m.subject, m.board_id, m.parent_id from messages m"
+					+ " join boards b on b.id = m.board_id join projects p on p.id = b.project_id where m.id = ?", a.containerId()), r -> {
+						Long parent = r.getNullableLong("parent_id");
+						String path = "/boards/" + r.getLong("board_id") + "/topics/" + (parent == null ? r.getLong("id")
+								: parent + "?r=" + r.getLong("id") + "#message-" + r.getLong("id"));
+						return new Container("Message", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), path);
+					}).orElse(null);
+		}
 		if ("WikiPage".equals(a.containerType())) {
 			return db.queryOne(PreparedSql.of("select wp.id, w.project_id, p.identifier, wp.title from wiki_pages wp join wikis w on w.id = wp.wiki_id"
 					+ " join projects p on p.id = w.project_id where wp.id = ?", a.containerId()),

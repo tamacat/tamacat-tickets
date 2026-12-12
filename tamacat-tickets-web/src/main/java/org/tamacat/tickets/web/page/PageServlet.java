@@ -32,7 +32,7 @@ import org.tamacat.tickets.web.WebSession;
 		"/time_entries", "/time_entries/*", "/versions/*", "/issue_categories/*", "/activity", "/search", "/admin", "/admin/*", "/users", "/users/*",
 		"/groups", "/groups/*", "/roles", "/roles/*", "/trackers", "/trackers/*", "/issue_statuses", "/issue_statuses/*", "/workflows",
 		"/workflows/*", "/custom_fields", "/custom_fields/*", "/enumerations", "/enumerations/*", "/settings", "/auth_sources", "/auth_sources/*", "/account/*", "/imports/*", "/news",
-		"/news/*" })
+		"/news/*", "/boards/*" })
 public class PageServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
@@ -61,6 +61,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/projects/*/wiki", new PageDef("wiki", "wiki.title")),
 			Map.entry("/time_entries", new PageDef("timelog", "timelog.title")),
 			Map.entry("/news", new PageDef("news", "news.title")),
+			Map.entry("/boards", new PageDef("boards", "board.plural")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
@@ -138,8 +139,11 @@ public class PageServlet extends HttpServlet {
 			boolean search = seg.length == 2 && seg[1].equals("search");
 			// /projects/{id}/news[/new] (T-601)
 			boolean news = seg.length == 2 && seg[1].equals("news") || seg.length == 3 && seg[1].equals("news") && seg[2].equals("new");
+			// /projects/{id}/boards[/new|/{board}[/edit]] (T-602)
+			boolean boards = seg.length >= 2 && seg[1].equals("boards") && (seg.length == 2 || seg.length == 3 && seg[2].matches("new|\\d{1,18}")
+					|| seg.length == 4 && seg[2].matches("\\d{1,18}") && seg[3].equals("edit"));
 			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
-					&& !search && !news) {
+					&& !search && !news && !boards) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -205,6 +209,23 @@ public class PageServlet extends HttpServlet {
 				Map<String, String> m = Messages.all(WebSession.locale(req));
 				pageTitle = m.getOrDefault("news.title", "news.title") + " - " + pageTitle;
 				path = "/news";
+			} else if (boards) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				boolean manage = seg.length == 4 || seg.length == 3 && seg[2].equals("new");
+				if (!access.allowedTo(manage ? "manage_boards" : "view_messages", pid)) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				if (seg.length >= 3 && !seg[2].equals("new")) {
+					var b = new org.tamacat.tickets.board.BoardService(app.db(), null).find(pid, Long.parseLong(seg[2]), access);
+					pageTitle = b.name() + " - " + pageTitle;
+				} else {
+					pageTitle = m.getOrDefault("board.plural", "board.plural") + " - " + pageTitle;
+				}
+				path = "/boards";
 			} else if (roadmap || newVersion || settings || newCategory) {
 				AppContext app = AppContext.of(getServletContext());
 				var access = app.access(WebSession.currentUser(req));
@@ -247,6 +268,41 @@ public class PageServlet extends HttpServlet {
 					return;
 				}
 				pageTitle = v.name();
+			} catch (org.tamacat.tickets.common.NotFoundException e) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			} catch (org.tamacat.tickets.common.ForbiddenException e) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+		}
+		if (req.getServletPath().equals("/boards")) {
+			// /boards/{board}/topics/new (add_messages), /boards/{board}/topics/{id}[/edit] (T-602)
+			if (info == null || !info.matches("/\\d{1,18}/topics/(new|\\d{1,18}(/edit)?)")) {
+				res.sendError(HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			AppContext app = AppContext.of(getServletContext());
+			UserAccount u = WebSession.currentUser(req);
+			var access = app.access(u);
+			String[] seg = info.substring(1).split("/");
+			try {
+				var b = new org.tamacat.tickets.board.BoardService(app.db(), null).find(Long.parseLong(seg[0]), access);
+				if (seg[2].equals("new")) {
+					if (u == null || !access.allowedTo("add_messages", b.projectId())) {
+						res.sendError(HttpServletResponse.SC_FORBIDDEN);
+						return;
+					}
+					pageTitle = b.name();
+				} else {
+					var ms = new org.tamacat.tickets.board.MessageService(app.db(), app.clock(), null);
+					var msg = ms.find(b.id(), Long.parseLong(seg[2]), access);
+					if (seg.length == 4 && !ms.editable(msg, u, access, b.projectId())) {
+						res.sendError(HttpServletResponse.SC_FORBIDDEN);
+						return;
+					}
+					pageTitle = (msg.parentId() == null ? msg : ms.get(msg.parentId())).subject();
+				}
 			} catch (org.tamacat.tickets.common.NotFoundException e) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;

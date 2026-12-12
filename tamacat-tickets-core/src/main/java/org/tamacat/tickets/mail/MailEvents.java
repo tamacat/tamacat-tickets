@@ -41,6 +41,10 @@ public final class MailEvents {
 	public record NewsCommentAdded(long commentId) implements Event {
 	}
 
+	/** A forum message posted: a topic or a reply (T-602, {@code message_posted}). */
+	public record MessagePosted(long messageId) implements Event {
+	}
+
 	/** {@code Mailer.deliver_lost_password}: the recovery token, to the address the user gave. */
 	public record LostPassword(long userId, String token, String recipient) implements Event {
 	}

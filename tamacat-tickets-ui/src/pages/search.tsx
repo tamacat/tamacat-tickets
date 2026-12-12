@@ -23,7 +23,7 @@ import { projectPath } from '../lib/projects';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Hit {
-  kind: 'issues' | 'news' | 'wiki_pages' | 'projects';
+  kind: 'issues' | 'news' | 'wiki_pages' | 'messages' | 'projects';
   id: number;
   type: string;
   datetime: string | null;
@@ -100,6 +100,13 @@ function titleAndHref(h: Hit): [string, string] {
       return [`${h.data.tracker} #${h.id} (${h.data.status}): ${h.data.subject}`, issuePath(h.id)];
     case 'news':
       return [h.data.title, `/news/${h.id}`];
+    case 'messages': {
+      const topic = Number(h.data.topicId);
+      return [
+        `${h.data.board}: ${h.data.subject}`,
+        `/boards/${Number(h.data.boardId)}/topics/${topic}${topic !== h.id ? `?r=${h.id}#message-${h.id}` : ''}`,
+      ];
+    }
     case 'wiki_pages':
       return [t('search.wiki', { title: h.data.title }), `${projectPath(h.project.identifier)}/wiki/${encodeURIComponent(h.data.title)}`];
     case 'projects':
@@ -123,7 +130,7 @@ function formOf(p: URLSearchParams, projectKey: string | null): FormState {
     scope: p.get('scope') ?? (projectKey ? '' : 'all'),
     allWords: p.has('all_words') ? (p.get('all_words') ?? '') !== '' : true,
     titlesOnly: (p.get('titles_only') ?? '') !== '',
-    types: ['issues', 'news', 'wiki_pages', 'projects'].filter((x) => (p.get(x) ?? '') !== ''),
+    types: ['issues', 'news', 'wiki_pages', 'messages', 'projects'].filter((x) => (p.get(x) ?? '') !== ''),
     openIssues: (p.get('open_issues') ?? '') !== '',
     attachments: p.get('attachments') || '0',
   };

@@ -101,6 +101,7 @@ public final class Notifier {
 		case WikiContentUpdated w -> s.notified("wiki_content_updated") ? wikiContent(w.contentId(), w.oldText(), true, s) : List.of();
 		case MailEvents.NewsAdded n -> s.notified("news_added") ? newsAdded(n.newsId(), s) : List.of();
 		case MailEvents.NewsCommentAdded c -> s.notified("news_comment_added") ? newsCommentAdded(c.commentId(), s) : List.of();
+		case MailEvents.MessagePosted m -> s.notified("message_posted") ? messagePosted(m.messageId(), s) : List.of();
 		// the account mails are always sent (not in notified_events)
 		case LostPassword l -> toOne("lost_password", l.userId(), l.recipient(), s, (lang, u) -> body.lostPassword(lang, s,
 				s.baseUrl() + "/account/lost_password?token=" + l.token(), u.login()));
@@ -400,6 +401,51 @@ public final class Notifier {
 			compose("news_comment_added", u, author, n.projectIdentifier(), h, token("comment", c.id(), c.createdOn(), u.id(), s),
 					List.of(token("news", n.id(), n.createdOn(), u.id(), s)), null, s, r, null,
 					lang -> body.newsComment(n, c.content(), u, r, author.map(Person::name).orElse(""), lang, s)).ifPresent(out::add);
+		}
+		return out;
+	}
+
+	// ---- forum messages (T-602) ------------------------------------------------------------------
+
+	record MessageRow(long id, long boardId, Long parentId, String subject, String content, Long authorId, Instant createdOn,
+			Instant rootCreatedOn, String boardName, long projectId, String projectName, String projectIdentifier) {
+
+		long rootId() {
+			return parentId == null ? id : parentId;
+		}
+	}
+
+	/**
+	 * {@code Mailer.deliver_message_posted}: the project's notified users ({@code Project#notified_users})
+	 * who see the forum, the topic's watchers and the board's watchers.
+	 */
+	List<MailMessage> messagePosted(long messageId, MailSettings s) {
+		Optional<MessageRow> found = db.queryOne(PreparedSql.of("select m.id, m.board_id, m.parent_id, m.subject, m.content, m.author_id,"
+				+ " m.created_on, coalesce(t.created_on, m.created_on) root_created_on, b.name, p.id project_id, p.name project_name, p.identifier"
+				+ " from messages m join boards b on b.id = m.board_id join projects p on p.id = b.project_id"
+				+ " left join messages t on t.id = m.parent_id where m.id = ?", messageId),
+				x -> new MessageRow(x.getLong("id"), x.getLong("board_id"), x.getNullableLong("parent_id"), x.getString("subject"),
+						x.getString("content"), x.getNullableLong("author_id"), x.getInstant("created_on"), x.getInstant("root_created_on"),
+						x.getString("name"), x.getLong("project_id"), x.getString("project_name"), x.getString("identifier")));
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		MessageRow m = found.get();
+		Recipients r = new Recipients(db);
+		Predicate<Person> visible = p -> r.allowedTo(p.id(), "view_messages", m.projectId());
+		Map<Long, Person> users = new LinkedHashMap<>();
+		r.projectNotified(m.projectId()).stream().filter(visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.notifiedWatchers("Message", m.rootId(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		r.notifiedWatchers("Board", m.boardId(), visible).forEach(p -> users.putIfAbsent(p.id(), p));
+		Optional<Person> author = r.principal(m.authorId());
+		Map<String, String> h = new LinkedHashMap<>();
+		h.put("X-Redmine-Project", m.projectIdentifier());
+		h.put("X-Redmine-Topic-Id", String.valueOf(m.rootId()));
+		List<MailMessage> out = new ArrayList<>();
+		for (Person u : users.values()) {
+			compose("message_posted", u, author, m.projectIdentifier(), h, token("message", m.id(), m.createdOn(), u.id(), s),
+					List.of(token("message", m.rootId(), m.rootCreatedOn(), u.id(), s)), null, s, r, null,
+					lang -> body.messagePosted(m, u, r, author.map(Person::name).orElse(""), lang, s)).ifPresent(out::add);
 		}
 		return out;
 	}

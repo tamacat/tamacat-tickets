@@ -48,6 +48,7 @@ public final class ReactionService {
 	public static final String JOURNAL = "Journal";
 	public static final String NEWS = "News";
 	public static final String COMMENT = "Comment";
+	public static final String MESSAGE = "Message";
 
 	/** {@code DISPLAY_REACTION_USERS_LIMIT}: names in the tooltip. */
 	public static final int NAMES_LIMIT = 10;
@@ -152,6 +153,15 @@ public final class ReactionService {
 
 	/** The object, when the user may see it ({@code REACTABLE_TYPES}: issues, journals, news and comments here). */
 	private Optional<Target> target(AccessControl access, UserAccount user, String type, long id) {
+		if (type.equals(MESSAGE)) {
+			// Message#visible? (T-602): view_messages in the board's project
+			Optional<Target> t = db.queryOne(PreparedSql.of("select p.id, p.status from messages m join boards b on b.id = m.board_id"
+					+ " join projects p on p.id = b.project_id where m.id = ?", id), r -> new Target(r.getLong(1), r.getInt(2) == 1));
+			if (t.isEmpty()) {
+				throw new NotFoundException("message " + id);
+			}
+			return t.filter(x -> access.allowedTo("view_messages", x.projectId()));
+		}
 		if (type.equals(NEWS) || type.equals(COMMENT)) {
 			// News#visible? (Comment delegates to its news): view_news in the project
 			Long newsId = type.equals(NEWS) ? id : db.queryOne(PreparedSql.of("select commented_id from comments where id = ?"

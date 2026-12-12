@@ -342,6 +342,105 @@ function CategoriesTab({ project, push }: { project: string; push: (type: 'succe
   );
 }
 
+// ---- the forums tab (T-602) ---------------------------------------------------------------------------
+
+interface BoardRow {
+  id: number;
+  name: string;
+  description: string;
+  parentId: number | null;
+  position: number | null;
+  level: number;
+}
+
+function BoardsTab({ project, push }: { project: string; push: (type: 'success' | 'error', c: string) => void }) {
+  const [items, setItems] = useState<BoardRow[] | null>(null);
+  const load = () => {
+    api
+      .get<{ boards: BoardRow[] }>(`/api/boards?project=${encodeURIComponent(project)}`)
+      .then((d) => setItems(d.boards))
+      .catch((e) => push('error', errorText(e)));
+  };
+  useEffect(load, []);
+  // acts_as_positioned among the siblings: up and down swap with the neighbour
+  const siblings = (b: BoardRow) => (items ?? []).filter((x) => x.parentId === b.parentId);
+  const move = (b: BoardRow, delta: number) => {
+    const list = siblings(b);
+    const other = list[list.findIndex((x) => x.id === b.id) + delta];
+    if (!other) return;
+    api
+      .put(`/api/boards/${b.id}`, { board: { position: other.position } })
+      .then(load)
+      .catch((e) => push('error', errorText(e)));
+  };
+  const remove = (b: BoardRow) => {
+    if (!window.confirm(t('board.confirmDelete'))) return;
+    api
+      .del(`/api/boards/${b.id}`)
+      .then(load)
+      .catch((e) => push('error', errorText(e)));
+  };
+  return (
+    <Table
+      loading={!items}
+      items={items ?? []}
+      variant="embedded"
+      header={
+        <Header
+          actions={
+            <Button variant="primary" onClick={() => go(`${projectPath(project)}/boards/new`)}>
+              {t('board.new')}
+            </Button>
+          }
+        />
+      }
+      empty={<Box color="text-body-secondary">{t('roadmap.noData')}</Box>}
+      columnDefinitions={[
+        {
+          id: 'name',
+          header: t('board.board'),
+          cell: (b) => <div style={{ paddingLeft: `${b.level * 16}px` }}>{b.name}</div>,
+        },
+        { id: 'description', header: t('board.description'), cell: (b) => b.description },
+        {
+          id: 'order',
+          header: '',
+          cell: (b) => {
+            const list = siblings(b);
+            const i = list.findIndex((x) => x.id === b.id);
+            return (
+              <SpaceBetween direction="horizontal" size="xxs">
+                <Button variant="inline-icon" iconName="angle-up" ariaLabel={t('board.moveUp')} disabled={i <= 0} onClick={() => move(b, -1)} />
+                <Button
+                  variant="inline-icon"
+                  iconName="angle-down"
+                  ariaLabel={t('board.moveDown')}
+                  disabled={i >= list.length - 1}
+                  onClick={() => move(b, 1)}
+                />
+              </SpaceBetween>
+            );
+          },
+        },
+        {
+          id: 'actions',
+          header: '',
+          cell: (b) => (
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button variant="inline-link" onClick={() => go(`${projectPath(project)}/boards/${b.id}/edit`)}>
+                {t('common.edit')}
+              </Button>
+              <Button variant="inline-link" onClick={() => remove(b)}>
+                {t('common.delete')}
+              </Button>
+            </SpaceBetween>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
 // ---- the settings page -------------------------------------------------------------------------------
 
 function SettingsPage() {
@@ -372,6 +471,8 @@ function SettingsPage() {
         return <IssuesTab data={data} push={push} onSaved={load} />;
       case 'versions':
         return <VersionsTab project={key} push={push} />;
+      case 'boards':
+        return <BoardsTab project={key} push={push} />;
       default:
         return <CategoriesTab project={key} push={push} />;
     }
