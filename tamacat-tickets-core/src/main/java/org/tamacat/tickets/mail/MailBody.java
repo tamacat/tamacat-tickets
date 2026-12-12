@@ -345,14 +345,12 @@ final class MailBody {
 	}
 
 	/** {@code attachments_added.text} / {@code .html} for a document's files (T-603). */
-	Parts attachmentsAdded(Notifier.DocumentRow d, List<String> filenames, String lang, MailSettings s) {
+	Parts attachmentsAdded(String projectName, String addedTo, String url, List<String> filenames, String lang, MailSettings s) {
 		int more = filenames.size() - 1;
 		String summary = more == 0 ? filenames.get(0)
 				: texts.get(lang, more == 1 ? "mail.attachmentSummary.one" : "mail.attachmentSummary.other").replace("{filename}", filenames.get(0))
 						.replace("{count}", String.valueOf(more));
-		String subject = "[" + d.projectName() + "] " + texts.get(lang, "mail.attachmentNew") + ": " + summary;
-		String url = s.baseUrl() + "/documents/" + d.id();
-		String addedTo = texts.get(lang, "mail.document") + ": " + d.title();
+		String subject = "[" + projectName + "] " + texts.get(lang, "mail.attachmentNew") + ": " + summary;
 		StringBuilder t = new StringBuilder(addedTo);
 		filenames.forEach(f -> t.append("\n- ").append(f));
 		t.append("\n\n").append(url).append("\n\n");

@@ -63,6 +63,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/news", new PageDef("news", "news.title")),
 			Map.entry("/boards", new PageDef("boards", "board.plural")),
 			Map.entry("/documents", new PageDef("documents", "document.plural")),
+			Map.entry("/files", new PageDef("files", "file.plural")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
@@ -145,8 +146,10 @@ public class PageServlet extends HttpServlet {
 					|| seg.length == 4 && seg[2].matches("\\d{1,18}") && seg[3].equals("edit"));
 			// /projects/{id}/documents[/new] (T-603)
 			boolean documents = seg.length == 2 && seg[1].equals("documents") || seg.length == 3 && seg[1].equals("documents") && seg[2].equals("new");
+			// /projects/{id}/files[/new] (T-604)
+			boolean files = seg.length == 2 && seg[1].equals("files") || seg.length == 3 && seg[1].equals("files") && seg[2].equals("new");
 			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
-					&& !search && !news && !boards && !documents) {
+					&& !search && !news && !boards && !documents && !files) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -212,6 +215,19 @@ public class PageServlet extends HttpServlet {
 				Map<String, String> m = Messages.all(WebSession.locale(req));
 				pageTitle = m.getOrDefault("news.title", "news.title") + " - " + pageTitle;
 				path = "/news";
+			} else if (files) {
+				AppContext app = AppContext.of(getServletContext());
+				UserAccount u = WebSession.currentUser(req);
+				var access = app.access(u);
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				boolean add = seg.length == 3;
+				if (!access.allowedTo(add ? "manage_files" : "view_files", pid) || add && u == null) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				pageTitle = m.getOrDefault(add ? "file.new" : "file.plural", "file.plural") + " - " + pageTitle;
+				path = "/files";
 			} else if (documents) {
 				AppContext app = AppContext.of(getServletContext());
 				UserAccount u = WebSession.currentUser(req);

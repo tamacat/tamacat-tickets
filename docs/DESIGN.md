@@ -671,6 +671,18 @@ Redmine 7.0.3 の `DocumentsController`・`Document`・`DocumentCategory`。テ�
 - **プロジェクトの概要**：`view_documents` があれば「文書」へのリンク。
 - 確かめたこと：Redmine 7.0.3 と同じ DB で、同じ操作（作成・添付・ファイルの追加・編集）のあとの行（`documents`・`attachments`）、検証エラー（存在しないカテゴリの扱いを含む）、通知メールの宛先・件名・本文（テキスト・HTML）、活動と検索の結果が一致すること。画面（一覧の 4 つのまとめ方・表示・編集）をブラウザーで確認。
 
+### 5.32 ファイル（T-604）
+Redmine 7.0.3 の `FilesController`。プロジェクトかそのバージョンに付いた添付（`attachments` の `container_type` が `Project`・`Version`）で、モジュール `files` のプロジェクトだけ。保存先は添付と同じ仕組み（5.6、local / S3）。サービスは `FileService`、画面 API は `/api/files`（`FilesApi`）、画面は `/projects/{id}/files`・`/projects/{id}/files/new`（Redmine と同じ URL、画面のまとまりは `files`）。
+- **権限**：見る `view_files`、追加と削除 `manage_files`（`acts_as_attachable :view_permission => :view_files, :edit_permission => :manage_files, :delete_permission => :manage_files`）。閉じたプロジェクト・アーカイブは読み取りだけ。
+- **一覧**：プロジェクトのファイル、続いてプロジェクトのバージョンごと（`Version#<=>` の逆順：日付のないもの、日付の新しいもの。同じ日付は名前の逆順）。ファイルのないまとまりは出さない。列はファイル名（説明をツールチップに）・日付・サイズ・ダウンロード数・チェックサム（`digest_type`：64 文字なら SHA256、ほかは MD5）。並べ替えはファイル名（既定、昇順）・日付・サイズ・ダウンロード数（この 3 つは初めは降順）で、`?sort=列[:desc]`。
+- **追加**：バージョン（任意、`project.versions.sorted`）とファイル。付いたファイルがなければ「ファイル は不正な値です」。ほかのプロジェクトのバージョンは 404。
+- **ダウンロード数**：プロジェクト・バージョンのファイルを `/attachments/download/...` で落とすと `downloads` を 1 増やす（`AttachmentsController#download`、権限の確認の後）。
+- **通知メール**（5.21）：`file_added` が通知対象のとき `attachments_added`。宛先はプロジェクトの通知を受けるメンバーで `view_files` のある人、作成者は最初のファイルの作成者。本文の 1 行目は「プロジェクト: 名前」か「バージョン: 名前」、URL はファイルの一覧。文書のファイル（5.31）と同じ組み立て。
+- **REST API**（5.9）：`GET /projects/{id}/files.json`（`files/index.api.rsb`：添付の属性に `version`・`digest`・`downloads`）、`POST /projects/{id}/files.json`（`file` の `token`・`version_id`、または `attachments` の配列かハッシュ。ハッシュは `save_attachments` と同じく数字でないキー、数字のキーの順）。成功は 204、付いたファイルがない（トークンの誤りを含む）ときは Redmine と同じく本文なしの 404。存在しないバージョンも 404（Redmine は 500）。
+- **活動**：種類 `files`（T-207 からある）。検索の対象ではない（Redmine と同じ）。
+- **プロジェクトの概要**：`view_files` があれば「ファイル」へのリンク。
+- 確かめたこと：Redmine 7.0.3 と同じ DB で、同じ REST の操作（プロジェクトへ 2 件、バージョンへ 1 件、ハッシュで 3 件、誤りのトークン・ファイルなし・権限なし・存在しないプロジェクト）の答えと、両方の `files.json` が一致すること（並び・バージョン・説明の前後の空白の除去を含む）。行（`attachments`）、ダウンロード数、通知メールの宛先・件名・ヘッダー・本文（テキスト・HTML）も一致。画面（一覧・並べ替え・追加の画面・概要のリンク）をブラウザーで確認。
+
 ## 6. セキュリティ
 tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 

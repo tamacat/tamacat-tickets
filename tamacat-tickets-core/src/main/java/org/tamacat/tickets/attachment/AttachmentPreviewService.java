@@ -91,6 +91,14 @@ public final class AttachmentPreviewService {
 					+ " where n.id = ?", a.containerId()), r -> new Container("News", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
 							null)).orElse(null);
 		}
+		if ("Project".equals(a.containerType()) || "Version".equals(a.containerType())) {
+			// the files of the project (T-604)
+			return db.queryOne(PreparedSql.of("Project".equals(a.containerType())
+					? "select p.id, p.id, p.identifier, p.name from projects p where p.id = ?"
+					: "select v.id, p.id, p.identifier, v.name from versions v join projects p on p.id = v.project_id where v.id = ?", a.containerId()),
+					r -> new Container(a.containerType(), r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
+							"/projects/" + r.getString(3) + "/files")).orElse(null);
+		}
 		if ("Document".equals(a.containerType())) {
 			return db.queryOne(PreparedSql.of("select d.id, d.project_id, p.identifier, d.title from documents d join projects p on p.id = d.project_id"
 					+ " where d.id = ?", a.containerId()), r -> new Container("Document", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),

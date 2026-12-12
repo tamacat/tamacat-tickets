@@ -103,8 +103,8 @@ public final class Notifier {
 		case MailEvents.NewsCommentAdded c -> s.notified("news_comment_added") ? newsCommentAdded(c.commentId(), s) : List.of();
 		case MailEvents.MessagePosted m -> s.notified("message_posted") ? messagePosted(m.messageId(), s) : List.of();
 		case MailEvents.DocumentAdded d -> s.notified("document_added") ? documentAdded(d.documentId(), d.authorId(), s) : List.of();
-		// DocumentsController#add_attachment: sent when document_added is notified
-		case MailEvents.AttachmentsAdded a -> s.notified("document_added") ? attachmentsAdded(a.attachmentIds(), s) : List.of();
+		// files of a document (document_added) or of a project / version (file_added)
+		case MailEvents.AttachmentsAdded a -> attachmentsAdded(a.attachmentIds(), s);
 		// the account mails are always sent (not in notified_events)
 		case LostPassword l -> toOne("lost_password", l.userId(), l.recipient(), s, (lang, u) -> body.lostPassword(lang, s,
 				s.baseUrl() + "/account/lost_password?token=" + l.token(), u.login()));
@@ -489,7 +489,11 @@ public final class Notifier {
 		return out;
 	}
 
-	/** {@code Mailer.deliver_attachments_added} for a document's files: its notified users; the author is the first file's. */
+	/**
+	 * {@code Mailer.deliver_attachments_added}: files added to a document (its notified users; sent
+	 * when {@code document_added} is notified, T-603) or to a project or a version (the project's
+	 * notified users who see files; {@code file_added}, T-604). The author is the first file's.
+	 */
 	List<MailMessage> attachmentsAdded(List<Long> attachmentIds, MailSettings s) {
 		if (attachmentIds.isEmpty()) {
 			return List.of();
@@ -502,23 +506,66 @@ public final class Notifier {
 					x -> new A(x.getLong(1), x.getString(2), x.getString(3), x.getNullableLong("container_id"), x.getNullableLong("author_id")))
 					.ifPresent(files::add);
 		}
-		if (files.isEmpty() || !"Document".equals(files.get(0).containerType()) || files.get(0).containerId() == null) {
+		if (files.isEmpty() || files.get(0).containerId() == null) {
 			return List.of();
 		}
-		Optional<DocumentRow> found = documentRow(files.get(0).containerId());
-		if (found.isEmpty()) {
-			return List.of();
-		}
-		DocumentRow d = found.get();
+		A first = files.get(0);
 		Recipients r = new Recipients(db);
-		Optional<Person> author = r.principal(files.get(0).authorId());
+		String projectName;
+		String projectIdentifier;
+		List<Person> users;
+		java.util.function.Function<String, String> addedTo;
+		String url;
+		switch (first.containerType()) {
+			case "Document" -> {
+				if (!s.notified("document_added")) {
+					return List.of();
+				}
+				Optional<DocumentRow> found = documentRow(first.containerId());
+				if (found.isEmpty()) {
+					return List.of();
+				}
+				DocumentRow d = found.get();
+				projectName = d.projectName();
+				projectIdentifier = d.projectIdentifier();
+				users = documentNotified(d, r);
+				addedTo = lang -> texts.get(lang, "mail.document") + ": " + d.title();
+				url = s.baseUrl() + "/documents/" + d.id();
+			}
+			case "Project", "Version" -> {
+				if (!s.notified("file_added")) {
+					return List.of();
+				}
+				record P(long id, String name, String identifier, String versionName) {
+				}
+				Optional<P> found = "Project".equals(first.containerType())
+						? db.queryOne(PreparedSql.of("select id, name, identifier from projects where id = ?", first.containerId()),
+								x -> new P(x.getLong(1), x.getString(2), x.getString(3), null))
+						: db.queryOne(PreparedSql.of("select p.id, p.name, p.identifier, v.name from versions v join projects p on p.id = v.project_id"
+								+ " where v.id = ?", first.containerId()), x -> new P(x.getLong(1), x.getString(2), x.getString(3), x.getString(4)));
+				if (found.isEmpty()) {
+					return List.of();
+				}
+				P p = found.get();
+				projectName = p.name();
+				projectIdentifier = p.identifier();
+				users = r.projectNotified(p.id()).stream().filter(x -> r.allowedTo(x.id(), "view_files", p.id())).toList();
+				addedTo = lang -> p.versionName() == null ? texts.get(lang, "mail.project") + ": " + p.name()
+						: texts.get(lang, "mail.version") + ": " + p.versionName();
+				url = s.baseUrl() + "/projects/" + p.identifier() + "/files";
+			}
+			default -> {
+				return List.of();
+			}
+		}
+		Optional<Person> author = r.principal(first.authorId());
 		List<String> names = files.stream().map(A::filename).toList();
 		Map<String, String> h = new LinkedHashMap<>();
-		h.put("X-Redmine-Project", d.projectIdentifier());
+		h.put("X-Redmine-Project", projectIdentifier);
 		List<MailMessage> out = new ArrayList<>();
-		for (Person u : documentNotified(d, r)) {
-			compose("attachments_added", u, author, d.projectIdentifier(), h, null, List.of(), null, s, r, null,
-					lang -> body.attachmentsAdded(d, names, lang, s)).ifPresent(out::add);
+		for (Person u : users) {
+			compose("attachments_added", u, author, projectIdentifier, h, null, List.of(), null, s, r, null,
+					lang -> body.attachmentsAdded(projectName, addedTo.apply(lang), url, names, lang, s)).ifPresent(out::add);
 		}
 		return out;
 	}

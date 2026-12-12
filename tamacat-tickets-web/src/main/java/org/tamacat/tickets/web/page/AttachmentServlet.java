@@ -59,6 +59,7 @@ public class AttachmentServlet extends HttpServlet {
 				// the s3 storage may send the file itself: a presigned URL, after the same checks
 				java.util.Optional<java.net.URI> location = app.attachments().downloadLocation(id, WebSession.currentUser(req),
 						AttachmentServlet::disposition);
+				app.attachments().countDownload(id); // after the checks
 				if (location.isPresent()) {
 					res.setHeader("Cache-Control", "no-store");
 					res.sendRedirect(location.get().toString());

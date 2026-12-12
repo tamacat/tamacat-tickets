@@ -243,6 +243,14 @@ public final class AttachmentService {
 		}
 	}
 
+	/**
+	 * {@code AttachmentsController#download}: a file of a project or a version counts a download
+	 * ({@code increment_download}).
+	 */
+	public void countDownload(long id) {
+		db.update(PreparedSql.of("update attachments set downloads = downloads + 1 where id = ? and container_type in ('Project', 'Version')", id));
+	}
+
 	/** The checks of {@link #download}: 404 when missing or the file is gone, 403 when not visible. */
 	private Attachment downloadable(long id, UserAccount user) {
 		Attachment a = find(id).orElseThrow(() -> new NotFoundException("attachment " + id));
@@ -297,6 +305,12 @@ public final class AttachmentService {
 			// acts_as_attachable: view_wiki_pages in the project of the page's wiki
 			return db.queryOne(PreparedSql.of("select w.project_id from wiki_pages p join wikis w on w.id = p.wiki_id where p.id = ?",
 					a.containerId()), r -> r.getLong(1)).map(pid -> access.allowedTo("view_wiki_pages", pid)).orElse(false);
+		}
+		if ("Project".equals(a.containerType()) || "Version".equals(a.containerType())) {
+			// acts_as_attachable :view_permission => :view_files (T-604)
+			Optional<Long> pid = "Project".equals(a.containerType()) ? Optional.of(a.containerId())
+					: db.queryOne(PreparedSql.of("select project_id from versions where id = ?", a.containerId()), r -> r.getLong(1));
+			return pid.map(x -> access.allowedTo("view_files", x)).orElse(false);
 		}
 		if ("Document".equals(a.containerType())) {
 			// acts_as_attachable: view_documents in the document's project (T-603)

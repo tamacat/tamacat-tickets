@@ -38,6 +38,7 @@ interface Overview {
   news: boolean;
   boards: boolean;
   documents: boolean;
+  files: boolean;
   latestNews: { id: number; title: string; summary: string; author: string | null; createdOn: string | null; commentsCount: number }[];
   timeEntries: boolean;
   roadmap: boolean;
@@ -115,6 +116,7 @@ function ProjectPage() {
                   {data.issues.visible && <Link href={url(`${projectPath(p.identifier)}/issues`)}>{t('nav.issues')}</Link>}
                   {data.news && <Link href={url(`${projectPath(p.identifier)}/news`)}>{t('news.title')}</Link>}
                   {data.documents && <Link href={url(`${projectPath(p.identifier)}/documents`)}>{t('document.plural')}</Link>}
+                  {data.files && <Link href={url(`${projectPath(p.identifier)}/files`)}>{t('file.plural')}</Link>}
                   {data.boards && <Link href={url(`${projectPath(p.identifier)}/boards`)}>{t('board.plural')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
                   {data.roadmap && <Link href={url(`${projectPath(p.identifier)}/roadmap`)}>{t('roadmap.title')}</Link>}

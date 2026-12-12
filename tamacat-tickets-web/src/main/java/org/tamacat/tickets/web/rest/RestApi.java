@@ -72,6 +72,8 @@ final class RestApi {
 		get("/projects/" + P + "/issue_categories.json", (r, p) -> RestProjectItems.categories(r, p[0]));
 		get("/issue_categories/([^/.]+).json", (r, p) -> RestProjectItems.category(r, p[0]));
 
+		get("/projects/" + P + "/files.json", (r, p) -> RestFiles.index(r, p[0]));
+		post("/projects/" + P + "/files.json", (r, p) -> RestFiles.create(r, p[0]));
 		get("/news.json", (r, p) -> RestNews.index(r, null));
 		get("/projects/" + P + "/news.json", (r, p) -> RestNews.index(r, p[0]));
 		get("/news/([^/.]+).json", (r, p) -> RestNews.show(r, p[0]));
