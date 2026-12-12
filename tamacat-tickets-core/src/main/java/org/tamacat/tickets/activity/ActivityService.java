@@ -48,11 +48,11 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class ActivityService {
 
 	/** Redmine's {@code available_event_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> EVENT_TYPES = List.of("issues", "news", "files", "wiki_edits", "messages", "time_entries");
+	public static final List<String> EVENT_TYPES = List.of("issues", "news", "documents", "files", "wiki_edits", "messages", "time_entries");
 	/** Redmine's {@code default_event_types} among them. */
-	public static final List<String> DEFAULT_TYPES = List.of("issues", "news", "files");
+	public static final List<String> DEFAULT_TYPES = List.of("issues", "news", "documents", "files");
 
-	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files", "messages", "view_messages",
+	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files", "messages", "view_messages", "documents", "view_documents",
 			"wiki_edits", "view_wiki_edits", "time_entries", "view_time_entries");
 
 	/** The request parameters ({@code from}, {@code with_subprojects}, {@code user_id}, the checked {@code show_*}, {@code submit}). */
@@ -200,6 +200,7 @@ public final class ActivityService {
 				case "files" -> events.addAll(files(range, access));
 				case "wiki_edits" -> events.addAll(wikiEdits(range, access));
 				case "messages" -> events.addAll(messages(range, access));
+				case "documents" -> events.addAll(documents(range, access));
 				case "time_entries" -> events.addAll(timeEntries(range, access));
 				default -> {
 					// not provided by tamacat-tickets
@@ -349,6 +350,43 @@ public final class ActivityService {
 							r.getString("project_name"), "message:" + (parent == null ? r.getLong("id") : parent), data,
 							description(r.getString("content")));
 				});
+	}
+
+	/**
+	 * Documents (T-603): the documents ("Document: title", by their first file's author; none when
+	 * the activity is of one user, as the provider has no author key) and the documents' files.
+	 */
+	private List<Event> documents(Range range, AccessControl access) {
+		List<Event> out = new ArrayList<>();
+		if (range.authorId() == null) {
+			out.addAll(db.queryList(range.where("documents.created_on", null, access.projectCondition("view_documents")).toSql(
+					"select documents.id, documents.created_on, documents.title, documents.description, fa.author_id,"
+							+ " projects.id project_id, projects.identifier, projects.name project_name," + USER_COLUMNS + " from documents"
+							+ " left join projects on projects.id = documents.project_id left join attachments fa on fa.id = (select a.id from"
+							+ " attachments a where a.container_type = 'Document' and a.container_id = documents.id order by a.created_on, a.id limit 1)"
+							+ " left join users u on u.id = fa.author_id where"),
+					r -> {
+						Map<String, Object> data = new LinkedHashMap<>();
+						data.put("title", nz(r.getString("title")));
+						return new Event("document", r.getLong("id"), r.getInstant("created_on"), "document", r.getNullableLong("author_id"),
+								userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "document:" + r.getLong("id"),
+								data, description(r.getString("description")));
+					}));
+		}
+		out.addAll(db.queryList(range.where("attachments.created_on", "attachments.author_id", access.projectCondition("view_documents")).toSql(
+				"select attachments.id, attachments.created_on, attachments.filename, attachments.description, attachments.author_id,"
+						+ " projects.id project_id, projects.identifier, projects.name project_name," + USER_COLUMNS + " from attachments"
+						+ " join documents on attachments.container_type = 'Document' and documents.id = attachments.container_id"
+						+ " left join projects on documents.project_id = projects.id left join users u on u.id = attachments.author_id where"),
+				r -> {
+					Map<String, Object> data = new LinkedHashMap<>();
+					data.put("filename", nz(r.getString("filename")));
+					data.put("version", null);
+					return new Event("attachment", r.getLong("id"), r.getInstant("created_on"), "attachment", r.getNullableLong("author_id"),
+							userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "attachment:" + r.getLong("id"),
+							data, description(r.getString("description")));
+				}));
+		return out;
 	}
 
 	private List<Event> files(Range range, AccessControl access) {

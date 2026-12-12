@@ -45,6 +45,14 @@ public final class MailEvents {
 	public record MessagePosted(long messageId) implements Event {
 	}
 
+	/** A document was added (T-603); the author is the user who added it ({@code User.current}). */
+	public record DocumentAdded(long documentId, long authorId) implements Event {
+	}
+
+	/** Files were added to a document (T-603, {@code Mailer.deliver_attachments_added}). */
+	public record AttachmentsAdded(java.util.List<Long> attachmentIds) implements Event {
+	}
+
 	/** {@code Mailer.deliver_lost_password}: the recovery token, to the address the user gave. */
 	public record LostPassword(long userId, String token, String recipient) implements Event {
 	}

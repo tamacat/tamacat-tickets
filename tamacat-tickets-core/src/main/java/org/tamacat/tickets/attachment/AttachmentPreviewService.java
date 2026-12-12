@@ -91,6 +91,11 @@ public final class AttachmentPreviewService {
 					+ " where n.id = ?", a.containerId()), r -> new Container("News", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
 							null)).orElse(null);
 		}
+		if ("Document".equals(a.containerType())) {
+			return db.queryOne(PreparedSql.of("select d.id, d.project_id, p.identifier, d.title from documents d join projects p on p.id = d.project_id"
+					+ " where d.id = ?", a.containerId()), r -> new Container("Document", r.getLong(1), r.getLong(2), r.getString(3), r.getString(4),
+							"/documents/" + r.getLong(1))).orElse(null);
+		}
 		if ("Message".equals(a.containerType())) {
 			// the last field holds the message's path (its topic, and the reply's anchor)
 			return db.queryOne(PreparedSql.of("select m.id, b.project_id, p.identifier, m.subject, m.board_id, m.parent_id from messages m"

@@ -40,9 +40,9 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class SearchService {
 
 	/** Redmine's {@code available_search_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> TYPES = List.of("issues", "news", "wiki_pages", "messages", "projects");
+	public static final List<String> TYPES = List.of("issues", "news", "documents", "wiki_pages", "messages", "projects");
 
-	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "messages", "view_messages", "projects",
+	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "messages", "view_messages", "documents", "view_documents", "projects",
 			"view_projects");
 
 	private static final Pattern TOKEN = Pattern.compile("\"[^\"]+\"|[^\\p{Zs}]+");
@@ -220,6 +220,7 @@ public final class SearchService {
 			case "wiki_pages" -> List.of("wiki_pages.title", "wiki_contents.text");
 			case "news" -> List.of("news.title", "news.summary", "news.description");
 			case "messages" -> List.of("messages.subject", "messages.content");
+			case "documents" -> List.of("documents.title", "documents.description");
 			default -> List.of("projects.name", "projects.identifier", "projects.description");
 		};
 		if (options.titlesOnly()) {
@@ -251,6 +252,7 @@ public final class SearchService {
 				case "wiki_pages" -> "WikiPage";
 				case "news" -> "News";
 				case "messages" -> "Message";
+				case "documents" -> "Document";
 				default -> "Project";
 			};
 			r = union(r, fetch(scope, " INNER JOIN attachments ON attachments.container_id = " + scope.table() + ".id"
@@ -295,6 +297,11 @@ public final class SearchService {
 				from = "news INNER JOIN projects ON projects.id = news.project_id";
 				where = access.projectCondition("view_news");
 				projectKey = "news.project_id";
+			}
+			case "documents" -> {
+				from = "documents INNER JOIN projects ON projects.id = documents.project_id";
+				where = access.projectCondition("view_documents");
+				projectKey = "documents.project_id";
 			}
 			case "messages" -> {
 				from = "messages INNER JOIN boards ON boards.id = messages.board_id INNER JOIN projects ON projects.id = boards.project_id";
@@ -455,6 +462,17 @@ public final class SearchService {
 							data.put("title", nz(r.getString("title")));
 							return new Hit(type, r.getLong("id"), "wiki-page", r.getInstant("created_on"), r.getLong("project_id"),
 									r.getString("identifier"), r.getString("project_name"), data, r.getString("text"));
+						}).forEach(h -> out.put(h.id(), h));
+			}
+			case "documents" -> {
+				in = SqlFragment.in("documents.id", ids);
+				db.queryList(in.toSql("select documents.id, documents.title, documents.description, documents.created_on, projects.id project_id,"
+						+ " projects.identifier, projects.name project_name from documents join projects on projects.id = documents.project_id where"),
+						r -> {
+							Map<String, Object> data = new LinkedHashMap<>();
+							data.put("title", nz(r.getString("title")));
+							return new Hit(type, r.getLong("id"), "document", r.getInstant("created_on"), r.getLong("project_id"),
+									r.getString("identifier"), r.getString("project_name"), data, r.getString("description"));
 						}).forEach(h -> out.put(h.id(), h));
 			}
 			case "news" -> {

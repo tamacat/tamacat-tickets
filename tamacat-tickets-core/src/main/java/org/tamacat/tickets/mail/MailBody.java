@@ -329,6 +329,39 @@ final class MailBody {
 
 	// ---- test -----------------------------------------------------------------------------------
 
+	/** {@code document_added.text} / {@code .html} (T-603): the title and category, the URL, the description. */
+	Parts documentAdded(Notifier.DocumentRow d, Person u, Recipients r, String lang, MailSettings s) {
+		String subject = "[" + d.projectName() + "] " + texts.get(lang, "mail.documentNew") + ": " + d.title();
+		String url = s.baseUrl() + "/documents/" + d.id();
+		String category = d.categoryName() == null ? "" : d.categoryName();
+		String description = d.description() == null ? "" : d.description();
+		String t = d.title() + " (" + category + ")\n" + url + "\n\n" + description + "\n\n";
+		Viewer v = viewer(u, r);
+		String[] base = splitBase(s.baseUrl());
+		String h = "<a href=\"" + esc(url) + "\">" + esc(d.title()) + "</a> (" + esc(category) + ")<br />\n<br />\n"
+				+ absolute(new TextFormatter(db, settings).toHtml(description, new FormatContext(v.access(), v.account(), d.projectId(), List.of(),
+						base[1], null, lang)), base[0]) + "\n\n";
+		return new Parts(subject, layoutText(t, s), layoutHtml(h, s));
+	}
+
+	/** {@code attachments_added.text} / {@code .html} for a document's files (T-603). */
+	Parts attachmentsAdded(Notifier.DocumentRow d, List<String> filenames, String lang, MailSettings s) {
+		int more = filenames.size() - 1;
+		String summary = more == 0 ? filenames.get(0)
+				: texts.get(lang, more == 1 ? "mail.attachmentSummary.one" : "mail.attachmentSummary.other").replace("{filename}", filenames.get(0))
+						.replace("{count}", String.valueOf(more));
+		String subject = "[" + d.projectName() + "] " + texts.get(lang, "mail.attachmentNew") + ": " + summary;
+		String url = s.baseUrl() + "/documents/" + d.id();
+		String addedTo = texts.get(lang, "mail.document") + ": " + d.title();
+		StringBuilder t = new StringBuilder(addedTo);
+		filenames.forEach(f -> t.append("\n- ").append(f));
+		t.append("\n\n").append(url).append("\n\n");
+		StringBuilder h = new StringBuilder("<a href=\"").append(esc(url)).append("\">").append(esc(addedTo)).append("</a><br />\n\n<ul>");
+		filenames.forEach(f -> h.append("\n<li>").append(esc(f)).append("</li>\n"));
+		h.append("</ul>\n\n");
+		return new Parts(subject, layoutText(t.toString(), s), layoutHtml(h.toString(), s));
+	}
+
 	Parts testEmail(String lang, MailSettings s) {
 		String url = s.baseUrl() + "/";
 		String msg = texts.get(lang, "mail.testBody");

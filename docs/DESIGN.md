@@ -660,6 +660,17 @@ Redmine 7.0.3 の `BoardsController`・`MessagesController`・`Board`・`Message
 - **プロジェクトの概要**：フォーラムがあり `view_messages` があれば「フォーラム」へのリンク。
 - 確かめたこと：Redmine 7.0.3 と同じ DB で、同じ操作（フォーラムの作成・親子・並べ替え、トピック・返答、ロック、返答の削除、トピックの移動）をしたあとの行（`boards`・`messages`・`watchers`、カウンター・位置）が一致すること。検証エラー（数と順）、通知メールの宛先（作成者の `no_self_notified`、フォーラム・トピックのウォッチャー）・件名・ヘッダー・Message-ID・References・本文、活動と検索の結果が一致すること。画面（一覧・フォーラム・トピック・引用・返信・ウォッチャー・新しいメッセージ・フォーラムの編集・設定の並べ替え）をブラウザーで確認。
 
+### 5.31 文書（T-603）
+Redmine 7.0.3 の `DocumentsController`・`Document`・`DocumentCategory`。テーブル（`documents`・`attachments`・`custom_values`）、列挙 `DocumentCategory`（管理画面の列挙で管理、5.19）とプロジェクトのモジュール `documents` をそのまま使う。サービスは `DocumentService`、画面 API は `/api/documents/...`（`DocumentsApi`）、画面は `/projects/{id}/documents`・`/projects/{id}/documents/new`・`/documents/{id}`・`/documents/{id}/edit`（Redmine と同じ URL、画面のまとまりは `documents`）。Redmine と同じく REST API はない。
+- **権限**：見る `view_documents`、作成 `add_documents`、編集 `edit_documents`、削除と添付の削除 `delete_documents`、ファイルの追加 `add_documents` か `edit_documents`。閉じたプロジェクト・アーカイブは読み取りだけ。見えないものは 403、ないものは 404。
+- **一覧**：カテゴリ（既定、カテゴリの位置順）・日付（新しい順）・タイトル（先頭の 1 文字）・作成者（最後のファイルの作成者。ファイルのない文書は出ない）でまとめる（`?sort_by=`）。文書の日付は最後のファイルの作成日時、なければ文書の作成日時（`Document#updated_on`）。説明は 250 文字とその行の終わりまで（`truncate_lines`）。日付のまとまりはブラウザーの時間帯で分ける（表示する時刻と同じ）。
+- **作成・編集**：カテゴリ（有効なもの）・タイトル（必須、255 文字まで）・説明・カスタムフィールド（`DocumentCustomField`。表示はフィールドの「表示」かロール、管理者はすべて）、作成時は添付。作成でカテゴリがない・存在しないときは既定のカテゴリ（なければ最初のもの）にする（`Document#initialize`）。編集で存在しないカテゴリは誤り。検証の順は Redmine と同じ（カスタムフィールド、タイトル、カテゴリ、タイトルの長さ）。
+- **削除**：添付（ほかで使われないファイルも消す）とカスタムフィールドの値も消す。
+- **通知メール**（5.21）：`document_added` は `Document#notified_users`（プロジェクトの通知を受けるメンバーで `view_documents` のある人）。作成者は作った利用者。ファイルの追加は `attachments_added`（同じ宛先、`document_added` が通知対象のとき）。件名・本文（テキスト・HTML）は Redmine と同じ形で、Message-ID は付けない（Redmine と同じ）。
+- **活動・検索**：活動の種類 `documents`（既定で表示、`view_documents`。文書は「文書: タイトル」で作成者は最初のファイルの作成者、利用者で絞ると文書は出ない。文書のファイルも出す）、検索の種類 `documents`（タイトル・説明、添付のファイル名・説明）。
+- **プロジェクトの概要**：`view_documents` があれば「文書」へのリンク。
+- 確かめたこと：Redmine 7.0.3 と同じ DB で、同じ操作（作成・添付・ファイルの追加・編集）のあとの行（`documents`・`attachments`）、検証エラー（存在しないカテゴリの扱いを含む）、通知メールの宛先・件名・本文（テキスト・HTML）、活動と検索の結果が一致すること。画面（一覧の 4 つのまとめ方・表示・編集）をブラウザーで確認。
+
 ## 6. セキュリティ
 tamacat-monitor の方針（docs/SECURITY.md）をそのまま適用する。
 

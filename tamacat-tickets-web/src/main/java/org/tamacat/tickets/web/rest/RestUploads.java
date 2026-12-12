@@ -56,6 +56,9 @@ final class RestUploads {
 			new WikiEditService(r.db(), r.app.settings(), r.app.clock(), r.app.attachments()).deleteAttachment(attachmentId, r.user);
 		} else if ("Issue".equals(a.containerType())) {
 			r.app.issueEdit().deleteAttachment(attachmentId, r.user);
+		} else if ("Document".equals(a.containerType())) {
+			new org.tamacat.tickets.document.DocumentService(r.db(), r.app.clock(), r.app.attachments()).deleteAttachment(attachmentId, r.user,
+					r.access);
 		} else if ("Message".equals(a.containerType())) {
 			new org.tamacat.tickets.board.MessageService(r.db(), r.app.clock(), r.app.attachments()).deleteAttachment(attachmentId, r.user,
 					r.access);

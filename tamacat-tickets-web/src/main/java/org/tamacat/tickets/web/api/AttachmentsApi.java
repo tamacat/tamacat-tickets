@@ -92,7 +92,7 @@ public class AttachmentsApi extends ApiServlet {
 		var c = preview.container();
 		if (c != null) {
 			String path = c.type().equals("Issue") ? "/issues/" + c.id() : c.type().equals("News") ? "/news/" + c.id()
-					: c.type().equals("Message") ? c.wikiTitle()
+					: c.type().equals("Message") || c.type().equals("Document") ? c.wikiTitle()
 					: "/projects/" + c.projectIdentifier() + "/wiki/" + java.net.URLEncoder.encode(c.wikiTitle(), java.nio.charset.StandardCharsets.UTF_8)
 							.replace("+", "%20");
 			b.add("container", Json.createObjectBuilder().add("type", c.type()).add("id", c.id()).add("label", c.label()).add("path", path));
@@ -114,7 +114,10 @@ public class AttachmentsApi extends ApiServlet {
 		}
 		long id = id(seg[0]);
 		var a = app().attachments().find(id).orElseThrow(() -> new NotFoundException("attachment " + id));
-		if ("Message".equals(a.containerType()) && a.containerId() != null) {
+		if ("Document".equals(a.containerType()) && a.containerId() != null) {
+			new org.tamacat.tickets.document.DocumentService(app().db(), app().clock(), app().attachments()).deleteAttachment(id, user,
+					app().access(user));
+		} else if ("Message".equals(a.containerType()) && a.containerId() != null) {
 			new org.tamacat.tickets.board.MessageService(app().db(), app().clock(), app().attachments()).deleteAttachment(id, user,
 					app().access(user));
 		} else if ("News".equals(a.containerType()) && a.containerId() != null) {
