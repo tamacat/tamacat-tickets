@@ -15,6 +15,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.dao.exception.InvalidParameterException;
 import org.tamacat.tickets.audit.AuditEvents;
 import org.tamacat.tickets.audit.AuditLog;
@@ -63,7 +64,7 @@ public abstract class ApiServlet extends HttpServlet {
 		} catch (ValidationException e) {
 			ApiSupport.write(res, HttpServletResponse.SC_BAD_REQUEST, ApiSupport.fieldErrors(e.fieldErrors()));
 		} catch (BadRequestException | InvalidParameterException e) {
-			LOG.debug("bad request {}: {}", req.getRequestURI(), e.getMessage());
+			LOG.debug("bad request {}: {}", LogText.of(req.getRequestURI()), LogText.of(e.getMessage()));
 			ApiSupport.error(res, HttpServletResponse.SC_BAD_REQUEST, "error.badRequest");
 		} catch (ForbiddenException e) {
 			ApiSupport.error(res, HttpServletResponse.SC_FORBIDDEN, "error.forbidden");
@@ -74,7 +75,7 @@ public abstract class ApiServlet extends HttpServlet {
 		} catch (ReadOnlyException e) {
 			ApiSupport.error(res, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "error.readOnly");
 		} catch (RuntimeException e) {
-			LOG.error("API failure {} {}", req.getMethod(), req.getRequestURI(), e);
+			LOG.error("API failure {} {}", LogText.of(req.getMethod()), LogText.of(req.getRequestURI()), e);
 			if (!res.isCommitted()) {
 				res.reset();
 				ApiSupport.error(res, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "error.internal");

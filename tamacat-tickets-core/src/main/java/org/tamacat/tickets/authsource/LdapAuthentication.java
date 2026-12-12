@@ -10,6 +10,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.tickets.common.ValidationException;
 import org.tamacat.tickets.user.UserAccount;
 
@@ -88,7 +89,7 @@ public final class LdapAuthentication {
 		for (AuthSource s : sources.onthefly()) {
 			Optional<LdapClient.UserAttributes> attrs;
 			try {
-				LOG.debug("Authenticating '{}' against '{}'", login, s.name());
+				LOG.debug("Authenticating '{}' against '{}'", LogText.of(login), s.name());
 				attrs = LdapClient.authenticate(s, login, password);
 			} catch (RuntimeException e) {
 				LOG.error("Error during authentication: {}", e.getMessage());
@@ -97,10 +98,10 @@ public final class LdapAuthentication {
 			if (attrs.isPresent()) {
 				try {
 					long id = creator.create(attrs.get());
-					LOG.info("User '{}' created from external auth source: {} - {}", login, AuthSource.TYPE_LDAP, s.name());
+					LOG.info("User '{}' created from external auth source: {} - {}", LogText.of(login), AuthSource.TYPE_LDAP, s.name());
 					return new Onthefly.Created(id);
 				} catch (ValidationException e) {
-					LOG.info("User '{}' found in {} but not valid ({}): the registration form is shown", login, s.name(), e.fieldErrors());
+					LOG.info("User '{}' found in {} but not valid ({}): the registration form is shown", LogText.of(login), s.name(), e.fieldErrors());
 					return new Onthefly.Incomplete(attrs.get(), e.fieldErrors());
 				}
 			}

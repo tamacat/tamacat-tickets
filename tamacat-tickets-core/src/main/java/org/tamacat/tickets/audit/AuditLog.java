@@ -20,6 +20,7 @@ import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
@@ -147,8 +148,8 @@ public interface AuditLog {
 	}
 
 	private static void log(Actor a, Event e, Result r) {
-		LOG.info("{} {} {} {}:{} by {} (user {}, {}) {}", e.category(), e.action(), r, e.targetType(), e.targetId(), a.login(), a.userId(),
-				a.remoteIp(), e.detail());
+		LOG.info("{} {} {} {}:{} by {} (user {}, {}) {}", e.category(), e.action(), r, LogText.of(e.targetType()), LogText.of(e.targetId()),
+				LogText.of(a.login()), a.userId(), LogText.of(a.remoteIp()), LogText.of(e.detail()));
 	}
 
 	/** In the extension table (migration V003); events older than the retention are removed once a day. */

@@ -11,6 +11,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.tickets.security.RedminePassword;
 
 /**
@@ -97,7 +98,7 @@ public final class LoginService {
 		}
 		if (policy.ipMaxFailures() > 0 && lockout.failuresFromAddress(clientIp, now.minus(policy.ipWindow())) >= policy.ipMaxFailures()) {
 			RedminePassword.hash(DUMMY_SALT, p);
-			LOG.warn("Failed login for '{}' from {}: too many failures from the address", l, clientIp);
+			LOG.warn("Failed login for '{}' from {}: too many failures from the address", LogText.of(l), LogText.of(clientIp));
 			return new Result.Failure("error.login.tooManyAttempts");
 		}
 		Optional<UserAccount> found = users.findByLogin(l);
@@ -124,7 +125,7 @@ public final class LoginService {
 		Instant lockedUntil = lockout.lockedUntil(user.id());
 		if (lockedUntil != null && lockedUntil.isAfter(now)) {
 			RedminePassword.hash(DUMMY_SALT, p);
-			LOG.warn("Failed login for '{}' from {}: locked out until {}", l, clientIp, lockedUntil);
+			LOG.warn("Failed login for '{}' from {}: locked out until {}", LogText.of(l), LogText.of(clientIp), lockedUntil);
 			return new Result.Failure("error.login.tooManyAttempts");
 		}
 		if (user.authSourceId() != null) {
@@ -156,7 +157,7 @@ public final class LoginService {
 		}
 		if (user.twofaActive()) {
 			if (!TwofaService.SCHEMES.contains(user.twofaScheme())) {
-				LOG.info("Login for '{}' refused: two-factor scheme {} is not supported", l, user.twofaScheme());
+				LOG.info("Login for '{}' refused: two-factor scheme {} is not supported", LogText.of(l), LogText.of(user.twofaScheme()));
 				return new Result.Failure("error.login.twofaNotSupported");
 			}
 			return new Result.TwofaRequired(user);
@@ -175,7 +176,7 @@ public final class LoginService {
 
 	private Result fail(Long userId, String login, String clientIp, Instant now, String reason, String key) {
 		lockout.recordFailure(userId, login, clientIp, now, policy);
-		LOG.warn("Failed login for '{}' from {}: {}", login, clientIp, reason);
+		LOG.warn("Failed login for '{}' from {}: {}", LogText.of(login), LogText.of(clientIp), reason);
 		return new Result.Failure(key);
 	}
 }

@@ -622,7 +622,12 @@ public final class IssueQueryService {
 	/** Ruby's {@code to_f}: the leading number, else 0. */
 	static double toF(String s) {
 		Matcher m = Pattern.compile("^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?").matcher(s == null ? "" : s);
-		return m.find() ? Double.parseDouble(m.group().strip()) : 0;
+		double d = m.find() ? Double.parseDouble(m.group().strip()) : 0;
+		// "1e400" is infinite: the largest finite value instead (BigDecimal has no infinity)
+		if (d > Double.MAX_VALUE / 2) {
+			return Double.MAX_VALUE / 2;
+		}
+		return d < -Double.MAX_VALUE / 2 ? -Double.MAX_VALUE / 2 : d;
 	}
 
 	// ---- dates -----------------------------------------------------------------------------

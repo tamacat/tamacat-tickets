@@ -113,7 +113,7 @@ final class Textile {
 		text = cleanWhiteSpace(text);
 		text = ripOfftags(text, true, true);
 		text = noTextile(text);
-		text = REMOVE_COMMENTS.matcher(text).replaceAll("");
+		text = removeComments(text);
 		text = escapeHtmlTags(text);
 		text = blockTextileQuotes(text);
 		text = hardBreak(text);
@@ -126,7 +126,28 @@ final class Textile {
 		return text.strip();
 	}
 
-	private static final Pattern REMOVE_COMMENTS = re("<!--[\\s\\S]*?-->");
+	/**
+	 * {@code gsub(/<!--[\s\S]*?-->/, '')} without a regular expression: each comment to the first "-->"
+	 * after it (the regular expression is quadratic on many unclosed "<!--").
+	 */
+	static String removeComments(String text) {
+		int open = text.indexOf("<!--");
+		if (open < 0) {
+			return text;
+		}
+		StringBuilder out = new StringBuilder(text.length());
+		int pos = 0;
+		while (open >= 0) {
+			int close = text.indexOf("-->", open + 4);
+			if (close < 0) {
+				break;
+			}
+			out.append(text, pos, open);
+			pos = close + 3;
+			open = text.indexOf("<!--", pos);
+		}
+		return out.append(text, pos, text.length()).toString();
+	}
 	private static final Pattern NOTEXTILE_TAGS = re("</?notextile>|<(?=</?notextile>)");
 
 	// ---- helpers ------------------------------------------------------------------------------------
@@ -233,10 +254,24 @@ final class Textile {
 			+ "(?:code|pre|kbd|notextile)\\b\\W|\\Z)", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 	private static final Pattern OFFTAG_TAG = re("<(code|pre|kbd|notextile)([^>]*)>");
 	private static final Pattern CLASS_ATTR = re("(class=(\"[^\"]+\"|'[^']+'))", Pattern.CASE_INSENSITIVE);
-	private static final Pattern ANY_TAG_LINE = re("<.*>");
+	/** {@code text =~ /<.*>/} without a regular expression: a "<" followed by a ">" on the same line. */
+	static boolean anyTagLine(String text) {
+		boolean lt = false;
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (c == '\n') {
+				lt = false;
+			} else if (c == '<') {
+				lt = true;
+			} else if (c == '>' && lt) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	private String ripOfftags(String text, boolean escapeAftertag, boolean escapeLine) {
-		if (!ANY_TAG_LINE.matcher(text).find()) {
+		if (!anyTagLine(text)) {
 			return text;
 		}
 		int[] codepre = { 0 };
@@ -378,7 +413,8 @@ final class Textile {
 		return out;
 	}
 
-	private static final Pattern BLOCK_START_HTML = re("^</?(\\w+).*>", Pattern.MULTILINE);
+	// \\w++: the name cannot hold the ">", so giving it back never helps (no quadratic backtracking)
+	private static final Pattern BLOCK_START_HTML = re("^</?(\\w++).*>", Pattern.MULTILINE);
 	private static final Pattern INDENTED_BLOCK = re("((?:\n(?:\n^ +[^\n]*)+)+)", Pattern.MULTILINE | Pattern.DOTALL);
 
 	private String blocks(String text, boolean deepCode) {
@@ -700,8 +736,11 @@ final class Textile {
 		return atts.toString();
 	}
 
+	// Redmine's /^(...)\s*((\d+%?|\d+px|\d+(\.\d+)?em|#[0-9a-f]+|[a-z]+(-[a-z]+)*)\s*)+$/ with each value in an
+	// atomic group, the longest alternatives first, against exponential backtracking. Values that Redmine reads
+	// only by splitting one word in two ("#00%", "0em-e") are dropped: stricter, never more.
 	private static final Pattern STYLES_RE = re("^(color|(min-|max-)?+(width|height)|border|background|padding|margin|font|text"
-			+ "|float)(-[a-z]+)*:\\s*((\\d+%?|\\d+px|\\d+(\\.\\d+)?em|#[0-9a-f]+|[a-z]+(?:-[a-z]+)*)\\s*)+$",
+			+ "|float)(-[a-z]+)*:\\s*((?>\\d+(?:\\.\\d+)?em|\\d+px|\\d+%?|#[0-9a-f]+|[a-z]+(?:-[a-z]+)*)\\s*)+$",
 			Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
 
 	private static String sanitizeStyles(String str) {

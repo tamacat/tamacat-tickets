@@ -72,7 +72,8 @@ function urlParams(): Params {
   const o: Params = {};
   new URLSearchParams(window.location.search).forEach((v, k) => {
     const m = k.match(/^issue\[([a-z_]+)\]$/);
-    if (m) o[m[1]] = v;
+    // not the object's own machinery ("issue[__proto__]")
+    if (m && m[1] !== '__proto__' && m[1] !== 'constructor' && m[1] !== 'prototype') o[m[1]] = v;
   });
   return o;
 }

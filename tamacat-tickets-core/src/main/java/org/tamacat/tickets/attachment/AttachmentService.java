@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
@@ -383,7 +384,8 @@ public final class AttachmentService {
 
 	/** Attachment#sanitize_filename: no directories, no characters invalid in file names. */
 	public static String sanitizeFilename(String value) {
-		String just = value.replaceAll("(?s)\\A.*(\\\\|/)", "");
+		// what follows the last "/" or "\\" (Redmine's gsub(/\A.*(\\|\/)/m, ''))
+		String just = value.substring(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1);
 		return just.replaceAll("[/?%*:|\"'<>\\n\\r\\x00]+", "_");
 	}
 
@@ -424,7 +426,7 @@ public final class AttachmentService {
 		try {
 			storage.delete(dir, file);
 		} catch (IOException e) {
-			LOG.warn("Cannot delete {}/{}: {}", dir, file, e.getMessage());
+			LOG.warn("Cannot delete {}/{}: {}", LogText.of(dir), LogText.of(file), LogText.of(e.getMessage()));
 		}
 	}
 

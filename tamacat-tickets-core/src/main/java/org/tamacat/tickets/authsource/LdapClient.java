@@ -4,6 +4,8 @@
  */
 package org.tamacat.tickets.authsource;
 
+import org.tamacat.tickets.common.LogText;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Hashtable;
@@ -54,13 +56,13 @@ public final class LdapClient {
 		try {
 			Found found = findUser(s, login, password);
 			if (found == null) {
-				LOG.debug("LDAP {}: no entry for '{}'", s.name(), login);
+				LOG.debug("LDAP {}: no entry for '{}'", s.name(), LogText.of(login));
 				return Optional.empty();
 			}
 			if (!bind(s, found.dn(), password)) {
 				return Optional.empty();
 			}
-			LOG.debug("Authentication successful for '{}' with LDAP {}", login, s.name());
+			LOG.debug("Authentication successful for '{}' with LDAP {}", LogText.of(login), s.name());
 			return Optional.of(found.attributes());
 		} catch (NamingException e) {
 			throw network(s, e);
@@ -147,14 +149,14 @@ public final class LdapClient {
 						: new UserAttributes(login, null, null, null, s.id()));
 			}
 			if (n > 1) {
-				LOG.warn("LDAP {}: {} entries for '{}'; the last one is used (as Redmine)", s.name(), n, login);
+				LOG.warn("LDAP {}: {} entries for '{}'; the last one is used (as Redmine)", s.name(), n, LogText.of(login));
 			}
 			return found;
 		} catch (NamingException e) {
 			if (isNetwork(e)) {
 				throw e;
 			}
-			LOG.warn("LDAP {}: search for '{}' failed: {}", s.name(), login, e.getMessage());
+			LOG.warn("LDAP {}: search for '{}' failed: {}", s.name(), LogText.of(login), LogText.of(e.getMessage()));
 			return null;
 		} finally {
 			close(ctx);

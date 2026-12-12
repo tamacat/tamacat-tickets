@@ -26,9 +26,31 @@ export interface Boot {
   account?: { lostPassword: boolean; register: boolean; passkey?: boolean };
 }
 
+const PATH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/';
+
+/**
+ * The context path ("/tickets" or ""), rebuilt from the characters a servlet context path may have,
+ * so that the text of the page cannot put a scheme ("javascript:") or markup into the URLs made by url().
+ */
+function contextPath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.startsWith('/')) {
+    return '';
+  }
+  let out = '';
+  for (const c of raw) {
+    const i = PATH_CHARS.indexOf(c);
+    if (i < 0) {
+      return '';
+    }
+    out += PATH_CHARS.charAt(i);
+  }
+  return out.startsWith('//') ? '' : out;
+}
+
 function read(): Boot {
   const el = document.getElementById('ttkt-bootstrap');
-  return JSON.parse(el?.textContent ?? '{}') as Boot;
+  const data = JSON.parse(el?.textContent ?? '{}') as Boot;
+  return { ...data, contextPath: contextPath(data.contextPath) };
 }
 
 export const boot: Boot = read();

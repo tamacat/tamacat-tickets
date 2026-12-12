@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.tickets.web.WebSession;
 import org.tamacat.tickets.web.api.ApiSupport;
 
@@ -36,7 +37,7 @@ public class CsrfFilter extends HttpFilter {
 	protected void doFilter(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
 			throws IOException, ServletException {
 		if (!Paths.SAFE_METHODS.contains(req.getMethod()) && !WebSession.csrfMatches(req, req.getHeader(HEADER))) {
-			LOG.warn("CSRF token mismatch: {} {} from {}", req.getMethod(), req.getRequestURI(), WebSession.clientIp(req));
+			LOG.warn("CSRF token mismatch: {} {} from {}", LogText.of(req.getMethod()), LogText.of(req.getRequestURI()), LogText.of(WebSession.clientIp(req)));
 			ApiSupport.error(res, HttpServletResponse.SC_FORBIDDEN, "error.csrf");
 			return;
 		}

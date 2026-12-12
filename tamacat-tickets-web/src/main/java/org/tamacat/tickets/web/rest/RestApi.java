@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.tamacat.tickets.common.LogText;
 import org.tamacat.tickets.common.ConflictException;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
@@ -203,7 +204,7 @@ final class RestApi {
 			res.reset();
 			res.setStatus(HttpServletResponse.SC_FORBIDDEN);
 		} catch (RuntimeException e) {
-			LOG.error("REST API failure {} {}", rest.req.getMethod(), rest.req.getRequestURI(), e);
+			LOG.error("REST API failure {} {}", LogText.of(rest.req.getMethod()), LogText.of(rest.req.getRequestURI()), e);
 			if (!res.isCommitted()) {
 				res.reset();
 				res.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);

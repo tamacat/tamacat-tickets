@@ -66,6 +66,8 @@ import org.tamacat.tickets.yaml.UnsupportedYamlException;
  */
 public final class IssueEditService {
 
+	/** The largest delay of a relation, in days (about 2700 years). */
+	static final int MAX_DELAY = 1_000_000;
 	private static final Logger LOG = LoggerFactory.getLogger(IssueEditService.class);
 
 	/** The saved issue and its lock version (for the next edit). */
@@ -2683,7 +2685,13 @@ public final class IssueEditService {
 			if (!delayParam.strip().matches("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?")) {
 				errors.add("delay", "error.notANumber");
 			} else {
-				delay = (int) Double.parseDouble(delayParam.strip());
+				double d = Double.parseDouble(delayParam.strip());
+				// a delay that moves a date out of any calendar (Redmine fails later, on the date)
+				if (d > MAX_DELAY || d < -MAX_DELAY) {
+					errors.add("delay", "error.invalid");
+				} else {
+					delay = (int) d;
+				}
 			}
 		}
 		if (to == null) {

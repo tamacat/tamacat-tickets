@@ -85,7 +85,7 @@ public final class LocalAttachmentStorage implements AttachmentStorage {
 		String ascii = asciiName(filename);
 		while (true) {
 			String name = stamp + "_" + ascii;
-			Path file = path.resolve(name);
+			Path file = resolve(dir, name);
 			try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
 				MessageDigest sha = sha256();
 				byte[] buf = new byte[8192];

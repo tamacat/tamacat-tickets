@@ -183,11 +183,11 @@ public final class RepositoryService {
 			return c != null ? c : first(SqlFragment.of("c.scmid LIKE ? ESCAPE '!'", like(name) + "%"), repo);
 		}
 		if (repo.mercurial()) {
-			Changeset c = name.matches(".*\\D.*") || name.length() > 8 ? first(SqlFragment.of("c.scmid = ?", name), repo)
+			Changeset c = !digits(name) || name.length() > 8 ? first(SqlFragment.of("c.scmid = ?", name), repo)
 					: first(SqlFragment.of("c.revision = ?", name), repo);
 			return c != null ? c : first(SqlFragment.of("c.scmid LIKE ? ESCAPE '!'", like(name) + "%"), repo);
 		}
-		if (name.matches("\\d*")) {
+		if (digits(name)) {
 			return first(SqlFragment.of("c.revision = ?", name), repo);
 		}
 		return first(SqlFragment.of("c.revision LIKE ? ESCAPE '!'", like(name) + "%"), repo);
@@ -333,6 +333,11 @@ public final class RepositoryService {
 		}
 		return new Changeset(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getString(5), r.getInstant("committed_on"),
 				r.getString(7), r.getNullableLong("user_id"), name);
+	}
+
+	/** Only ASCII digits ({@code /\A\d*\z/}), without a regular expression. */
+	private static boolean digits(String s) {
+		return s.chars().allMatch(ch -> ch >= '0' && ch <= '9');
 	}
 
 	private static String like(String s) {
