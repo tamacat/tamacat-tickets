@@ -177,6 +177,19 @@ public final class IssueQueryService {
 		return rows(where, "issues.id DESC");
 	}
 
+	/**
+	 * {@code Gantt#issues}: the query's issues by {@code projects.lft, issues.id}, at most
+	 * {@code limit} (none when null).
+	 */
+	public List<Row> ganttIssues(IssueQuery query, AccessControl access, QueryContext ctx, Integer limit) {
+		touchPreferences(ctx);
+		PreparedSql sql = where(query, access, ctx).toSql("select " + COLUMNS + FROM + " where").append("order by projects.lft ASC, issues.id ASC");
+		if (limit != null) {
+			sql = sql.append("limit ?", limit);
+		}
+		return db.queryList(sql, IssueQueryService::row);
+	}
+
 	/** All matching ids in order (tests, exports). */
 	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
 		touchPreferences(ctx);

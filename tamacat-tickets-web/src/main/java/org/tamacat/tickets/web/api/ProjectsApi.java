@@ -138,6 +138,8 @@ public class ProjectsApi extends ApiServlet {
 				.add("files", access.allowedTo("view_files", p.id()))
 				// T-605: the calendar tab
 				.add("calendar", access.allowedTo("view_calendar", p.id()))
+				// T-606: the Gantt tab
+				.add("gantt", access.allowedTo("view_gantt", p.id()))
 				// T-603: the documents tab (project_menu :documents)
 				.add("documents", access.allowedTo("view_documents", p.id()))
 				// T-602: the forums tab when the project has a board (project_menu :boards, :if => boards.any?)

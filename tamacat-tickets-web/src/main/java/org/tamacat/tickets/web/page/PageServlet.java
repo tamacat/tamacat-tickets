@@ -65,6 +65,7 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/documents", new PageDef("documents", "document.plural")),
 			Map.entry("/files", new PageDef("files", "file.plural")),
 			Map.entry("/calendar", new PageDef("calendar", "calendar.title")),
+			Map.entry("/gantt", new PageDef("gantt", "gantt.title")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
@@ -149,10 +150,12 @@ public class PageServlet extends HttpServlet {
 			boolean documents = seg.length == 2 && seg[1].equals("documents") || seg.length == 3 && seg[1].equals("documents") && seg[2].equals("new");
 			// /projects/{id}/issues/calendar (T-605)
 			boolean calendar = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("calendar");
+			// /projects/{id}/issues/gantt (T-606)
+			boolean gantt = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("gantt");
 			// /projects/{id}/files[/new] (T-604)
 			boolean files = seg.length == 2 && seg[1].equals("files") || seg.length == 3 && seg[1].equals("files") && seg[2].equals("new");
 			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
-					&& !search && !news && !boards && !documents && !files && !calendar) {
+					&& !search && !news && !boards && !documents && !files && !calendar && !gantt) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -229,6 +232,17 @@ public class PageServlet extends HttpServlet {
 				Map<String, String> m = Messages.all(WebSession.locale(req));
 				pageTitle = m.getOrDefault("calendar.title", "calendar.title") + " - " + pageTitle;
 				path = "/calendar";
+			} else if (gantt) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				long pid = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access).id();
+				if (!access.allowedTo("view_gantt", pid)) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				pageTitle = m.getOrDefault("gantt.title", "gantt.title") + " - " + pageTitle;
+				path = "/gantt";
 			} else if (files) {
 				AppContext app = AppContext.of(getServletContext());
 				UserAccount u = WebSession.currentUser(req);
@@ -460,6 +474,16 @@ public class PageServlet extends HttpServlet {
 				return;
 			}
 			path = "/calendar";
+			info = null;
+		}
+		if (path.equals("/issues") && "/gantt".equals(info)) {
+			// /issues/gantt (T-606): view_gantt in some project
+			AppContext app = AppContext.of(getServletContext());
+			if (!app.access(WebSession.currentUser(req)).allowedToGlobally("view_gantt")) {
+				res.sendError(HttpServletResponse.SC_FORBIDDEN);
+				return;
+			}
+			path = "/gantt";
 			info = null;
 		}
 		if (path.equals("/issues") && info != null && !info.equals("/")) {
