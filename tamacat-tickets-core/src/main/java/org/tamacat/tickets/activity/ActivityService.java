@@ -40,7 +40,8 @@ import org.tamacat.tickets.yaml.RubySymbol;
  * Redmine 7.0.3's activity ({@code ActivitiesController#index}, {@code Redmine::Activity::Fetcher},
  * {@code acts_as_activity_provider}) for the event types tamacat-tickets has (DESIGN.md 5.14):
  * issues (new issues, and journals with notes or a status change), files (attachments of versions
- * and projects), wiki edits, spent time and news (T-601). Documents, messages and changesets are P6.
+ * and projects), wiki edits, spent time and news (T-601), messages (T-602), documents (T-603) and
+ * changesets (T-607).
  * <p>
  * Events are those of the days {@code [from, to]}: as Redmine, the bounds are compared with the
  * stored UTC times at midnight, and the events are grouped by the day in the user's time zone.
@@ -48,11 +49,12 @@ import org.tamacat.tickets.yaml.RubySymbol;
 public final class ActivityService {
 
 	/** Redmine's {@code available_event_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> EVENT_TYPES = List.of("issues", "news", "documents", "files", "wiki_edits", "messages", "time_entries");
+	public static final List<String> EVENT_TYPES = List.of("issues", "changesets", "news", "documents", "files", "wiki_edits", "messages",
+			"time_entries");
 	/** Redmine's {@code default_event_types} among them. */
-	public static final List<String> DEFAULT_TYPES = List.of("issues", "news", "documents", "files");
+	public static final List<String> DEFAULT_TYPES = List.of("issues", "changesets", "news", "documents", "files");
 
-	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "news", "view_news", "files", "view_files", "messages", "view_messages", "documents", "view_documents",
+	private static final Map<String, String> PERMISSIONS = Map.of("issues", "view_issues", "changesets", "view_changesets", "news", "view_news", "files", "view_files", "messages", "view_messages", "documents", "view_documents",
 			"wiki_edits", "view_wiki_edits", "time_entries", "view_time_entries");
 
 	/** The request parameters ({@code from}, {@code with_subprojects}, {@code user_id}, the checked {@code show_*}, {@code submit}). */
@@ -196,6 +198,7 @@ public final class ActivityService {
 					events.addAll(issues(range, access));
 					events.addAll(journals(range, access));
 				}
+				case "changesets" -> events.addAll(changesets(range, access));
 				case "news" -> events.addAll(news(range, access));
 				case "files" -> events.addAll(files(range, access));
 				case "wiki_edits" -> events.addAll(wikiEdits(range, access));
@@ -325,6 +328,35 @@ public final class ActivityService {
 					return new Event("news", r.getLong("id"), r.getInstant("created_on"), "news", r.getNullableLong("author_id"), userName(r),
 							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "news:" + r.getLong("id"), data,
 							description(r.getString("description")));
+				});
+	}
+
+	/**
+	 * Changesets (T-607, {@code acts_as_event}: "Revision {format_identifier} ({repository}): {short
+	 * comments}", the long comments; the author is the user, else the committer's name).
+	 */
+	private List<Event> changesets(Range range, AccessControl access) {
+		return db.queryList(range.where("changesets.committed_on", "changesets.user_id", access.projectCondition("view_changesets")).toSql(
+				"select changesets.id, changesets.repository_id, changesets.revision, changesets.scmid, changesets.committer,"
+						+ " changesets.committed_on, changesets.comments, changesets.user_id, rp.identifier repo_identifier, rp.is_default, rp.type,"
+						+ " projects.id project_id, projects.identifier, projects.name project_name," + USER_COLUMNS + " from changesets"
+						+ " join repositories rp on rp.id = changesets.repository_id join projects on projects.id = rp.project_id"
+						+ " left join users u on u.id = changesets.user_id where"),
+				r -> {
+					String user = userName(r);
+					var c = new org.tamacat.tickets.repository.RepositoryService.Changeset(r.getLong("id"), r.getLong("repository_id"),
+							r.getString("revision"), r.getString("scmid"), r.getString("committer"), r.getInstant("committed_on"),
+							r.getString("comments"), r.getNullableLong("user_id"), user);
+					var repo = new org.tamacat.tickets.repository.RepositoryService.Repo(r.getLong("repository_id"), r.getLong("project_id"),
+							r.getString("repo_identifier"), r.getBoolean("is_default"), r.getString("type"));
+					Map<String, Object> data = new LinkedHashMap<>();
+					data.put("formatIdentifier", org.tamacat.tickets.repository.RepositoryService.formatIdentifier(repo, c));
+					data.put("identifier", org.tamacat.tickets.repository.RepositoryService.identifier(repo, c));
+					data.put("repository", nz(repo.identifier()));
+					data.put("repositoryParam", repo.identifierParam());
+					data.put("shortComments", c.shortComments());
+					return new Event("changesets", c.id(), c.committedOn(), "changeset", c.userId(), c.author(), r.getLong("project_id"),
+							r.getString("identifier"), r.getString("project_name"), "changeset:" + c.id(), data, description(c.longComments()));
 				});
 	}
 

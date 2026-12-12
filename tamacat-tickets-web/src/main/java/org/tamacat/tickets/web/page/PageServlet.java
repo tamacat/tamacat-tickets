@@ -66,6 +66,8 @@ public class PageServlet extends HttpServlet {
 			Map.entry("/files", new PageDef("files", "file.plural")),
 			Map.entry("/calendar", new PageDef("calendar", "calendar.title")),
 			Map.entry("/gantt", new PageDef("gantt", "gantt.title")),
+			Map.entry("/revisions", new PageDef("revisions", "repository.revisions")),
+			Map.entry("/revision", new PageDef("revision", "repository.revision")),
 			Map.entry("/versions", new PageDef("versions", "roadmap.title")),
 			Map.entry("/project-settings", new PageDef("project-settings", "settings.title")),
 			Map.entry("/activity", new PageDef("activity", "activity.title")),
@@ -152,10 +154,13 @@ public class PageServlet extends HttpServlet {
 			boolean calendar = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("calendar");
 			// /projects/{id}/issues/gantt (T-606)
 			boolean gantt = seg.length == 3 && seg[1].equals("issues") && seg[2].equals("gantt");
+			// /projects/{id}/repository[/{repository}[/revisions[/{rev}]|/revision]] (T-607; browsing files stays in Redmine)
+			boolean repository = seg.length >= 2 && seg[1].equals("repository") && (seg.length <= 3
+					|| seg.length == 4 && seg[3].matches("revisions|revision") || seg.length == 5 && seg[3].equals("revisions"));
 			// /projects/{id}/files[/new] (T-604)
 			boolean files = seg.length == 2 && seg[1].equals("files") || seg.length == 3 && seg[1].equals("files") && seg[2].equals("new");
 			if (seg.length != 1 && !issues && !newIssue && !wiki && !timelog && !roadmap && !newVersion && !settings && !newCategory && !activity
-					&& !search && !news && !boards && !documents && !files && !calendar && !gantt) {
+					&& !search && !news && !boards && !documents && !files && !calendar && !gantt && !repository) {
 				res.sendError(HttpServletResponse.SC_NOT_FOUND);
 				return;
 			}
@@ -243,6 +248,32 @@ public class PageServlet extends HttpServlet {
 				Map<String, String> m = Messages.all(WebSession.locale(req));
 				pageTitle = m.getOrDefault("gantt.title", "gantt.title") + " - " + pageTitle;
 				path = "/gantt";
+			} else if (repository) {
+				AppContext app = AppContext.of(getServletContext());
+				var access = app.access(WebSession.currentUser(req));
+				var project = new org.tamacat.tickets.project.ProjectOverviewService(app.db(), app.settings()).visibleProject(seg[0], access);
+				org.tamacat.tickets.repository.RepositoryService.Repo repo;
+				try {
+					repo = new org.tamacat.tickets.repository.RepositoryService(app.db()).find(project.id(), seg.length >= 3 ? seg[2] : null);
+				} catch (org.tamacat.tickets.common.NotFoundException e) {
+					res.sendError(HttpServletResponse.SC_NOT_FOUND);
+					return;
+				}
+				if (seg.length <= 3) {
+					// the repository's page browses files with the SCM: its revisions instead
+					res.sendRedirect(req.getContextPath() + "/projects/" + java.net.URLEncoder.encode(project.identifier(),
+							java.nio.charset.StandardCharsets.UTF_8) + "/repository/" + java.net.URLEncoder.encode(repo.identifierParam(),
+									java.nio.charset.StandardCharsets.UTF_8) + "/revisions");
+					return;
+				}
+				if (!access.allowedTo("view_changesets", project.id())) {
+					res.sendError(HttpServletResponse.SC_FORBIDDEN);
+					return;
+				}
+				Map<String, String> m = Messages.all(WebSession.locale(req));
+				boolean list = seg.length == 4 && seg[3].equals("revisions");
+				pageTitle = m.getOrDefault(list ? "repository.revisions" : "repository.revision", "") + " - " + pageTitle;
+				path = list ? "/revisions" : "/revision";
 			} else if (files) {
 				AppContext app = AppContext.of(getServletContext());
 				UserAccount u = WebSession.currentUser(req);

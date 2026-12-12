@@ -109,8 +109,11 @@ public class ActivityApi extends ApiServlet {
 	private static JsonObjectBuilder event(ActivityService.Event e) {
 		JsonObjectBuilder b = Json.createObjectBuilder().add("kind", e.provider()).add("id", e.id()).add("type", e.eventType());
 		ApiSupport.addInstant(b, "datetime", e.datetime());
-		if (e.authorId() == null || e.authorName() == null) {
+		if (e.authorName() == null || e.authorName().isEmpty() && e.authorId() == null) {
 			b.addNull("author");
+		} else if (e.authorId() == null) {
+			// a changeset's committer that is no user: the name as text
+			b.add("author", Json.createObjectBuilder().add("name", e.authorName()));
 		} else {
 			b.add("author", Json.createObjectBuilder().add("id", e.authorId()).add("name", e.authorName()));
 		}

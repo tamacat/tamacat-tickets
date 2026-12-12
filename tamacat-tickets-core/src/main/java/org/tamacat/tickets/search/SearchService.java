@@ -35,14 +35,14 @@ import org.tamacat.tickets.yaml.RubySymbol;
  * {@code acts_as_searchable}) for issues, wiki pages and projects (DESIGN.md 5.14): the tokens of
  * the question, LIKE on the searchable columns, the issues' notes, searchable custom fields and
  * attachments, visibility by permission, the results ranked by their date (newest first).
- * News are searched (T-601); documents, messages and changesets are not (P6).
+ * News (T-601), messages (T-602), documents (T-603) and changesets (T-607) are searched too.
  */
 public final class SearchService {
 
 	/** Redmine's {@code available_search_types} that tamacat-tickets has, in Redmine's order. */
-	public static final List<String> TYPES = List.of("issues", "news", "documents", "wiki_pages", "messages", "projects");
+	public static final List<String> TYPES = List.of("issues", "news", "documents", "changesets", "wiki_pages", "messages", "projects");
 
-	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "messages", "view_messages", "documents", "view_documents", "projects",
+	private static final Map<String, String> VIEW_PERMISSION = Map.of("issues", "view_issues", "news", "view_news", "wiki_pages", "view_wiki_pages", "messages", "view_messages", "documents", "view_documents", "changesets", "view_changesets", "projects",
 			"view_projects");
 
 	private static final Pattern TOKEN = Pattern.compile("\"[^\"]+\"|[^\\p{Zs}]+");
@@ -221,6 +221,7 @@ public final class SearchService {
 			case "news" -> List.of("news.title", "news.summary", "news.description");
 			case "messages" -> List.of("messages.subject", "messages.content");
 			case "documents" -> List.of("documents.title", "documents.description");
+			case "changesets" -> List.of("changesets.comments");
 			default -> List.of("projects.name", "projects.identifier", "projects.description");
 		};
 		if (options.titlesOnly()) {
@@ -246,7 +247,8 @@ public final class SearchService {
 				queries++;
 			}
 		}
-		if (options.titlesOnly() ? options.attachments().equals("only") : !options.attachments().equals("0")) {
+		// changesets have no attachments (searchable_options[:search_attachments])
+		if (!type.equals("changesets") && (options.titlesOnly() ? options.attachments().equals("only") : !options.attachments().equals("0"))) {
 			String container = switch (type) {
 				case "issues" -> "Issue";
 				case "wiki_pages" -> "WikiPage";
@@ -267,7 +269,7 @@ public final class SearchService {
 	}
 
 	/** {@code search_scope}: the type's tables and visibility, the projects searched. */
-	private record Scope(String table, String from, SqlFragment where) {
+	private record Scope(String table, String from, SqlFragment where, String dateColumn) {
 	}
 
 	private Scope scope(String type, List<Long> projects, Options options, AccessControl access) {
@@ -303,6 +305,12 @@ public final class SearchService {
 				where = access.projectCondition("view_documents");
 				projectKey = "documents.project_id";
 			}
+			case "changesets" -> {
+				from = "changesets INNER JOIN repositories ON repositories.id = changesets.repository_id"
+						+ " INNER JOIN projects ON projects.id = repositories.project_id";
+				where = access.projectCondition("view_changesets");
+				projectKey = "repositories.project_id";
+			}
 			case "messages" -> {
 				from = "messages INNER JOIN boards ON boards.id = messages.board_id INNER JOIN projects ON projects.id = boards.project_id";
 				where = access.projectCondition("view_messages");
@@ -318,16 +326,17 @@ public final class SearchService {
 		if (projects != null) {
 			where = where.and(SqlFragment.in(projectKey, projects));
 		}
-		return new Scope(type, from, where);
+		return new Scope(type, from, where, type.equals("changesets") ? "committed_on" : "created_on");
 	}
 
 	/** {@code fetch_ranks_and_ids}: distinct (date, id), newest first. */
 	private List<long[]> fetch(Scope scope, String join, SqlFragment condition) {
 		String t = scope.table();
 		SqlFragment where = condition == null ? scope.where() : scope.where().and(condition);
-		return db.queryList(where.toSql("SELECT DISTINCT " + t + ".created_on, " + t + ".id FROM " + scope.from() + join + " WHERE")
-				.append("ORDER BY " + t + ".created_on DESC, " + t + ".id DESC"), r -> {
-					Instant at = r.getInstant("created_on");
+		String date = scope.dateColumn();
+		return db.queryList(where.toSql("SELECT DISTINCT " + t + "." + date + ", " + t + ".id FROM " + scope.from() + join + " WHERE")
+				.append("ORDER BY " + t + "." + date + " DESC, " + t + ".id DESC"), r -> {
+					Instant at = r.getInstant(date);
 					return new long[] { at == null ? 0 : at.getEpochSecond(), r.getLong("id") };
 				});
 	}
@@ -473,6 +482,28 @@ public final class SearchService {
 							data.put("title", nz(r.getString("title")));
 							return new Hit(type, r.getLong("id"), "document", r.getInstant("created_on"), r.getLong("project_id"),
 									r.getString("identifier"), r.getString("project_name"), data, r.getString("description"));
+						}).forEach(h -> out.put(h.id(), h));
+			}
+			case "changesets" -> {
+				in = SqlFragment.in("changesets.id", ids);
+				db.queryList(in.toSql("select changesets.id, changesets.repository_id, changesets.revision, changesets.scmid, changesets.committer,"
+						+ " changesets.committed_on, changesets.comments, changesets.user_id, rp.identifier repo_identifier, rp.is_default, rp.type,"
+						+ " projects.id project_id, projects.identifier, projects.name project_name from changesets"
+						+ " join repositories rp on rp.id = changesets.repository_id join projects on projects.id = rp.project_id where"),
+						r -> {
+							var c = new org.tamacat.tickets.repository.RepositoryService.Changeset(r.getLong("id"), r.getLong("repository_id"),
+									r.getString("revision"), r.getString("scmid"), r.getString("committer"), r.getInstant("committed_on"),
+									r.getString("comments"), r.getNullableLong("user_id"), null);
+							var repo = new org.tamacat.tickets.repository.RepositoryService.Repo(c.repositoryId(), r.getLong("project_id"),
+									r.getString("repo_identifier"), r.getBoolean("is_default"), r.getString("type"));
+							Map<String, Object> data = new LinkedHashMap<>();
+							data.put("formatIdentifier", org.tamacat.tickets.repository.RepositoryService.formatIdentifier(repo, c));
+							data.put("identifier", org.tamacat.tickets.repository.RepositoryService.identifier(repo, c));
+							data.put("repository", nz(repo.identifier()));
+							data.put("repositoryParam", repo.identifierParam());
+							data.put("shortComments", c.shortComments());
+							return new Hit(type, c.id(), "changeset", c.committedOn(), r.getLong("project_id"), r.getString("identifier"),
+									r.getString("project_name"), data, c.longComments());
 						}).forEach(h -> out.put(h.id(), h));
 			}
 			case "news" -> {

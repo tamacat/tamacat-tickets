@@ -25,6 +25,9 @@ interface Ref {
   name: string;
 }
 
+/** An event's author: a changeset's committer that is no user has a name only. */
+type Author = { id?: number; name: string };
+
 interface IssueData {
   id?: number;
   issueId?: number;
@@ -36,11 +39,11 @@ interface IssueData {
 }
 
 interface ActivityEvent {
-  kind: 'issue' | 'journal' | 'news' | 'document' | 'messages' | 'wiki_edit' | 'time_entry' | 'attachment';
+  kind: 'issue' | 'journal' | 'changesets' | 'news' | 'document' | 'messages' | 'wiki_edit' | 'time_entry' | 'attachment';
   id: number;
   type: string;
   datetime: string | null;
-  author: Ref | null;
+  author: Author | null;
   project: { identifier: string; name: string };
   data: Record<string, unknown>;
   hoursText?: string;
@@ -84,6 +87,15 @@ function titleAndHref(e: ActivityEvent): [string, string] {
     case 'journal': {
       const i = d as unknown as IssueData;
       return [issueTitle(i, i.newStatus), `${issuePath(i.issueId ?? 0)}#change-${e.id}`];
+    }
+    case 'changesets': {
+      // Changeset#title: "Revision {format_identifier} ({repository}): {short comments}"
+      const repo = String(d.repository) ? ` (${String(d.repository)})` : '';
+      const comments = String(d.shortComments).trim() ? `: ${String(d.shortComments)}` : '';
+      return [
+        `${t('repository.revision')} ${String(d.formatIdentifier)}${repo}${comments}`,
+        `${projectPath(e.project.identifier)}/repository/${encodeURIComponent(String(d.repositoryParam))}/revisions/${encodeURIComponent(String(d.identifier))}`,
+      ];
     }
     case 'news':
       return [String(d.title), `/news/${e.id}`];
@@ -196,7 +208,7 @@ function ActivityPage() {
   const events = (list: ActivityEvent[]): ReactNode =>
     list.map((e) => {
       const [title, href] = titleAndHref(e);
-      const mine = boot.user && e.author?.id === boot.user.id;
+      const mine = boot.user && e.author?.id !== undefined && e.author.id === boot.user.id;
       return (
         <div key={`${e.kind}-${e.id}`} className={`ttkt-event${e.grouped ? ' ttkt-event-grouped' : ''}${mine ? ' ttkt-event-me' : ''}`}>
           <div className="ttkt-event-title">

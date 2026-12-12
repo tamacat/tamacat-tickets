@@ -23,7 +23,7 @@ import { projectPath } from '../lib/projects';
 import { Shell, useFlash } from '../shell/Shell';
 
 interface Hit {
-  kind: 'issues' | 'news' | 'documents' | 'wiki_pages' | 'messages' | 'projects';
+  kind: 'issues' | 'news' | 'documents' | 'changesets' | 'wiki_pages' | 'messages' | 'projects';
   id: number;
   type: string;
   datetime: string | null;
@@ -102,6 +102,15 @@ function titleAndHref(h: Hit): [string, string] {
       return [h.data.title, `/news/${h.id}`];
     case 'documents':
       return [`${t('document.document')}: ${h.data.title}`, `/documents/${h.id}`];
+    case 'changesets': {
+      // Changeset#title: "Revision {format_identifier} ({repository}): {short comments}"
+      const repo = h.data.repository ? ` (${h.data.repository})` : '';
+      const comments = String(h.data.shortComments).trim() ? `: ${h.data.shortComments}` : '';
+      return [
+        `${t('repository.revision')} ${h.data.formatIdentifier}${repo}${comments}`,
+        `${projectPath(h.project.identifier)}/repository/${encodeURIComponent(String(h.data.repositoryParam))}/revisions/${encodeURIComponent(String(h.data.identifier))}`,
+      ];
+    }
     case 'messages': {
       const topic = Number(h.data.topicId);
       return [

@@ -41,6 +41,8 @@ interface Overview {
   files: boolean;
   calendar: boolean;
   gantt: boolean;
+  /** T-607: the default repository's identifier param, or "" */
+  repository: string;
   latestNews: { id: number; title: string; summary: string; author: string | null; createdOn: string | null; commentsCount: number }[];
   timeEntries: boolean;
   roadmap: boolean;
@@ -121,6 +123,7 @@ function ProjectPage() {
                   {data.files && <Link href={url(`${projectPath(p.identifier)}/files`)}>{t('file.plural')}</Link>}
                   {data.calendar && <Link href={url(`${projectPath(p.identifier)}/issues/calendar`)}>{t('calendar.title')}</Link>}
                   {data.gantt && <Link href={url(`${projectPath(p.identifier)}/issues/gantt`)}>{t('gantt.title')}</Link>}
+                  {data.repository && <Link href={url(`${projectPath(p.identifier)}/repository/${encodeURIComponent(data.repository)}/revisions`)}>{t('repository.repository')}</Link>}
                   {data.boards && <Link href={url(`${projectPath(p.identifier)}/boards`)}>{t('board.plural')}</Link>}
                   {data.wiki && <Link href={url(`${projectPath(p.identifier)}/wiki`)}>{t('wiki.title')}</Link>}
                   {data.roadmap && <Link href={url(`${projectPath(p.identifier)}/roadmap`)}>{t('roadmap.title')}</Link>}

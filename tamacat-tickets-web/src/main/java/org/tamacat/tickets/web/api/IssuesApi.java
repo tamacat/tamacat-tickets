@@ -815,6 +815,22 @@ public class IssuesApi extends ApiServlet {
 			journals.add(o);
 		}
 		b.add("journals", journals);
+		// T-607: the associated revisions (issue.changesets.visible; the newest first when comments are in reverse order)
+		List<org.tamacat.tickets.repository.RepositoryService.IssueChangeset> changesets = new org.tamacat.tickets.repository.RepositoryService(
+				app().db()).issueChangesets(d.issue().id(), access);
+		if (d.commentsInReverseOrder()) {
+			changesets = new java.util.ArrayList<>(changesets);
+			java.util.Collections.reverse(changesets);
+		}
+		JsonArrayBuilder cs = Json.createArrayBuilder();
+		for (org.tamacat.tickets.repository.RepositoryService.IssueChangeset c : changesets) {
+			cs.add(RepositoryApi.changesetJson(c.repository(), c.changeset())
+					.add("repository", RepositoryApi.repoJson(c.repository()))
+					.add("project", Json.createObjectBuilder().add("id", c.projectId()).add("identifier", c.projectIdentifier()).add("name", c.projectName()))
+					.add("diff", c.hasChanges() && c.browse())
+					.add("html", RepositoryApi.comments(app(), req, access, user, c.projectId(), c.changeset().comments())));
+		}
+		b.add("changesets", cs);
 		ApiSupport.ok(res, b.build());
 	}
 

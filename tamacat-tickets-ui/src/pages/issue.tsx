@@ -27,6 +27,7 @@ import { TextEditor, WikiText } from '../lib/TextEditor';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
 import { ReactionButton, type Reaction } from '../lib/reaction';
+import { type Changeset, type Repo, revisionPath } from '../lib/repository';
 import { DeleteIssuesModal, useContextMenu } from '../lib/bulk';
 import { Shell, useFlash } from '../shell/Shell';
 
@@ -85,6 +86,8 @@ interface IssueData {
   relations: { id: number; type: string; delay: number | null; issue: IssueRow }[];
   watchers: (Ref & { group: boolean })[] | null;
   journals: Journal[];
+  /** T-607: the associated revisions (in the order of the history) */
+  changesets: (Changeset & { repository: Repo; project: { id: number; identifier: string; name: string }; diff: boolean })[];
   commentsInReverseOrder: boolean;
   canEdit: boolean;
   canSetNotesPrivate: boolean;
@@ -437,6 +440,27 @@ function IssuePage() {
                 </SpaceBetween>
               )}
             </Container>
+
+            {data.changesets.length > 0 && (
+              <Container header={<Header variant="h2">{t('repository.associated')}</Header>}>
+                <SpaceBetween size="l">
+                  {data.changesets.map((c) => (
+                    <div key={c.id} id={`changeset-${c.id}`}>
+                      <Box variant="small" color="text-body-secondary">
+                        {c.user ? c.user.name : c.author} - {formatTime(c.committedOn)}
+                      </Box>
+                      <Box>
+                        {c.project.id !== data.issue.project.id && `${c.project.name} - `}
+                        <Link href={url(revisionPath(c.project.identifier, c.repository, c.identifier))}>
+                          {`${t('repository.revision')} ${c.formatIdentifier}`}
+                        </Link>
+                      </Box>
+                      <WikiText html={c.html ?? ''} />
+                    </div>
+                  ))}
+                </SpaceBetween>
+              </Container>
+            )}
           </SpaceBetween>
 
           {data.watchers ? (

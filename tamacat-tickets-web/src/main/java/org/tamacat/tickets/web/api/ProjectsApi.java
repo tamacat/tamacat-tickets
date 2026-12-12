@@ -140,6 +140,8 @@ public class ProjectsApi extends ApiServlet {
 				.add("calendar", access.allowedTo("view_calendar", p.id()))
 				// T-606: the Gantt tab
 				.add("gantt", access.allowedTo("view_gantt", p.id()))
+				// T-607: the repository tab (project_menu :repository, :if => repositories.exists?): its revisions
+				.add("repository", repositoryPath(p, access))
 				// T-603: the documents tab (project_menu :documents)
 				.add("documents", access.allowedTo("view_documents", p.id()))
 				// T-602: the forums tab when the project has a board (project_menu :boards, :if => boards.any?)
@@ -148,6 +150,15 @@ public class ProjectsApi extends ApiServlet {
 				.add("wiki", access.allowedTo("view_wiki_pages", p.id())
 						&& new org.tamacat.tickets.wiki.WikiService(app().db()).wiki(p.id()).isPresent())
 				.build());
+	}
+
+	/** The default repository's identifier param when the user may see its revisions, else "" (no tab). */
+	private String repositoryPath(Project p, org.tamacat.tickets.permission.AccessControl access) {
+		if (!access.allowedTo("view_changesets", p.id())) {
+			return "";
+		}
+		org.tamacat.tickets.repository.RepositoryService rs = new org.tamacat.tickets.repository.RepositoryService(app().db());
+		return rs.hasRepository(p.id()) ? rs.find(p.id(), null).identifierParam() : "";
 	}
 
 	private jakarta.json.JsonArrayBuilder latestNews(Project p, org.tamacat.tickets.permission.AccessControl access) {
