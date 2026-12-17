@@ -35,8 +35,7 @@ interface LoginResponse {
 function backUrl(): string {
   const v = new URLSearchParams(window.location.search).get('back_url');
   const base = boot.contextPath + '/';
-  // the same path, rebuilt by url() so that it starts with the constant "/"
-  if (v && v.startsWith(base) && !v.startsWith('//') && !v.includes('\\') && !/[\u0000-\u001f]/.test(v)) return url(v.substring(base.length - 1));
+  if (v && v.startsWith(base) && !v.startsWith('//') && !v.includes('\\') && !/[\u0000-\u001f]/.test(v)) return v;
   return url('/');
 }
 

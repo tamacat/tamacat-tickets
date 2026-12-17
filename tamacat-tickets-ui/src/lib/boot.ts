@@ -53,14 +53,22 @@ export function t(key: string, params?: Record<string, string | number>): string
   return s;
 }
 
-/** The context path without its leading "/" ("tickets" or ""). */
-const contextSegments = boot.contextPath.substring(1);
+const PATH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/';
 
 /**
- * A context-relative path made absolute ("/issues" -> "/tickets/issues"). The result always starts
- * with the constant "/", never with a value read from the page.
+ * The context path for URLs, made of characters taken from PATH_CHARS: the page's text only picks
+ * them, so no text of the page itself goes into a URL (the bootstrap data is the server's, but a URL
+ * must not depend on that).
  */
+const urlContextPath: string = (() => {
+  let out = '';
+  for (const c of boot.contextPath) {
+    out += PATH_CHARS.charAt(PATH_CHARS.indexOf(c));
+  }
+  return out;
+})();
+
+/** A context-relative path made absolute ("/issues" -> "/tickets/issues"). */
 export function url(path: string): string {
-  const rest = path.startsWith('/') ? path.substring(1) : path;
-  return contextSegments ? `/${contextSegments}/${rest}` : `/${rest}`;
+  return urlContextPath + path;
 }
