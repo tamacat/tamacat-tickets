@@ -736,18 +736,149 @@ final class Textile {
 		return atts.toString();
 	}
 
-	// Redmine's /^(...)\s*((\d+%?|\d+px|\d+(\.\d+)?em|#[0-9a-f]+|[a-z]+(-[a-z]+)*)\s*)+$/ with each value in an
-	// atomic group, the longest alternatives first, against exponential backtracking. Values that Redmine reads
-	// only by splitting one word in two ("#00%", "0em-e") are dropped: stricter, never more.
-	private static final Pattern STYLES_RE = re("^(color|(min-|max-)?+(width|height)|border|background|padding|margin|font|text"
-			+ "|float)(-[a-z]+)*:\\s*((?>\\d+(?:\\.\\d+)?em|\\d+px|\\d+%?|#[0-9a-f]+|[a-z]+(?:-[a-z]+)*)\\s*)+$",
-			Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+	private static final List<String> STYLE_NAMES = List.of("color", "min-width", "max-width", "min-height", "max-height", "width",
+			"height", "border", "background", "padding", "margin", "font", "text", "float");
+
+	/**
+	 * Redmine's {@code /^(color|(min-|max-)?(width|height)|border|...|float)(-[a-z]+)*:\s*((\d+%?|\d+px|\d+(\.\d+)?em|
+	 * #[0-9a-f]+|[a-z]+(-[a-z]+)*)\s*)+$/i} as a scan, without a regular expression (whose overlapping values
+	 * backtrack exponentially). Each value is read whole, the longest kind first: values that Redmine reads only
+	 * by splitting one word in two ("#00%", "0em-e") are dropped, stricter, never more.
+	 */
+	static boolean allowedStyle(String s) {
+		for (int start = 0; start <= s.length(); start = s.indexOf('\n', start) + 1) {
+			if (styleAt(s, start)) {
+				return true;
+			}
+			if (s.indexOf('\n', start) < 0) {
+				break;
+			}
+		}
+		return false;
+	}
+
+	/** The style from a line start ({@code ^}) to a line end ({@code $}, the values' white space may span lines). */
+	private static boolean styleAt(String s, int start) {
+		int i = start;
+		while (i < s.length() && (letter(s.charAt(i)) || s.charAt(i) == '-')) {
+			i++;
+		}
+		String name = s.substring(start, i).toLowerCase(java.util.Locale.ROOT);
+		if (i >= s.length() || s.charAt(i) != ':' || !styleName(name)) {
+			return false;
+		}
+		i = spaces(s, i + 1);
+		boolean any = false;
+		while (true) {
+			int end = value(s, i);
+			if (end < 0) {
+				return false;
+			}
+			any = true;
+			int ws = spaces(s, end);
+			for (int j = end; j <= ws; j++) {
+				if (j == s.length() || s.charAt(j) == '\n') {
+					return any;
+				}
+			}
+			i = ws;
+		}
+	}
+
+	/** One of the names, then {@code (-[a-z]+)*}. */
+	private static boolean styleName(String name) {
+		for (String n : STYLE_NAMES) {
+			if (name.equals(n) || name.startsWith(n + "-") && segments(name.substring(n.length()))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** {@code (-[a-z]+)*} as the whole string. */
+	private static boolean segments(String s) {
+		for (String part : s.substring(1).split("-", -1)) {
+			if (part.isEmpty()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The end of the value at {@code i}, or -1. */
+	private static int value(String s, int i) {
+		int n = s.length();
+		if (i >= n) {
+			return -1;
+		}
+		char c = s.charAt(i);
+		if (digit(c)) {
+			int d = i;
+			while (d < n && digit(s.charAt(d))) {
+				d++;
+			}
+			if (d + 1 < n && s.charAt(d) == '.' && digit(s.charAt(d + 1))) { // \d+\.\d+em
+				int f = d + 1;
+				while (f < n && digit(s.charAt(f))) {
+					f++;
+				}
+				if (unit(s, f, "em")) {
+					return f + 2;
+				}
+			}
+			if (unit(s, d, "em") || unit(s, d, "px")) {
+				return d + 2;
+			}
+			return d < n && s.charAt(d) == '%' ? d + 1 : d;
+		}
+		if (c == '#') {
+			int h = i + 1;
+			while (h < n && Character.digit(s.charAt(h), 16) >= 0 && s.charAt(h) < 128) {
+				h++;
+			}
+			return h > i + 1 ? h : -1;
+		}
+		if (letter(c)) {
+			int w = i;
+			while (w < n && letter(s.charAt(w))) {
+				w++;
+			}
+			while (w + 1 < n && s.charAt(w) == '-' && letter(s.charAt(w + 1))) {
+				w++;
+				while (w < n && letter(s.charAt(w))) {
+					w++;
+				}
+			}
+			return w;
+		}
+		return -1;
+	}
+
+	private static boolean unit(String s, int i, String unit) {
+		return s.regionMatches(true, i, unit, 0, 2);
+	}
+
+	/** {@code \s} without UNICODE_CHARACTER_CLASS. */
+	private static int spaces(String s, int i) {
+		while (i < s.length() && " \t\n\u000b\f\r".indexOf(s.charAt(i)) >= 0) {
+			i++;
+		}
+		return i;
+	}
+
+	private static boolean letter(char c) {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+	}
+
+	private static boolean digit(char c) {
+		return c >= '0' && c <= '9';
+	}
 
 	private static String sanitizeStyles(String str) {
 		List<String> kept = new ArrayList<>();
 		for (String s : rubySplit(str, ";")) {
 			String style = s.strip();
-			if (STYLES_RE.matcher(style).find()) {
+			if (allowedStyle(style)) {
 				kept.add(style);
 			}
 		}

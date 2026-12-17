@@ -69,13 +69,14 @@ const none = (): SelectProps.Option => ({ value: '', label: t('issue.form.none')
  */
 /** A new issue's values given in the URL (Redmine's issue[tracker_id]=..., e.g. issue[fixed_version_id] from a version). */
 function urlParams(): Params {
-  const o: Params = {};
+  const entries: [string, string][] = [];
   new URLSearchParams(window.location.search).forEach((v, k) => {
     const m = k.match(/^issue\[([a-z_]+)\]$/);
     // not the object's own machinery ("issue[__proto__]")
-    if (m && m[1] !== '__proto__' && m[1] !== 'constructor' && m[1] !== 'prototype') o[m[1]] = v;
+    if (m && m[1] !== '__proto__' && m[1] !== 'constructor' && m[1] !== 'prototype') entries.push([m[1], v]);
   });
-  return o;
+  // own properties only (no assignment through a name from the URL)
+  return Object.fromEntries(entries) as Params;
 }
 
 export function IssueForm(props: {
