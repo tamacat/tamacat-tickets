@@ -142,11 +142,11 @@ Redmine 7.0.3 の既存のテーブルとプロジェクトのモジュール（
 | T-605 ✅ | カレンダー（モジュール `calendar`）：月ごとのチケットの開始日・期日とバージョンの期日。チケット一覧と同じ絞り込み（保存したクエリも） | 読むだけ。権限 `view_calendar` |
 | T-606 ✅ | ガントチャート（モジュール `gantt`）：チケットとバージョンの期間・進捗・関連（先行・後続）、チケット一覧と同じ絞り込み、月数・開始月の指定 | 読むだけ（Redmine と同じく画面からの日付の変更はしない）。PDF・PNG の書き出しはしない。権限 `view_gantt` |
 | T-607 ✅ | リポジトリ（閲覧のみ、モジュール `repository`）：DB にある `changesets`・`changes` の一覧と表示、チケットに関係するリビジョン、活動・検索 | ファイルの閲覧・差分・取り込み（`fetch_changesets`）は SCM のコマンドが要るため Redmine に残す。リポジトリの設定も Redmine で行う。権限 `view_changesets` |
-| T-608 | Webhook（Redmine 7.0 の `webhooks`・`projects_webhooks`、権限 `use_webhooks`）：個人設定での登録（URL・イベント・プロジェクト・秘密鍵）、チケット・ニュース・作業時間・バージョンのイベントで JSON を POST（`X-Redmine-Signature-256`）。送信はメールと同じくキューで非同期 | **SSRF 対策**が要（Redmine と同じく接続先の IP を検査し、内部のアドレスを既定で拒否する）。ペイロードは Redmine と比較する |
-| T-609 | メールの受信（`MailHandler`）：返信の注記の追加とチケットの作成。IMAP / POP3 の取り込み（定期実行）か、受け取ったメールを渡すエンドポイント（`mail_handler`、API キー） | 実装するかを着手前に決める（攻撃面が増える。Redmine の rake タスクで代わりになる。OPERATIONS.md 2） |
-| T-610 | OAuth2（Redmine 6 以降の Doorkeeper、`oauth_applications`・`oauth_access_grants`・`oauth_access_tokens`）：管理画面でのアプリケーションの登録、認可コード（Redmine と同じくこのフローだけ。PKCE も受ける）、トークンでの REST API の利用、利用者による許可の取り消し | 実装するかを着手前に決める。Redmine のトークンと互換（秘密鍵は BCrypt でハッシュ）。スコープは Redmine の権限 |
+| T-608 ⏸ | Webhook（Redmine 7.0 の `webhooks`・`projects_webhooks`、権限 `use_webhooks`）：個人設定での登録（URL・イベント・プロジェクト・秘密鍵）、チケット・ニュース・作業時間・バージョンのイベントで JSON を POST（`X-Redmine-Signature-256`）。送信はメールと同じくキューで非同期 | 保留（2026-12-18）。要望があれば再開。**SSRF 対策**が要（Redmine と同じく接続先の IP を検査し、内部のアドレスを既定で拒否する）。ペイロードは Redmine と比較する |
+| T-609 ⏸ | メールの受信（`MailHandler`）：返信の注記の追加とチケットの作成。IMAP / POP3 の取り込み（定期実行）か、受け取ったメールを渡すエンドポイント（`mail_handler`、API キー） | 保留（2026-12-18）。要望があれば再開。実装するかを着手前に決める（攻撃面が増える。Redmine の rake タスクで代わりになる。OPERATIONS.md 2） |
+| T-610 ⏸ | OAuth2（Redmine 6 以降の Doorkeeper、`oauth_applications`・`oauth_access_grants`・`oauth_access_tokens`）：管理画面でのアプリケーションの登録、認可コード（Redmine と同じくこのフローだけ。PKCE も受ける）、トークンでの REST API の利用、利用者による許可の取り消し | 保留（2026-12-18）。要望があれば再開（候補はトークンの確認だけ：Redmine が発行したトークンを REST API で受け付け、アプリの登録と許可は Redmine に残す）。実装するかを着手前に決める。Redmine のトークンと互換（秘密鍵は BCrypt でハッシュ）。スコープは Redmine の権限 |
 
-**完了条件**：上のモジュールを有効にしたプロジェクトを、Redmine に戻らずに使える（T-607・T-609・T-610 は決めた範囲で）。OPERATIONS.md の「なし」の表から該当の行が消える。
+**完了条件**：上のモジュールを有効にしたプロジェクトを、Redmine に戻らずに使える（T-607 は決めた範囲で。T-608〜T-610 は保留）。OPERATIONS.md の「なし」の表から該当の行が消える。
 
 ## P7 以降
 未定（要望があれば追加）。
