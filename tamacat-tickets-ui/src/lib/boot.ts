@@ -26,25 +26,12 @@ export interface Boot {
   account?: { lostPassword: boolean; register: boolean; passkey?: boolean };
 }
 
-const PATH_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/';
-
 /**
- * The context path ("/tickets" or ""), rebuilt from the characters a servlet context path may have,
- * so that the text of the page cannot put a scheme ("javascript:") or markup into the URLs made by url().
+ * The context path ("/tickets" or ""): only path segments of the characters a servlet context path
+ * may have, so that the text of the page cannot put a scheme ("javascript:") or markup into URLs.
  */
 function contextPath(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.startsWith('/')) {
-    return '';
-  }
-  let out = '';
-  for (const c of raw) {
-    const i = PATH_CHARS.indexOf(c);
-    if (i < 0) {
-      return '';
-    }
-    out += PATH_CHARS.charAt(i);
-  }
-  return out.startsWith('//') ? '' : out;
+  return typeof raw === 'string' && /^(\/[A-Za-z0-9._~-]+)*$/.test(raw) ? raw : '';
 }
 
 function read(): Boot {
@@ -66,7 +53,14 @@ export function t(key: string, params?: Record<string, string | number>): string
   return s;
 }
 
-/** A context-relative path made absolute ("/issues" -> "/tickets/issues"). */
+/** The context path without its leading "/" ("tickets" or ""). */
+const contextSegments = boot.contextPath.substring(1);
+
+/**
+ * A context-relative path made absolute ("/issues" -> "/tickets/issues"). The result always starts
+ * with the constant "/", never with a value read from the page.
+ */
 export function url(path: string): string {
-  return boot.contextPath + path;
+  const rest = path.startsWith('/') ? path.substring(1) : path;
+  return contextSegments ? `/${contextSegments}/${rest}` : `/${rest}`;
 }

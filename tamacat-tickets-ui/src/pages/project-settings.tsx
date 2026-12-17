@@ -17,7 +17,7 @@ import Table from '@cloudscape-design/components/table';
 import Tabs from '@cloudscape-design/components/tabs';
 
 import { api, errorText, fieldError } from '../lib/api';
-import { t, url } from '../lib/boot';
+import { boot, t, url } from '../lib/boot';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
 import { InfoTab, IssuesTab, MembersTab, type SettingsData } from '../lib/project-settings-tabs';
@@ -55,7 +55,7 @@ interface Ref {
 // ---- routes: /projects/{id}/settings[/versions|/categories], /projects/{id}/issue_categories/new, /issue_categories/{id}/edit
 
 function route(): { view: string; project: string | null; tab: string | null; id: number | null } {
-  const path = window.location.pathname.substring(url('').length);
+  const path = window.location.pathname.substring(boot.contextPath.length);
   let m = path.match(/^\/projects\/([^/]+)\/settings(?:\/([a-z_]+))?\/?$/);
   if (m) return { view: 'settings', project: decodeURIComponent(m[1]), tab: m[2] ?? new URLSearchParams(window.location.search).get('tab'), id: null };
   m = path.match(/^\/projects\/([^/]+)\/issue_categories\/new$/);

@@ -19,7 +19,7 @@ import Spinner from '@cloudscape-design/components/spinner';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { api, ApiError, errorText, fieldError } from '../lib/api';
-import { t, url } from '../lib/boot';
+import { boot, t, url } from '../lib/boot';
 import { issuePath } from '../lib/issues';
 import { mount } from '../lib/mount';
 import { projectPath } from '../lib/projects';
@@ -102,7 +102,7 @@ interface DetailData extends Item {
 // ---- routes: Redmine's /projects/{id}/roadmap (and /versions), /projects/{id}/versions/new, /versions/{id}[/edit]
 
 function route(): { view: string; project: string | null; id: number | null } {
-  const path = window.location.pathname.substring(url('').length);
+  const path = window.location.pathname.substring(boot.contextPath.length);
   let m = path.match(/^\/projects\/([^/]+)\/(?:roadmap|versions)\/?$/);
   if (m) return { view: 'roadmap', project: decodeURIComponent(m[1]), id: null };
   m = path.match(/^\/projects\/([^/]+)\/versions\/new$/);
