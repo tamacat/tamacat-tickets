@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -121,7 +120,9 @@ class TimelogCompatTest {
 			try {
 				result[0] = ours.run(db, s, user(db, login));
 			} catch (ValidationException e) {
-				result[0] = "errors " + String.join(",", new TreeSet<>(e.fieldErrors().keySet()));
+				// "field#2" is a second message of the field (ErrorMessages drops the suffix); Redmine's names are unique
+				result[0] = "errors " + e.fieldErrors().keySet().stream().map(k -> k.replaceFirst("#\\d+$", "")).distinct().sorted()
+						.collect(Collectors.joining(","));
 			} catch (ForbiddenException e) {
 				result[0] = "forbidden";
 			} catch (NotFoundException e) {

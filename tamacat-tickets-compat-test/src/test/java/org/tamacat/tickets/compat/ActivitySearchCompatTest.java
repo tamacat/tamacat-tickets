@@ -85,8 +85,6 @@ class ActivitySearchCompatTest {
 
 	static final String HELPERS = """
 			def tt_user(login) = (User.current = login ? User.find_by_login(login) : User.anonymous)
-			TT_ACT = %w(issues files wiki_edits time_entries)
-			TT_SEARCH = %w(issues wiki_pages projects)
 			def tt_activity(login, project, params)
 			  u = tt_user(login); p = project && Project.find_by_identifier(project)
 			  return "forbidden" unless u.allowed_to?({controller: "activities", action: "index"}, p, global: true)
@@ -118,7 +116,7 @@ class ActivitySearchCompatTest {
 			    a.scope = :all
 			  end
 			  ev = a.events(date_from, date_to).map { |e| "#{e.class.name}:#{e.id}:#{u.time_to_date(e.event_datetime)}:#{e.event_type}" }.sort
-			  "#{(a.event_types & TT_ACT).join(",")} | #{(a.scope & TT_ACT).join(",")} | #{date_from} #{date_to - 1} #{with_sub} | " + ev.join(" ")
+			  "#{a.event_types.join(",")} | #{a.scope.join(",")} | #{date_from} #{date_to - 1} #{with_sub} | " + ev.join(" ")
 			end
 			def tt_search(login, project, params)
 			  u = tt_user(login); p = project && Project.find_by_identifier(project)
@@ -148,11 +146,11 @@ class ActivitySearchCompatTest {
 			  scope = ot if scope.empty?
 			  u.pref.time_zone
 			  f = Redmine::Search::Fetcher.new(q, u, scope, pts, all_words: all_words, titles_only: titles_only, attachments: att, open_issues: open_issues, cache: false, params: params)
-			  return "notokens #{(ot & TT_SEARCH).join(",")}" unless f.tokens.present?
+			  return "notokens #{ot.join(",")}" unless f.tokens.present?
 			  ids = f.result_ids
 			  page = [params["page"].to_i, 1].max
 			  shown = ids[(page - 1) * limit, limit] || []
-			  "#{(ot & TT_SEARCH).join(",")} | #{(scope & TT_SEARCH).join(",")} | #{f.tokens.join("/")} | #{ids.size} | " + ids.map { |t, i| "#{t}:#{i}" }.join(",") + " | " + shown.map { |t, i| "#{t}:#{i}" }.join(",")
+			  "#{ot.join(",")} | #{scope.join(",")} | #{f.tokens.join("/")} | #{ids.size} | " + ids.map { |t, i| "#{t}:#{i}" }.join(",") + " | " + shown.map { |t, i| "#{t}:#{i}" }.join(",")
 			end
 			def tt_any(login, project, filters)
 			  tt_user(login)

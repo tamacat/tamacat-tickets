@@ -81,7 +81,12 @@ class TwofaCompatTest {
 				db -> String.valueOf(service(db, null).verify(id(db, "alice"), "A1B2 C3D4 E5F6")));
 		step("backup code used again", verify.formatted("a1b2c3d4e5f6"),
 				db -> String.valueOf(service(db, null).verify(id(db, "alice"), "a1b2c3d4e5f6")));
+		// Token.find_active_user touches a token not used for a minute: set the time, or it depends on how fast the test runs
+		compat.sqlOnBoth(pair, "update tokens set updated_on = utc_timestamp() - interval 10 minute where `value` = 'bbbbbbbbbbbb'");
 		step("another user's backup code", verify.formatted("bbbbbbbbbbbb"),
+				db -> String.valueOf(service(db, null).verify(id(db, "alice"), "bbbbbbbbbbbb")));
+		compat.sqlOnBoth(pair, "update tokens set updated_on = utc_timestamp() + interval 1 hour where `value` = 'bbbbbbbbbbbb'");
+		step("another user's backup code, used lately", verify.formatted("bbbbbbbbbbbb"),
 				db -> String.valueOf(service(db, null).verify(id(db, "alice"), "bbbbbbbbbbbb")));
 		step("wrong code", verify.formatted("000000"), db -> String.valueOf(service(db, null).verify(id(db, "alice"), "000000")));
 		step("password step", "User.try_to_login!(\"alice\", \"Password123!\").twofa_active?", db -> {
