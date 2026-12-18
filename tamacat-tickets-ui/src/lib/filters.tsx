@@ -27,7 +27,8 @@ export interface CustomFieldFilter {
 export interface Options {
   statuses: (Ref & { closed: boolean })[];
   trackers: Ref[];
-  priorities: Ref[];
+  /** positionName: Redmine's lowest, low2, default, high2, highest... (the colors of the list's rows) */
+  priorities: (Ref & { positionName?: string })[];
   versions: Ref[];
   categories: Ref[];
   assignees: (Ref & { group: boolean })[];

@@ -3,9 +3,11 @@ import AppLayout from '@cloudscape-design/components/app-layout';
 import BreadcrumbGroup, { type BreadcrumbGroupProps } from '@cloudscape-design/components/breadcrumb-group';
 import Flashbar, { type FlashbarProps } from '@cloudscape-design/components/flashbar';
 import SideNavigation, { type SideNavigationProps } from '@cloudscape-design/components/side-navigation';
-import TopNavigation from '@cloudscape-design/components/top-navigation';
+import TopNavigation, { type TopNavigationProps } from '@cloudscape-design/components/top-navigation';
 
 import './shell.css';
+
+import { DisplaySettings } from './DisplaySettings';
 
 import { api, errorText } from '../lib/api';
 import { boot, t, url } from '../lib/boot';
@@ -68,6 +70,7 @@ interface ShellProps {
 /** Page frame: top navigation (user menu, language, sign out), side navigation, flash messages and notices. */
 export function Shell({ active, flash, children, navigationHide, breadcrumbs, contentType }: ShellProps) {
   const [menuError, setMenuError] = useState<string | null>(null);
+  const [displayOpen, setDisplayOpen] = useState(false);
   const user = boot.user;
 
   const onMenu = async (id: string) => {
@@ -101,8 +104,15 @@ export function Shell({ active, flash, children, navigationHide, breadcrumbs, co
       <div id="ttkt-top">
         <TopNavigation
           identity={{ href: url('/'), title: t('app.title') }}
-          utilities={
-            user
+          utilities={[
+            {
+              type: 'button',
+              iconName: 'settings',
+              title: t('display.title'),
+              ariaLabel: t('display.title'),
+              onClick: () => setDisplayOpen(true),
+            },
+            ...(user
               ? [
                   {
                     type: 'menu-dropdown',
@@ -125,10 +135,11 @@ export function Shell({ active, flash, children, navigationHide, breadcrumbs, co
                     ],
                   },
                 ]
-              : []
-          }
+              : []) satisfies TopNavigationProps.Utility[],
+          ]}
         />
       </div>
+      <DisplaySettings visible={displayOpen} onDismiss={() => setDisplayOpen(false)} />
       <AppLayout
         headerSelector="#ttkt-top"
         navigation={<SideNavigation activeHref={url(active)} items={navigationItems()} />}

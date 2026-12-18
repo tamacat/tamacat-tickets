@@ -119,3 +119,17 @@ python3 docker/restcompat/compare_writes.py --tickets http://127.0.0.1:8080/tick
 
 - シナリオは検証用のデータ（`pub` プロジェクトに carol と dave がメンバー、作業分類 8・9、カスタムフィールド 1）を前提にしている。
 - `PATCH` は比べない（tamacat-httpd 1.7 が 501 を返す。DESIGN.md 5.9）。
+
+## サンプルデータ（画面の確認用）
+
+`docker/sample/sample-data.py` は、画面を確かめるための現実的な日本語データを SQL で出力する（架空の会社の EC サイト刷新、アプリ、社内ポータル、インフラ保守。4 プロジェクト、チケット 36 件、履歴、作業時間、ニュース、Wiki、カスタムクエリ）。日付は投入した日が基準なので、期日超過や今後の予定がいつでも自然に見える。
+
+**新しく作った DB 専用。** `TTKT_DB_INIT=ja` で初期データができた後、プロジェクトを作る前に 1 回だけ投入する。プロジェクトがある DB では最初のチェックで止まり、何も変更しない。
+
+```bash
+# tickets-db は DB のコンテナ、redmine は DB 名
+python -I docker/sample/sample-data.py | podman exec -i tickets-db \
+  sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" mysql -uroot redmine'
+```
+
+利用者は `taro`（全プロジェクトの管理者）、`misaki`、`kenta`、`daisuke`、`aya`（開発者）、`yumi`（報告者）。パスワードは全員共通で、スクリプトの `PASSWORD`。**公開する環境では使わないこと。**

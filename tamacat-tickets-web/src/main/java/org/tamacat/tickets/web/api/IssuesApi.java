@@ -873,7 +873,8 @@ public class IssuesApi extends ApiServlet {
 		JsonArrayBuilder trackers = Json.createArrayBuilder();
 		(project == null ? m.trackers() : m.trackers(project.id())).forEach(t -> trackers.add(idName(t.id(), t.name())));
 		JsonArrayBuilder priorities = Json.createArrayBuilder();
-		m.priorities().forEach(p -> priorities.add(idName(p.id(), p.name())));
+		// positionName (Redmine's lowest, low2, default, high2, highest...): the colors of the list's rows
+		m.priorities().forEach(p -> priorities.add(idName(p.id(), p.name()).add("positionName", nz(p.positionName()))));
 		JsonArrayBuilder versions = Json.createArrayBuilder();
 		JsonArrayBuilder categories = Json.createArrayBuilder();
 		if (project != null) {

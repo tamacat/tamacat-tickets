@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Checkbox from '@cloudscape-design/components/checkbox';
@@ -22,7 +22,9 @@ import { mount } from '../lib/mount';
 import { formatTime, type IssueRow } from '../lib/issues';
 import { projectPath } from '../lib/projects';
 import { BulkActions, ContextMenuPopup, DeleteIssuesModal, runAction, useContextMenu } from '../lib/bulk';
+import { useColumnWidths } from '../lib/column-widths';
 import { CsvExportModal } from '../lib/csv';
+import { priorityLevel } from '../lib/theme';
 import { type Filter, FilterRows, type Options, refs, setCurrentOptions } from '../lib/filters';
 import { Shell, useFlash } from '../shell/Shell';
 
@@ -71,6 +73,30 @@ interface ListResponse {
 const date = (s: string | null) => s ?? '';
 const time = formatTime;
 
+/** Today in the browser's zone (YYYY-MM-DD), for the overdue due dates. */
+function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Redmine's "overdue": open and the due date passed. */
+const overdue = (i: IssueRow) => !i.status.closed && !!i.dueDate && i.dueDate < today();
+
+/**
+ * The marker of a row's colors (shell.css colors the row that has it, while the display setting is on):
+ * closed, or the level of the priority (Redmine's tr.issue.closed / .priority-highest ...).
+ */
+function rowMarker(i: IssueRow, priorities: Map<number, string | undefined>): string {
+  const classes = ['ttkt-row'];
+  if (i.status.closed) classes.push('ttkt-row-closed');
+  else {
+    const level = priorityLevel(priorities.get(i.priority.id));
+    if (level) classes.push(`ttkt-row-${level}`);
+    if (overdue(i)) classes.push('ttkt-row-overdue');
+  }
+  return classes.join(' ');
+}
+
 const COLUMNS: Record<string, { label: string; cell: (i: IssueRow) => ReactNode }> = {
   project: { label: 'field.project', cell: (i) => <Link href={url(projectPath(i.project.identifier))}>{i.project.name}</Link> },
   tracker: { label: 'field.tracker', cell: (i) => i.tracker.name },
@@ -84,7 +110,7 @@ const COLUMNS: Record<string, { label: string; cell: (i: IssueRow) => ReactNode 
   category: { label: 'field.category', cell: (i) => i.category?.name ?? '' },
   fixed_version: { label: 'field.fixedVersion', cell: (i) => i.fixedVersion?.name ?? '' },
   start_date: { label: 'field.startDate', cell: (i) => date(i.startDate) },
-  due_date: { label: 'field.dueDate', cell: (i) => date(i.dueDate) },
+  due_date: { label: 'field.dueDate', cell: (i) => (overdue(i) ? <span className="ttkt-overdue">{date(i.dueDate)}</span> : date(i.dueDate)) },
   estimated_hours: { label: 'field.estimatedHours', cell: (i) => (i.estimatedHours == null ? '' : i.estimatedHours.toFixed(2)) },
   done_ratio: { label: 'field.doneRatio', cell: (i) => (i.doneRatio == null ? '' : `${i.doneRatio}%`) },
   is_private: { label: 'field.private', cell: (i) => (i.isPrivate ? t('common.yes') : t('common.no')) },
@@ -229,6 +255,8 @@ function IssuesPage() {
   };
 
   const columns = (data?.query.columns ?? []).filter((c) => COLUMNS[c]);
+  const room = useRef<HTMLDivElement>(null);
+  const columnWidths = useColumnWidths(['id', ...columns], room);
   const sorted = data?.query.sort[0];
   const totalText = (totals: Record<string, number>) =>
     Object.entries(totals)
@@ -241,18 +269,28 @@ function IssuesPage() {
     </Box>
   );
   const headerColumn = columns.includes('subject') ? 'subject' : 'id';
+  const priorityNames = new Map((options?.priorities ?? []).map((p) => [p.id, p.positionName]));
   const columnDefinitions: TableProps.ColumnDefinition<Row | GroupRow>[] = [
     {
       id: 'id',
       header: '#',
-      cell: (i) => ('groupRow' in i ? (headerColumn === 'id' ? groupHeader(i.groupRow) : '') : <Link href={url(`/issues/${i.id}`)}>{i.id}</Link>),
+      cell: (i) =>
+        'groupRow' in i ? (
+          headerColumn === 'id' ? groupHeader(i.groupRow) : ''
+        ) : (
+          <span className={rowMarker(i, priorityNames)}>
+            <Link href={url(`/issues/${i.id}`)}>{i.id}</Link>
+          </span>
+        ),
       sortingField: 'id',
+      ...columnWidths.sizeOf('id'),
     },
     ...columns.map((c) => ({
       id: c,
       header: t(COLUMNS[c].label),
       cell: (i: Row | GroupRow) => ('groupRow' in i ? (c === headerColumn ? groupHeader(i.groupRow) : '') : COLUMNS[c].cell(i)),
       sortingField: c,
+      ...columnWidths.sizeOf(c),
     })),
   ];
   const items: (Row | GroupRow)[] = [];
@@ -284,8 +322,13 @@ function IssuesPage() {
 
   return (
     <Shell active={project ? '/projects' : '/issues'} flash={flash} breadcrumbs={breadcrumbs} contentType="table">
+      <div ref={room} />
       <Table
+        key={columnWidths.tableKey}
         variant="full-page"
+        resizableColumns
+        wrapLines
+        onColumnWidthsChange={(e) => columnWidths.onChange(e.detail.widths)}
         selectionType="multi"
         selectedItems={selected}
         onSelectionChange={(e) => setSelected(e.detail.selectedItems.filter((i): i is Row => !('groupRow' in i)))}
@@ -355,6 +398,7 @@ function IssuesPage() {
                     {t('import.button')}
                   </Button>
                 )}
+                {columnWidths.customized && <Button onClick={columnWidths.reset}>{t('issues.resetWidths')}</Button>}
                 <Select
                   selectedOption={{ value: String(data?.perPage ?? 25), label: t('issues.perPage', { n: data?.perPage ?? 25 }) }}
                   options={(data?.perPageOptions ?? [25, 50, 100]).map((n) => ({ value: String(n), label: t('issues.perPage', { n }) }))}
