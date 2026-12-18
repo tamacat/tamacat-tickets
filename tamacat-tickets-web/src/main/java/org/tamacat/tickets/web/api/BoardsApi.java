@@ -33,6 +33,7 @@ import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectOverviewService;
 import org.tamacat.tickets.reaction.ReactionService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.web.Messages;
 import org.tamacat.tickets.web.WebSession;
 
@@ -400,12 +401,13 @@ public class BoardsApi extends ApiServlet {
 				.map(a -> new FormatContext.AttachmentRef(a.id(), a.filename(), a.description(), a.createdOn())).toList();
 		String html = new TextFormatter(app().db(), app().settings()).toHtml(m.content() == null ? "" : m.content(),
 				new FormatContext(access, user, b.projectId(), refs, req.getContextPath()).withLocale(WebSession.locale(req)));
+		UserNames names = UserNames.of(app().db());
 		JsonArrayBuilder atts = Json.createArrayBuilder();
 		for (AttachmentService.Attachment a : files) {
 			JsonObjectBuilder o = Json.createObjectBuilder().add("id", a.id()).add("filename", a.filename()).add("filesize", a.filesize());
 			ApiSupport.addNullable(o, "description", a.description());
 			ApiSupport.addNullable(o, "author", authors.computeIfAbsent(a.authorId(),
-					x -> app().users().findById(x).map(UserAccount::displayName).orElse(null)));
+					x -> app().users().findById(x).map(u -> u.displayName(names)).orElse(null)));
 			ApiSupport.addInstant(o, "createdOn", a.createdOn());
 			o.add("thumbnail", org.tamacat.tickets.attachment.Thumbnails.thumbnailable(a.filename()));
 			atts.add(o);

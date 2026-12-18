@@ -20,6 +20,7 @@ import org.tamacat.tickets.master.Masters.IssueCategory;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Issue categories as Redmine 7.0.3's {@code IssueCategoriesController} and the
@@ -59,9 +60,10 @@ public final class CategoryService {
 	}
 
 	private Category withDetails(IssueCategory c) {
+		UserNames names = UserNames.of(db);
 		String name = c.assignedToId() == null ? null
 				: db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", c.assignedToId()),
-						r -> VersionService.principalName(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(null);
+						r -> names.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(null);
 		int count = db.queryOne(PreparedSql.of("select count(*) from issues where category_id = ?", c.id()), r -> r.getInt(1)).orElse(0);
 		return new Category(c.id(), c.projectId(), c.name(), c.assignedToId(), name, count);
 	}
@@ -80,12 +82,13 @@ public final class CategoryService {
 	 * is on) with an assignable role in the project, {@code Principal.sorted}.
 	 */
 	public List<Option> assignable(long projectId) {
+		UserNames names = UserNames.of(db);
 		boolean groups = settings.getInt("issue_group_assignment", 0) == 1;
 		return db.queryList(PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from users u"
 				+ " join members m on m.user_id = u.id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
 				+ " where u.status = ? and m.project_id = ? and r.assignable = ? and u.type in (?, ?)"
-				+ " order by u.type desc, u.firstname, u.lastname, u.id", 1, projectId, true, "User", groups ? "Group" : "User"),
-				r -> new Option(r.getLong(1), VersionService.principalName(r.getString(2), r.getString(3), r.getString(4), r.getString(5))));
+				+ " order by " + names.principalOrder("u"), 1, projectId, true, "User", groups ? "Group" : "User"),
+				r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5))));
 	}
 
 	private static Long assignee(Object v) {

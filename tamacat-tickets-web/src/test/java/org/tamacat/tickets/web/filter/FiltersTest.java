@@ -183,7 +183,7 @@ class FiltersTest {
 		run(filter(new AuthFilter()), ok, c1);
 		assertTrue(c1.called());
 		UserAccount taro = (UserAccount) ok.attribute(WebSession.CURRENT_USER);
-		assertEquals("Taro Yamada", taro.displayName());
+		assertEquals("Taro Yamada", taro.displayName(org.tamacat.tickets.user.UserNames.ofFormat(null)));
 
 		// the admin of a new database must change the password first
 		Response mustChange = run(filter(new AuthFilter()),

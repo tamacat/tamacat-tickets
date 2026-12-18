@@ -33,6 +33,7 @@ import org.tamacat.tickets.project.ProjectRepository;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.AccountService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The roadmap and the version page as Redmine 7.0.3's {@code VersionsController#index / #show}
@@ -193,6 +194,7 @@ public final class VersionService {
 	 */
 	public Roadmap roadmap(long projectId, List<Long> trackerIds, Boolean withSubprojects, boolean showCompleted, AccessControl access,
 			UserAccount user) {
+		UserNames names = UserNames.of(db);
 		if (!access.allowedTo("view_issues", projectId)) {
 			throw new ForbiddenException();
 		}
@@ -236,7 +238,7 @@ public final class VersionService {
 					.and(SqlFragment.in("issues.project_id", projectIds))
 					.and(SqlFragment.in("issues.fixed_version_id", versions.stream().map(Version::id).toList()));
 			for (Object[] row : db.queryList(where.toSql(ISSUE_SELECT + " where").append("order by projects.lft, trackers.position, issues.id"),
-					VersionService::issueRow)) {
+					r -> issueRow(r, names))) {
 				issues.computeIfAbsent((Long) row[0], k -> new ArrayList<>()).add((IssueItem) row[1]);
 			}
 		}
@@ -256,20 +258,11 @@ public final class VersionService {
 			+ " join trackers on trackers.id = issues.tracker_id join issue_statuses on issue_statuses.id = issues.status_id"
 			+ " left join users u on u.id = issues.assigned_to_id";
 
-	private static Object[] issueRow(org.tamacat.sql.Row r) throws java.sql.SQLException {
+	private static Object[] issueRow(org.tamacat.sql.Row r, UserNames names) throws java.sql.SQLException {
 		Long assignee = r.getNullableLong(10);
-		String name = assignee == null ? null : principalName(r.getString(11), r.getString(12), r.getString(13), r.getString(14));
+		String name = assignee == null ? null : names.principal(r.getString(11), r.getString(12), r.getString(13), r.getString(14));
 		return new Object[] { r.getLong(1), new IssueItem(r.getLong(2), new ProjectRef(r.getLong(3), r.getString(4), r.getString(5)),
 				r.getString(6), r.getString(7), r.getString(8), r.getBoolean(9), assignee, name) };
-	}
-
-	/** A user's "Firstname Lastname" (default {@code user_format}) or login, a group's name. */
-	static String principalName(String type, String first, String last, String login) {
-		if (type != null && !type.equals("User") && !type.equals("AnonymousUser")) {
-			return last == null ? "" : last;
-		}
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
 	}
 
 	private VersionItem item(Version v, Map<Long, ProjectRef> refs, AccessControl access, Today today, boolean progress) {
@@ -402,6 +395,7 @@ public final class VersionService {
 
 	/** {@code VersionsController#show}. {@code statusBy}: one of {@link #STATUS_BY_CRITERIA} (else tracker). */
 	public Detail detail(long versionId, String statusBy, AccessControl access, UserAccount user) {
+		UserNames names = UserNames.of(db);
 		Version v = visible(versionId, access);
 		Today today = new Today(user);
 		VersionItem item = item(v, new HashMap<>(), access, today, true);
@@ -423,7 +417,7 @@ public final class VersionService {
 				.orElse(0) > 0;
 		List<StatusBy> by = any ? statusBy(versionId, criteria, access) : null;
 		List<IssueItem> issues = db.queryList(access.issueVisibleCondition().toSql(ISSUE_SELECT + " where")
-				.append("and issues.fixed_version_id = ? order by trackers.position, issues.id", versionId), VersionService::issueRow)
+				.append("and issues.fixed_version_id = ? order by trackers.position, issues.id", versionId), r -> issueRow(r, names))
 				.stream().map(o -> (IssueItem) o[1]).toList();
 		boolean canAdd = "open".equals(v.status()) && access.allowedTo("add_issues", pid);
 		boolean wikiEditable = item.version().wikiPageTitle() != null && !item.version().wikiPageTitle().isBlank()
@@ -485,6 +479,7 @@ public final class VersionService {
 	}
 
 	private Group group(String criteria, long id) {
+		UserNames names = UserNames.of(db);
 		return switch (criteria) {
 		case "tracker" -> db.queryOne(PreparedSql.of("select name, position from trackers where id = ?", id),
 				r -> new Group(id, r.getString(1), r.getInt(2))).orElse(new Group(id, "", 0));
@@ -495,7 +490,7 @@ public final class VersionService {
 		case "category" -> db.queryOne(PreparedSql.of("select name from issue_categories where id = ?", id),
 				r -> new Group(id, r.getString(1), r.getString(1))).orElse(new Group(id, "", ""));
 		default -> db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", id), r -> {
-			String name = principalName(r.getString(1), r.getString(2), r.getString(3), r.getString(4));
+			String name = names.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4));
 			return new Group(id, name, new String[] { r.getString(1), name });
 		}).orElse(new Group(id, "", new String[] { "User", "" }));
 		};

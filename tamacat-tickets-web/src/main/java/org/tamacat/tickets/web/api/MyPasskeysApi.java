@@ -19,6 +19,7 @@ import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
 import org.tamacat.tickets.user.PasskeyService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.web.WebSession;
 
 /**
@@ -70,7 +71,7 @@ public class MyPasskeysApi extends ApiServlet {
 				}
 				PasskeyService.CreationOptions o = p.startRegistration(user);
 				WebSession.setChallenge(req, WebSession.Ceremony.REGISTER, o.challenge());
-				ApiSupport.ok(res, PasskeyJson.creationOptions(p.relyingParty(), user, o));
+				ApiSupport.ok(res, PasskeyJson.creationOptions(p.relyingParty(), user, UserNames.of(app().db()), o));
 			}
 			case "/" -> {
 				byte[] challenge = WebSession.takeChallenge(req, WebSession.Ceremony.REGISTER);

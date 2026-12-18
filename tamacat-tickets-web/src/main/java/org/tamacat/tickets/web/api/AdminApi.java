@@ -553,12 +553,26 @@ public class AdminApi extends ApiServlet {
 		} else if (seg.length == 2) {
 			GroupAdmin.Group g = groups().find(id(seg[1]));
 			m.put("group", g);
-			m.put("users", g.builtin() ? List.of() : users().list(null, null, g.id()));
-			m.put("available", users().list(UserAdmin.STATUS_ACTIVE, null, null).stream().filter(u -> !g.userIds().contains(u.id())).toList());
+			org.tamacat.tickets.user.UserNames names = org.tamacat.tickets.user.UserNames.of(app().db());
+			m.put("users", g.builtin() ? List.of() : named(users().list(null, null, g.id()), names));
+			m.put("available", named(users().list(UserAdmin.STATUS_ACTIVE, null, null).stream().filter(u -> !g.userIds().contains(u.id())).toList(),
+					names));
 		} else {
 			throw notFound(req);
 		}
 		json(res, m);
+	}
+
+	/** The id, login and name ({@code user_format}) of users, sorted by name. */
+	private static List<Map<String, Object>> named(List<UserAdmin.User> users, org.tamacat.tickets.user.UserNames names) {
+		return users.stream().map(u -> {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("id", u.id());
+			m.put("login", nz(u.login()));
+			m.put("name", names.name(u.firstname(), u.lastname(), u.login()));
+			return m;
+		}).sorted(java.util.Comparator.comparing((Map<String, Object> m) -> ((String) m.get("name")).toLowerCase(java.util.Locale.ROOT))
+				.thenComparingLong(m -> (Long) m.get("id"))).toList();
 	}
 
 	// ---- POST ------------------------------------------------------------------------------------

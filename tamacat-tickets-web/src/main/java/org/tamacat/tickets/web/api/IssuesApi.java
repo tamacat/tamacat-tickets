@@ -39,6 +39,7 @@ import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectOverviewService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The issue list (T-104), with Redmine's URL parameters so that Redmine links keep working.
@@ -758,12 +759,14 @@ public class IssuesApi extends ApiServlet {
 		b.add("relations", relations);
 		// who may be added as a watcher: active users and groups of the project (Redmine's users_for_new_watcher)
 		if (access.allowedTo("add_issue_watchers", pid)) {
+			UserNames names = UserNames.of(app().db());
 			JsonArrayBuilder cand = Json.createArrayBuilder();
 			app().db().queryList(org.tamacat.dao.PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from members m"
 					+ " join users u on u.id = m.user_id where m.project_id = ? and u.status = 1 and u.type in ('User', 'Group')"
-					+ " and u.id not in (select w.user_id from watchers w where w.watchable_type = 'Issue' and w.watchable_id = ?)", pid, id),
-					r -> Json.createObjectBuilder().add("id", r.getLong("id")).add("name", "User".equals(r.getString("type"))
-							? ((nz(r.getString("firstname")) + " " + nz(r.getString("lastname"))).strip()) : nz(r.getString("lastname")))
+					+ " and u.id not in (select w.user_id from watchers w where w.watchable_type = 'Issue' and w.watchable_id = ?)"
+					+ " order by " + names.principalOrder("u"), pid, id),
+					r -> Json.createObjectBuilder().add("id", r.getLong("id")).add("name", names.principal(r.getString("type"),
+							r.getString("firstname"), r.getString("lastname"), r.getString("login")))
 							.add("group", !"User".equals(r.getString("type"))))
 					.forEach(cand::add);
 			b.add("watcherCandidates", cand);
@@ -888,13 +891,12 @@ public class IssuesApi extends ApiServlet {
 				: access.projectCondition("view_issues").toSql("select distinct u.id, u.type, u.firstname, u.lastname, u.login"
 						+ " from members m join users u on u.id = m.user_id join projects on projects.id = m.project_id"
 						+ " where u.status = 1 and u.type in ('User', 'Group') and");
+		UserNames names = UserNames.of(app().db());
 		JsonArrayBuilder assignees = Json.createArrayBuilder();
 		app().db().queryList(members, r -> {
 			boolean group = !"User".equals(r.getString("type"));
-			String first = r.getString("firstname") == null ? "" : r.getString("firstname");
-			String last = r.getString("lastname") == null ? "" : r.getString("lastname");
-			String name = group ? last : (first + " " + last).strip();
-			return new Object[] { r.getLong("id"), name.isEmpty() ? r.getString("login") : name, group };
+			return new Object[] { r.getLong("id"), names.principal(r.getString("type"), r.getString("firstname"),
+					r.getString("lastname"), r.getString("login")), group };
 		}).stream().sorted((a, b) -> ((String) a[1]).compareToIgnoreCase((String) b[1]))
 				.forEach(a -> assignees.add(Json.createObjectBuilder().add("id", (Long) a[0]).add("name", (String) a[1]).add("group", (Boolean) a[2])));
 		// T-205: custom field filters, groups, roles, projects (relations "in project"), grouping and totals

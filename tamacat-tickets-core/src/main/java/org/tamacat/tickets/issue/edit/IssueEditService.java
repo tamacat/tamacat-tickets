@@ -47,6 +47,7 @@ import org.tamacat.tickets.permission.Role;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.user.UserRepository;
 import org.tamacat.tickets.yaml.RubySymbol;
 import org.tamacat.tickets.yaml.RubyYaml;
@@ -561,14 +562,10 @@ public final class IssueEditService {
 		if (ids.isEmpty()) {
 			return List.of();
 		}
+		UserNames names = UserNames.of(db);
 		return db.queryList(SqlFragment.in("id", new ArrayList<>(ids)).toSql("select id, type, firstname, lastname, login from users where"),
-				x -> {
-					String name = "User".equals(x.getString("type"))
-							? ((x.getString("firstname") == null ? "" : x.getString("firstname")) + " "
-									+ (x.getString("lastname") == null ? "" : x.getString("lastname"))).strip()
-							: x.getString("lastname");
-					return new Option(String.valueOf(x.getLong("id")), name == null || name.isEmpty() ? x.getString("login") : name);
-				}).stream().sorted((a, b) -> a.name().compareToIgnoreCase(b.name())).toList();
+				x -> new Option(String.valueOf(x.getLong("id")), names.principal(x.getString("type"), x.getString("firstname"),
+						x.getString("lastname"), x.getString("login")))).stream().sorted((a, b) -> a.name().compareToIgnoreCase(b.name())).toList();
 	}
 
 	private List<Option> cfOptions(Cf cf) {

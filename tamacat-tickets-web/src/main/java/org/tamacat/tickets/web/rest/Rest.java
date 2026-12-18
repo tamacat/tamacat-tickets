@@ -37,6 +37,7 @@ import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.web.AppContext;
 
 /**
@@ -54,6 +55,7 @@ final class Rest {
 	final AccessControl access;
 	private Set<String> includes;
 	private final Map<Long, Optional<String>> names = new HashMap<>();
+	private UserNames userNames;
 
 	Rest(HttpServletRequest req, HttpServletResponse res, AppContext app, UserAccount user) {
 		this.req = req;
@@ -272,22 +274,17 @@ final class Rest {
 		return p;
 	}
 
-	/** {@code Principal#name}: a user's "Firstname Lastname" (or login), a group's name. */
+	/** {@code Principal#name}: a user's name by {@code user_format}, a group's name. */
 	String name(Long principalId) {
 		if (principalId == null) {
 			return null;
 		}
-		return names.computeIfAbsent(principalId, id -> db().queryOne(PreparedSql.of(
-				"select type, firstname, lastname, login from users where id = ?", id), r -> principalName(r.getString("type"),
-						r.getString("firstname"), r.getString("lastname"), r.getString("login")))).orElse(null);
-	}
-
-	static String principalName(String type, String firstname, String lastname, String login) {
-		if (!"User".equals(type)) {
-			return lastname == null ? "" : lastname;
+		if (userNames == null) {
+			userNames = UserNames.of(db());
 		}
-		String n = ((firstname == null ? "" : firstname) + " " + (lastname == null ? "" : lastname)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
+		return names.computeIfAbsent(principalId, id -> db().queryOne(PreparedSql.of(
+				"select type, firstname, lastname, login from users where id = ?", id), r -> userNames.principal(r.getString("type"),
+						r.getString("firstname"), r.getString("lastname"), r.getString("login")))).orElse(null);
 	}
 
 	/** {"id": .., "name": ..} of a principal, or nothing when it does not exist. */

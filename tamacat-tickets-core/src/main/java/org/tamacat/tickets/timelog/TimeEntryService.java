@@ -38,6 +38,7 @@ import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectRepository;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Spent time (T-203), as Redmine's {@code TimeEntry}, {@code TimeEntryQuery} and
@@ -104,8 +105,8 @@ public final class TimeEntryService {
 			Map.entry("spent_on", List.of("time_entries.spent_on", "time_entries.created_on")),
 			Map.entry("created_on", List.of("time_entries.created_on")),
 			Map.entry("tweek", List.of("time_entries.tyear", "time_entries.tweek")),
-			Map.entry("author", List.of("users.firstname", "users.lastname", "users.id")),
-			Map.entry("user", List.of("users.firstname", "users.lastname", "users.id")),
+			Map.entry("author", List.of("users.id")), // by user_format: see orderBy
+			Map.entry("user", List.of("users.id")),
 			Map.entry("activity", List.of("enumerations.position")),
 			Map.entry("issue", List.of("issues.id")),
 			Map.entry("issue.tracker", List.of("trackers.position")),
@@ -244,10 +245,10 @@ public final class TimeEntryService {
 	}
 
 	/** ORDER BY: the criteria (each field with the direction), then {@code time_entries.id ASC}. */
-	static String orderBy(List<IssueQuery.Sort> sort) {
+	static String orderBy(List<IssueQuery.Sort> sort, UserNames names) {
 		List<String> parts = new ArrayList<>();
 		for (IssueQuery.Sort s : sort) {
-			List<String> exprs = SORTS.get(s.column());
+			List<String> exprs = s.column().equals("author") || s.column().equals("user") ? names.orderIgnoreCase("users") : SORTS.get(s.column());
 			if (exprs == null) {
 				continue;
 			}
@@ -297,7 +298,7 @@ public final class TimeEntryService {
 				.orElse(0L);
 		double hours = db.queryOne(PreparedSql.of("select sum(time_entries.hours)" + FROM + join + " where " + where.sql(), args.toArray()),
 				r -> r.getDouble(1)).orElse(0.0);
-		String order = orderBy(sort.isEmpty() ? DEFAULT_SORT : sort);
+		String order = orderBy(sort.isEmpty() ? DEFAULT_SORT : sort, UserNames.of(db));
 		List<Long> ids = db.queryList(PreparedSql.of("select time_entries.id" + FROM + join + sortJoins(order) + " where " + where.sql()
 				+ " order by " + order + " limit " + Math.max(1, limit) + " offset " + Math.max(0, offset), args.toArray()), r -> r.getLong(1));
 		return new Result(entries(ids, access), total, Math.round(hours * 100) / 100.0, 1, limit);
@@ -310,7 +311,7 @@ public final class TimeEntryService {
 		String join = issueJoin(access);
 		List<Object> args = new ArrayList<>(access.issueVisibleCondition().args());
 		args.addAll(where.args());
-		String order = orderBy(sort.isEmpty() ? DEFAULT_SORT : sort);
+		String order = orderBy(sort.isEmpty() ? DEFAULT_SORT : sort, UserNames.of(db));
 		return db.queryList(PreparedSql.of("select time_entries.id" + FROM + join + sortJoins(order) + " where " + where.sql()
 				+ " order by " + order, args.toArray()), r -> r.getLong(1));
 	}
@@ -325,14 +326,15 @@ public final class TimeEntryService {
 		}
 		Set<Long> visibleIssues = new LinkedHashSet<>();
 		Map<Long, Entry> byId = new LinkedHashMap<>();
+		UserNames names = UserNames.of(db);
 		List<Entry> rows = db.queryList(SqlFragment.in("t.id", ids).toSql("select " + ENTRY_COLUMNS + " from time_entries t join projects p"
 				+ " on p.id = t.project_id join users u on u.id = t.user_id left join users a on a.id = t.author_id left join enumerations e"
 				+ " on e.id = t.activity_id left join issues i on i.id = t.issue_id left join trackers tr on tr.id = i.tracker_id"
 				+ " left join issue_statuses s on s.id = i.status_id where"), r -> new Entry(r.getLong("id"), r.getLong("project_id"),
 						r.getString("pname"), r.getString("identifier"), r.getNullableLong("issue_id"), r.getString("subject"),
 						r.getString("tracker"), r.getNullableLong("status_id"), r.getString("status"), r.getLong("user_id"),
-						name(r.getString("firstname"), r.getString("lastname"), r.getString("login")), r.getNullableLong("author_id"),
-						name(r.getString("afirst"), r.getString("alast"), r.getString("alogin")), r.getLong("activity_id"), r.getString("activity"),
+						names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")), r.getNullableLong("author_id"),
+						names.name(r.getString("afirst"), r.getString("alast"), r.getString("alogin")), r.getLong("activity_id"), r.getString("activity"),
 						r.getDouble("hours"), r.getString("comments"), r.getLocalDate("spent_on"), r.getInt("tyear"), r.getInt("tweek"),
 						r.getInstant("created_on"), r.getInstant("updated_on")));
 		List<Long> issueIds = rows.stream().map(Entry::issueId).filter(Objects::nonNull).distinct().toList();
@@ -351,11 +353,6 @@ public final class TimeEntryService {
 		List<Entry> out = new ArrayList<>();
 		ids.forEach(id -> Optional.ofNullable(byId.get(id)).ifPresent(out::add));
 		return out;
-	}
-
-	private static String name(String first, String last, String login) {
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
 	}
 
 	/** An entry the user may see (404 when missing, 403 when not visible, as Redmine's find_time_entry). */
@@ -435,16 +432,18 @@ public final class TimeEntryService {
 
 	/** assignable_users: active members whose roles may log time, and the user. */
 	public List<Option> assignableUsers(long projectId, UserAccount current) {
+		UserNames names = UserNames.of(db);
 		List<Option> users = new ArrayList<>(db.queryList(PreparedSql.of("select distinct u.id, u.firstname, u.lastname, u.login from members m"
 				+ " join users u on u.id = m.user_id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
-				+ " where m.project_id = ? and u.status = 1 and u.type = 'User' and r.permissions like ? order by u.firstname, u.lastname, u.id",
-				projectId, "%:log_time%"), r -> new Option(r.getLong(1), name(r.getString(2), r.getString(3), r.getString(4)))));
+				+ " where m.project_id = ? and u.status = 1 and u.type = 'User' and r.permissions like ? order by "
+				+ String.join(", ", names.order("u")),
+				projectId, "%:log_time%"), r -> new Option(r.getLong(1), names.name(r.getString(2), r.getString(3), r.getString(4)))));
 		// the LIKE also matches log_time_for_other_users: keep the roles that really have log_time
 		users.removeIf(o -> db.queryList(PreparedSql.of("select r.permissions from members m join member_roles mr on mr.member_id = m.id"
 				+ " join roles r on r.id = mr.role_id where m.project_id = ? and m.user_id = ?", projectId, o.id()), r -> r.getString(1))
 				.stream().noneMatch(p -> p != null && p.matches("(?ms).*^- :log_time$.*")));
 		if (current != null && users.stream().noneMatch(o -> o.id() == current.id())) {
-			users.add(new Option(current.id(), current.displayName()));
+			users.add(new Option(current.id(), current.displayName(names)));
 		}
 		return users;
 	}
@@ -478,7 +477,7 @@ public final class TimeEntryService {
 		AccessControl access = AccessControl.forUser(db, user);
 		boolean others = projectId != null && access.allowedTo("log_time_for_other_users", projectId);
 		return new Form(activities(projectId), defaultActivityId(user, projectId),
-				projectId == null ? List.of(new Option(user.id(), user.displayName())) : assignableUsers(projectId, user), others, customFields());
+				projectId == null ? List.of(new Option(user.id(), user.displayName(UserNames.of(db)))) : assignableUsers(projectId, user), others, customFields());
 	}
 
 	// =========================================================================================

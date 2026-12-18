@@ -31,6 +31,7 @@ import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectRepository;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.timelog.TimeEntryService;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The CSV exports of Redmine 7.0.3 (T-210, DESIGN.md 5.17): the issue list
@@ -166,17 +167,6 @@ public final class CsvExport {
 		return h == null ? "" : String.format(Locale.ROOT, "%.2f", h);
 	}
 
-	private static String userName(String type, String first, String last, String login) {
-		if (type == null) {
-			return "";
-		}
-		if (!"User".equals(type) && !"AnonymousUser".equals(type)) {
-			return last == null ? "" : last;
-		}
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
-	}
-
 	private static String nz(String s) {
 		return s == null ? "" : s;
 	}
@@ -184,6 +174,7 @@ public final class CsvExport {
 	/** The values of the issues for the columns. */
 	private final class IssueValues {
 		final Map<Long, Map<String, Object>> rows = new HashMap<>();
+		final UserNames userNames = UserNames.of(db);
 		final CsvLocale l;
 		final AccessControl access;
 		final QueryContext ctx;
@@ -227,7 +218,7 @@ public final class CsvExport {
 			if (cols.contains("watcher_users")) {
 				db.queryList(SqlFragment.in("w.watchable_id", ids).toSql("select w.watchable_id, u.type, u.firstname, u.lastname, u.login"
 						+ " from watchers w join users u on u.id = w.user_id where w.watchable_type = 'Issue' and").append("order by w.id"),
-						r -> new Object[] { r.getLong(1), userName(r.getString(2), r.getString(3), r.getString(4), r.getString(5)) })
+						r -> new Object[] { r.getLong(1), userNames.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)) })
 						.forEach(o -> watchers.computeIfAbsent((Long) o[0], k -> new ArrayList<>()).add((String) o[1]));
 			}
 			if (cols.contains("spent_hours")) {
@@ -251,7 +242,7 @@ public final class CsvExport {
 							+ " u.lastname, u.login from journals j left join users u on u.id = j.user_id where j.id in (select max(journals.id)"
 							+ " from journals join issues on issues.id = journals.journalized_id join projects on projects.id = issues.project_id"
 							+ " where journals.journalized_type = 'Issue' and").append("group by journals.journalized_id)"), r -> new Object[] {
-									r.getLong(1), userName(r.getString(2), r.getString(3), r.getString(4), r.getString(5)) })
+									r.getLong(1), userNames.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)) })
 							.forEach(o -> lastUpdatedBy.put((Long) o[0], (String) o[1]));
 				}
 				if (cols.contains("last_notes")) {
@@ -305,9 +296,9 @@ public final class CsvExport {
 			m.put("category", r.getString("category_name"));
 			m.put("fixed_version", r.getString("version_name"));
 			m.put("author", r.getString("a_type") == null ? null
-					: userName(r.getString("a_type"), r.getString("a_first"), r.getString("a_last"), r.getString("a_login")));
+					: userNames.principal(r.getString("a_type"), r.getString("a_first"), r.getString("a_last"), r.getString("a_login")));
 			m.put("assigned_to", r.getString("u_type") == null ? null
-					: userName(r.getString("u_type"), r.getString("u_first"), r.getString("u_last"), r.getString("u_login")));
+					: userNames.principal(r.getString("u_type"), r.getString("u_first"), r.getString("u_last"), r.getString("u_login")));
 			m.put("parent.subject", r.getString("parent_subject"));
 			return m;
 		}
@@ -440,7 +431,7 @@ public final class CsvExport {
 					}
 				}
 				case "user" -> db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", v.matches("\\d{1,18}")
-						? Long.parseLong(v) : -1L), r -> userName(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(v);
+						? Long.parseLong(v) : -1L), r -> userNames.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(v);
 				case "version" -> db.queryOne(PreparedSql.of("select name from versions where id = ?", v.matches("\\d{1,18}") ? Long.parseLong(v)
 						: -1L), r -> r.getString(1)).orElse(v);
 				default -> v;
@@ -498,6 +489,7 @@ public final class CsvExport {
 		if (ids.isEmpty()) {
 			return w.toBytes();
 		}
+		UserNames userNames = UserNames.of(db);
 		Map<Long, Map<String, Object>> rows = new LinkedHashMap<>();
 		db.queryList(SqlFragment.in("te.id", ids).toSql("select te.id, te.project_id, te.issue_id, te.spent_on, te.created_on, te.tweek, te.hours,"
 				+ " te.comments, p.name project_name, a.type a_type, a.firstname a_first, a.lastname a_last, a.login a_login,"
@@ -515,9 +507,9 @@ public final class CsvExport {
 					m.put("comments", r.getString("comments"));
 					m.put("project", r.getString("project_name"));
 					m.put("author", r.getString("a_type") == null ? null
-							: userName(r.getString("a_type"), r.getString("a_first"), r.getString("a_last"), r.getString("a_login")));
+							: userNames.principal(r.getString("a_type"), r.getString("a_first"), r.getString("a_last"), r.getString("a_login")));
 					m.put("user", r.getString("u_type") == null ? null
-							: userName(r.getString("u_type"), r.getString("u_first"), r.getString("u_last"), r.getString("u_login")));
+							: userNames.principal(r.getString("u_type"), r.getString("u_first"), r.getString("u_last"), r.getString("u_login")));
 					m.put("activity", r.getString("activity_name"));
 					return m;
 				}).forEach(m -> rows.put((Long) m.get("id"), m));

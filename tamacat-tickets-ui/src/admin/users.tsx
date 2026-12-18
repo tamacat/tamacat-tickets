@@ -42,6 +42,13 @@ interface User {
   authSourceId?: number | null;
 }
 
+/** A user on the group page; the name follows user_format. */
+interface GroupUser {
+  id: number;
+  login: string;
+  name: string;
+}
+
 interface Group {
   id: number;
   name: string;
@@ -410,7 +417,7 @@ export function GroupsPage() {
 
 /** New / edit group with its users. */
 export function GroupFormPage({ id }: { id: number | null }) {
-  const [d, setD] = useState<{ group: Group; users: User[]; available: User[] } | null>(null);
+  const [d, setD] = useState<{ group: Group; users: GroupUser[]; available: GroupUser[] } | null>(null);
   const [name, setName] = useState('');
   const [twofa, setTwofa] = useState(false);
   const [adding, setAdding] = useState<string[]>([]);
@@ -438,10 +445,10 @@ export function GroupFormPage({ id }: { id: number | null }) {
   const addUsers = () =>
     withSudo((pw) => api.post(`/api/admin/groups/${id}/users`, { password: pw ?? null, user_ids: adding }).then(() => { setAdding([]); load(); }))
       .catch(fail);
-  const removeUser = (u: User) =>
+  const removeUser = (u: GroupUser) =>
     withSudo((pw) => api.del(`/api/admin/groups/${id}/users/${u.id}`, { password: pw ?? null }).then(load)).catch(fail);
   const title = id == null ? t('admin.groupNew') : d?.group.name ?? '';
-  const available = (d?.available ?? []).map((u) => opt(u.id, `${u.firstname} ${u.lastname} (${u.login})`));
+  const available = (d?.available ?? []).map((u) => opt(u.id, `${u.name} (${u.login})`));
   return (
     <AdminShell crumbs={[groupsCrumb, { text: title, href: '#' }]} flash={flash} contentType="form">
       <ContentLayout header={<Header variant="h1">{title}</Header>}>
@@ -470,7 +477,7 @@ export function GroupFormPage({ id }: { id: number | null }) {
               empty={<Box color="text-status-inactive">{t('admin.none')}</Box>}
               columnDefinitions={[
                 { id: 'login', header: label('login'), cell: (u) => <Link href={url(`/users/${u.id}/edit`)}>{u.login}</Link> },
-                { id: 'name', header: label('name'), cell: (u) => `${u.firstname} ${u.lastname}` },
+                { id: 'name', header: label('name'), cell: (u) => u.name },
                 { id: 'actions', header: '', cell: (u) => <Button variant="inline-link" disabled={boot.readOnly} onClick={() => removeUser(u)}>{t('common.delete')}</Button> },
               ]}
               footer={

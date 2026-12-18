@@ -22,6 +22,7 @@ import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectRepository;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Reading a project's wiki (T-201), as Redmine's {@code Wiki}, {@code WikiPage}, {@code WikiContent}
@@ -226,18 +227,17 @@ public final class WikiService {
 
 	private static final String USER_COLUMNS = "u.firstname, u.lastname, u.login";
 
-	private static String userName(Row r) throws java.sql.SQLException {
+	private static String userName(Row r, UserNames names) throws java.sql.SQLException {
 		String login = r.getString("login");
 		if (login == null && r.getString("lastname") == null) {
 			return null;
 		}
-		String n = ((r.getString("firstname") == null ? "" : r.getString("firstname")) + " "
-				+ (r.getString("lastname") == null ? "" : r.getString("lastname"))).strip();
-		return n.isEmpty() ? login : n;
+		return names.name(r.getString("firstname"), r.getString("lastname"), login);
 	}
 
 	/** WikiPage#content_for_version: the latest ({@code wiki_contents}) or one of {@code wiki_content_versions}. */
 	public Optional<Version> version(Page page, Integer version) {
+		UserNames names = UserNames.of(db);
 		if (page.contentId() == null) {
 			return Optional.empty();
 		}
@@ -245,13 +245,13 @@ public final class WikiService {
 			return db.queryOne(PreparedSql.of("select c.version, c.text, c.author_id, c.comments, c.updated_on, " + USER_COLUMNS
 					+ " from wiki_contents c left join users u on u.id = c.author_id where c.id = ?", page.contentId()),
 					r -> new Version(r.getInt("version"), r.getString("text") == null ? "" : r.getString("text"),
-							r.getNullableLong("author_id"), userName(r), r.getString("comments"), r.getInstant("updated_on")));
+							r.getNullableLong("author_id"), userName(r, names), r.getString("comments"), r.getInstant("updated_on")));
 		}
 		return db.queryOne(PreparedSql.of("select v.version, v.data, v.compression, v.author_id, v.comments, v.updated_on, " + USER_COLUMNS
 				+ " from wiki_content_versions v left join users u on u.id = v.author_id where v.wiki_content_id = ? and v.version = ?"
 				+ " order by v.id limit 1", page.contentId(), version),
 				r -> new Version(r.getInt("version"), read(r.getBytes("data"), r.getString("compression")), r.getNullableLong("author_id"),
-						userName(r), r.getString("comments"), r.getInstant("updated_on")));
+						userName(r, names), r.getString("comments"), r.getInstant("updated_on")));
 	}
 
 	/** The version just before / after one ({@code previous} / {@code next}). */
@@ -271,13 +271,14 @@ public final class WikiService {
 
 	/** WikiController#history: the versions, the latest first, without the texts. */
 	public List<HistoryEntry> history(Page page, int offset, int limit) {
+		UserNames names = UserNames.of(db);
 		if (page.contentId() == null) {
 			return List.of();
 		}
 		return db.queryList(PreparedSql.of("select v.version, v.author_id, v.comments, v.updated_on, " + USER_COLUMNS
 				+ " from wiki_content_versions v left join users u on u.id = v.author_id where v.wiki_content_id = ?"
 				+ " order by v.version desc limit ? offset ?", page.contentId(), limit, offset),
-				r -> new HistoryEntry(r.getInt("version"), r.getNullableLong("author_id"), userName(r), r.getString("comments"),
+				r -> new HistoryEntry(r.getInt("version"), r.getNullableLong("author_id"), userName(r, names), r.getString("comments"),
 						r.getInstant("updated_on")));
 	}
 

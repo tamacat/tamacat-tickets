@@ -348,6 +348,21 @@ class RestApiTest {
 	}
 
 	@Test
+	void namesFollowUserFormat() throws Exception {
+		app.db().update(PreparedSql.of("update users set firstname = '太郎', lastname = '山田' where id = 1"));
+		Response res = send("POST", "/issues.json", ADMIN_KEY, "{\"issue\": {\"project_id\": \"p\", \"subject\": \"First\"}}");
+		assertEquals(201, res.status(), res.body());
+		long id = json(res).getJsonObject("issue").getJsonNumber("id").longValue();
+		for (String[] c : new String[][] { { "firstname_lastname", "太郎 山田" }, { "lastname_firstname", "山田 太郎" }, { "username", "admin" } }) {
+			app.db().update(PreparedSql.of("delete from settings where name = 'user_format'"));
+			app.db().update(PreparedSql.of("insert into settings (name, `value`) values ('user_format', ?)", c[0]));
+			assertEquals(c[1], json(get("/issues/" + id + ".json", ADMIN_KEY)).getJsonObject("issue").getJsonObject("author").getString("name"));
+			assertEquals(c[1], json(get("/issues.json", ADMIN_KEY)).getJsonArray("issues").getJsonObject(0).getJsonObject("author")
+					.getString("name"));
+		}
+	}
+
+	@Test
 	void validationMessagesAreInTheUsersLanguage() throws Exception {
 		// taro (ja) is a member with the default "Manager" role
 		try (PooledDatabase p = DatabaseFactory.create(config, "db", "member")) {
