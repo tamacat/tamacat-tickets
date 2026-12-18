@@ -21,6 +21,7 @@ import org.jsoup.nodes.TextNode;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.permission.SqlFragment;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Redmine's links in texts ({@code parse_wiki_links} and {@code parse_redmine_links}), applied to
@@ -244,10 +245,7 @@ final class RedmineLinks {
 			return null;
 		}
 		String[] x = u.get();
-		String name = ((x[1] == null ? "" : x[1]) + " " + (x[2] == null ? "" : x[2])).strip();
-		if (name.isEmpty()) {
-			name = x[3];
-		}
+		String name = UserNames.of(db).name(x[1], x[2], x[3]);
 		if (mention) {
 			name = "@" + name;
 		}

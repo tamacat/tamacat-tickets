@@ -34,6 +34,7 @@ import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.AccountService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.yaml.RubySymbol;
 
 /**
@@ -191,7 +192,8 @@ public final class ActivityService {
 		SqlFragment projectStatement = project == null ? null
 				: withSubprojects ? SqlFragment.of("projects.lft >= ? AND projects.rgt <= ?", project.lft(), project.rgt())
 						: SqlFragment.of("projects.id = ?", project.id());
-		Range range = new Range(from == null ? null : from.atStartOfDay(), to == null ? null : to.atStartOfDay(), authorId, projectStatement);
+		Range range = new Range(from == null ? null : from.atStartOfDay(), to == null ? null : to.atStartOfDay(), authorId, projectStatement,
+				UserNames.of(db));
 		for (String type : scope) {
 			switch (type) {
 				case "issues" -> {
@@ -216,7 +218,7 @@ public final class ActivityService {
 	}
 
 	/** The date range, the author and the project statement of a provider's query. */
-	private record Range(LocalDateTime from, LocalDateTime to, Long authorId, SqlFragment projectStatement) {
+	private record Range(LocalDateTime from, LocalDateTime to, Long authorId, SqlFragment projectStatement, UserNames names) {
 
 		/** {@code timestamp >= from AND timestamp <= to AND author_key = ?}, the project statement and the visibility. */
 		SqlFragment where(String timestamp, String authorKey, SqlFragment visibility) {
@@ -254,7 +256,7 @@ public final class ActivityService {
 					data.put("status", nz(r.getString("status_name")));
 					data.put("subject", nz(r.getString("subject")));
 					return new Event("issue", r.getLong("id"), r.getInstant("created_on"), r.getBoolean("is_closed") ? "issue-closed" : "issue",
-							r.getNullableLong("author_id"), userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"),
+							r.getNullableLong("author_id"), userName(r, range.names()), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"),
 							"issue:" + r.getLong("id"), data, description(r.getString("description")));
 				});
 	}
@@ -275,7 +277,7 @@ public final class ActivityService {
 					data.put("tracker", nz(r.getString("tracker_name")));
 					data.put("subject", nz(r.getString("subject")));
 					data.put("journalId", r.getLong("id"));
-					return new Event("journal", r.getLong("id"), r.getInstant("created_on"), "issue-note", r.getNullableLong("user_id"), userName(r),
+					return new Event("journal", r.getLong("id"), r.getInstant("created_on"), "issue-note", r.getNullableLong("user_id"), userName(r, range.names()),
 							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "issue:" + r.getLong("issue_id"), data,
 							description(r.getString("notes")));
 				});
@@ -286,7 +288,7 @@ public final class ActivityService {
 		Map<Long, Object[]> status = new HashMap<>();
 		for (List<Long> ids : chunks(events.stream().map(Event::id).toList())) {
 			db.queryList(SqlFragment.in("d.journal_id", ids).toSql("select d.journal_id, s.name, s.is_closed from journal_details d"
-					+ " join issue_statuses s on s.id = d.value where d.property = 'attr' and d.prop_key = 'status_id' and").append(
+					+ " join issue_statuses s on s.id = d.`value` where d.property = 'attr' and d.prop_key = 'status_id' and").append(
 							"order by d.id"), r -> new Object[] { r.getLong(1), r.getString(2), r.getBoolean(3) })
 					.forEach(row -> status.putIfAbsent((Long) row[0], row));
 		}
@@ -325,7 +327,7 @@ public final class ActivityService {
 				r -> {
 					Map<String, Object> data = new LinkedHashMap<>();
 					data.put("title", nz(r.getString("title")));
-					return new Event("news", r.getLong("id"), r.getInstant("created_on"), "news", r.getNullableLong("author_id"), userName(r),
+					return new Event("news", r.getLong("id"), r.getInstant("created_on"), "news", r.getNullableLong("author_id"), userName(r, range.names()),
 							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "news:" + r.getLong("id"), data,
 							description(r.getString("description")));
 				});
@@ -343,7 +345,7 @@ public final class ActivityService {
 						+ " join repositories rp on rp.id = changesets.repository_id join projects on projects.id = rp.project_id"
 						+ " left join users u on u.id = changesets.user_id where"),
 				r -> {
-					String user = userName(r);
+					String user = userName(r, range.names());
 					var c = new org.tamacat.tickets.repository.RepositoryService.Changeset(r.getLong("id"), r.getLong("repository_id"),
 							r.getString("revision"), r.getString("scmid"), r.getString("committer"), r.getInstant("committed_on"),
 							r.getString("comments"), r.getNullableLong("user_id"), user);
@@ -378,7 +380,7 @@ public final class ActivityService {
 					data.put("boardId", r.getLong("board_id"));
 					data.put("topicId", parent == null ? r.getLong("id") : parent);
 					return new Event("messages", r.getLong("id"), r.getInstant("created_on"), parent == null ? "message" : "reply",
-							r.getNullableLong("author_id"), userName(r), r.getLong("project_id"), r.getString("identifier"),
+							r.getNullableLong("author_id"), userName(r, range.names()), r.getLong("project_id"), r.getString("identifier"),
 							r.getString("project_name"), "message:" + (parent == null ? r.getLong("id") : parent), data,
 							description(r.getString("content")));
 				});
@@ -401,7 +403,7 @@ public final class ActivityService {
 						Map<String, Object> data = new LinkedHashMap<>();
 						data.put("title", nz(r.getString("title")));
 						return new Event("document", r.getLong("id"), r.getInstant("created_on"), "document", r.getNullableLong("author_id"),
-								userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "document:" + r.getLong("id"),
+								userName(r, range.names()), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "document:" + r.getLong("id"),
 								data, description(r.getString("description")));
 					}));
 		}
@@ -415,7 +417,7 @@ public final class ActivityService {
 					data.put("filename", nz(r.getString("filename")));
 					data.put("version", null);
 					return new Event("attachment", r.getLong("id"), r.getInstant("created_on"), "attachment", r.getNullableLong("author_id"),
-							userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "attachment:" + r.getLong("id"),
+							userName(r, range.names()), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "attachment:" + r.getLong("id"),
 							data, description(r.getString("description")));
 				}));
 		return out;
@@ -435,7 +437,7 @@ public final class ActivityService {
 					data.put("filename", nz(r.getString("filename")));
 					data.put("version", r.getString("version_name"));
 					return new Event("attachment", r.getLong("id"), r.getInstant("created_on"), "attachment", r.getNullableLong("author_id"),
-							userName(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "attachment:" + r.getLong("id"),
+							userName(r, range.names()), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "attachment:" + r.getLong("id"),
 							data, description(r.getString("description")));
 				});
 	}
@@ -451,7 +453,7 @@ public final class ActivityService {
 					Map<String, Object> data = new LinkedHashMap<>();
 					data.put("title", nz(r.getString("title")));
 					data.put("version", r.getInt("version"));
-					return new Event("wiki_edit", r.getLong("id"), r.getInstant("updated_on"), "wiki-page", r.getNullableLong("author_id"), userName(r),
+					return new Event("wiki_edit", r.getLong("id"), r.getInstant("updated_on"), "wiki-page", r.getNullableLong("author_id"), userName(r, range.names()),
 							r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), "wiki:" + r.getLong("page_id"), data,
 							description(r.getString("comments")));
 				});
@@ -463,7 +465,7 @@ public final class ActivityService {
 						+ " time_entries.issue_id, projects.id project_id, projects.identifier, projects.name project_name," + USER_COLUMNS
 						+ " from time_entries inner join projects on projects.id = time_entries.project_id left join users u on u.id = time_entries.user_id where"),
 				r -> new Object[] { r.getLong("id"), r.getInstant("created_on"), r.getDouble("hours"), r.getString("comments"),
-						r.getNullableLong("user_id"), userName(r), r.getNullableLong("issue_id"), r.getLong("project_id"), r.getString("identifier"),
+						r.getNullableLong("user_id"), userName(r, range.names()), r.getNullableLong("issue_id"), r.getLong("project_id"), r.getString("identifier"),
 						r.getString("project_name") });
 		// the title names the issue when the user may see it (o.issue.visible?), else the project
 		Map<Long, Map<String, Object>> issues = new HashMap<>();
@@ -537,12 +539,13 @@ public final class ActivityService {
 
 	/** {@code User.visible.active.find(id)}. */
 	java.util.Optional<Author> visibleActiveUser(String idParam, UserAccount user, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		if (!idParam.strip().matches("\\d{1,18}")) {
 			return java.util.Optional.empty();
 		}
 		long id = Long.parseLong(idParam.strip());
 		java.util.Optional<Author> found = db.queryOne(PreparedSql.of("select id, firstname u_first, lastname u_last, login u_login, type u_type"
-				+ " from users where id = ? and type = 'User' and status = 1", id), r -> new Author(r.getLong("id"), userName(r)));
+				+ " from users where id = ? and type = 'User' and status = 1", id), r -> new Author(r.getLong("id"), userName(r, names)));
 		if (found.isEmpty() || access.admin() || (user != null && user.id() == id)) {
 			return found;
 		}
@@ -569,6 +572,7 @@ public final class ActivityService {
 	 * users who are members of the project (and its visible subprojects), or of any project.
 	 */
 	public List<Author> authors(Project project, UserAccount user, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		SqlFragment projects = access.projectCondition("view_project");
 		if (project != null) {
 			// the project itself, and its visible subprojects
@@ -577,7 +581,7 @@ public final class ActivityService {
 		}
 		List<Author> authors = new ArrayList<>(db.queryList(projects.toSql("select distinct u.id, u.firstname u_first, u.lastname u_last,"
 				+ " u.login u_login, u.type u_type from members m join users u on u.id = m.user_id join projects on projects.id = m.project_id"
-				+ " where u.type = 'User' and u.status = 1 and"), r -> new Author(r.getLong("id"), userName(r))));
+				+ " where u.type = 'User' and u.status = 1 and"), r -> new Author(r.getLong("id"), userName(r, names))));
 		authors.removeIf(a -> visibleActiveUser(String.valueOf(a.id()), user, access).isEmpty());
 		authors.sort(Comparator.comparing((Author a) -> a.name().toLowerCase(Locale.ROOT)).thenComparingLong(Author::id));
 		return authors;
@@ -585,18 +589,9 @@ public final class ActivityService {
 
 	// ---- helpers ------------------------------------------------------------------------------
 
-	private static String userName(org.tamacat.sql.Row r) throws java.sql.SQLException {
+	private static String userName(org.tamacat.sql.Row r, UserNames names) throws java.sql.SQLException {
 		String type = r.getString("u_type");
-		if (type == null) {
-			return null;
-		}
-		String first = nz(r.getString("u_first"));
-		String last = nz(r.getString("u_last"));
-		if (!"User".equals(type)) {
-			return last;
-		}
-		String n = (first + " " + last).strip();
-		return n.isEmpty() ? nz(r.getString("u_login")) : n;
+		return type == null ? null : names.principal(type, r.getString("u_first"), r.getString("u_last"), r.getString("u_login"));
 	}
 
 	/**

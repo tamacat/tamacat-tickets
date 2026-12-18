@@ -17,6 +17,7 @@ import org.tamacat.sql.Database;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The repositories' changesets as Redmine 7.0.3 keeps them in the DB (T-607): the revisions of a
@@ -162,10 +163,11 @@ public final class RepositoryService {
 
 	/** {@code repository.changesets} by {@code committed_on DESC, id DESC}, one page. */
 	public Page revisions(Repo repo, int page, int perPage) {
+		UserNames names = UserNames.of(db);
 		long count = db.queryOne(PreparedSql.of("select count(*) from changesets where repository_id = ?", repo.id()), r -> r.getLong(1)).orElse(0L);
 		int p = Math.max(page, 1);
 		List<Changeset> list = db.queryList(PreparedSql.of("select " + CS_COLUMNS + CS_FROM + " where c.repository_id = ?" + ORDER
-				+ " limit ? offset ?", repo.id(), perPage, (long) (p - 1) * perPage), RepositoryService::changeset);
+				+ " limit ? offset ?", repo.id(), perPage, (long) (p - 1) * perPage), r -> changeset(r, names));
 		return new Page(list, count, p, perPage);
 	}
 
@@ -194,8 +196,9 @@ public final class RepositoryService {
 	}
 
 	private Changeset first(SqlFragment cond, Repo repo) {
+		UserNames names = UserNames.of(db);
 		return db.queryOne(SqlFragment.join("AND", List.of(SqlFragment.of("c.repository_id = ?", repo.id()), cond))
-				.toSql("select " + CS_COLUMNS + CS_FROM + " where").append(ORDER.strip() + " limit 1"), RepositoryService::changeset).orElse(null);
+				.toSql("select " + CS_COLUMNS + CS_FROM + " where").append(ORDER.strip() + " limit 1"), r -> changeset(r, names)).orElse(null);
 	}
 
 	/**
@@ -204,20 +207,21 @@ public final class RepositoryService {
 	 * @throws NotFoundException no such revision ({@code error_scm_not_found})
 	 */
 	public Detail revision(Repo repo, String name, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		Changeset c = byName(repo, name);
 		if (c == null) {
 			throw new NotFoundException("revision " + name);
 		}
 		Changeset previous = db.queryOne(PreparedSql.of("select " + CS_COLUMNS + CS_FROM + " where c.repository_id = ? and (c.committed_on < ?"
 				+ " or (c.committed_on = ? and c.id < ?))" + ORDER + " limit 1", repo.id(), c.committedOn(), c.committedOn(), c.id()),
-				RepositoryService::changeset).orElse(null);
+				r -> changeset(r, names)).orElse(null);
 		Changeset next = db.queryOne(PreparedSql.of("select " + CS_COLUMNS + CS_FROM + " where c.repository_id = ? and (c.committed_on > ?"
 				+ " or (c.committed_on = ? and c.id > ?)) order by c.committed_on ASC, c.id ASC limit 1", repo.id(), c.committedOn(),
-				c.committedOn(), c.id()), RepositoryService::changeset).orElse(null);
+				c.committedOn(), c.id()), r -> changeset(r, names)).orElse(null);
 		List<Changeset> parents = db.queryList(PreparedSql.of("select " + CS_COLUMNS + CS_FROM
-				+ " join changeset_parents cp on cp.parent_id = c.id where cp.changeset_id = ?", c.id()), RepositoryService::changeset);
+				+ " join changeset_parents cp on cp.parent_id = c.id where cp.changeset_id = ?", c.id()), r -> changeset(r, names));
 		List<Changeset> children = db.queryList(PreparedSql.of("select " + CS_COLUMNS + CS_FROM
-				+ " join changeset_parents cp on cp.changeset_id = c.id where cp.parent_id = ?", c.id()), RepositoryService::changeset);
+				+ " join changeset_parents cp on cp.changeset_id = c.id where cp.parent_id = ?", c.id()), r -> changeset(r, names));
 		List<IssueRef> issues = db.queryList(access.issueVisibleCondition().toSql("select issues.id, t.name, issues.subject, s.is_closed,"
 				+ " projects.id, projects.name from issues join changesets_issues ci on ci.issue_id = issues.id join projects on projects.id ="
 				+ " issues.project_id join trackers t on t.id = issues.tracker_id join issue_statuses s on s.id = issues.status_id where")
@@ -265,6 +269,7 @@ public final class RepositoryService {
 	 * repository's project.
 	 */
 	public List<IssueChangeset> issueChangesets(long issueId, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		Map<Long, Repo> repos = new HashMap<>();
 		record Row(Changeset c, long projectId, String identifier, String name) {
 		}
@@ -272,7 +277,7 @@ public final class RepositoryService {
 				+ ", projects.id project_id, projects.identifier, projects.name project_name" + CS_FROM
 				+ " join changesets_issues ci on ci.changeset_id = c.id join repositories rp on rp.id = c.repository_id"
 				+ " join projects on projects.id = rp.project_id where").append("and ci.issue_id = ? order by c.committed_on, c.id", issueId),
-				r -> new Row(changeset(r), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name")));
+				r -> new Row(changeset(r, names), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name")));
 		List<IssueChangeset> out = new ArrayList<>();
 		for (Row r : rows) {
 			Repo repo = repos.computeIfAbsent(r.c().repositoryId(), id -> db.queryOne(PreparedSql.of("select id, project_id, identifier, is_default,"
@@ -324,13 +329,9 @@ public final class RepositoryService {
 		return new Repo(r.getLong(1), r.getLong(2), r.getString(3), r.getBoolean(4), r.getString(5));
 	}
 
-	static Changeset changeset(org.tamacat.sql.Row r) throws java.sql.SQLException {
-		String type = r.getString("u_type");
-		String name = null;
-		if (type != null) {
-			String n = (nz(r.getString("u_first")) + " " + nz(r.getString("u_last"))).strip();
-			name = n.isEmpty() ? nz(r.getString("u_login")) : n;
-		}
+	static Changeset changeset(org.tamacat.sql.Row r, UserNames names) throws java.sql.SQLException {
+		String name = r.getString("u_type") == null ? null
+				: names.name(r.getString("u_first"), r.getString("u_last"), r.getString("u_login"));
 		return new Changeset(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getString(5), r.getInstant("committed_on"),
 				r.getString(7), r.getNullableLong("user_id"), name);
 	}

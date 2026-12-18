@@ -19,6 +19,7 @@ import org.tamacat.tickets.security.webauthn.WebAuthn;
 import org.tamacat.tickets.security.webauthn.WebAuthnException;
 import org.tamacat.tickets.user.PasskeyService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * WebAuthn options and credentials as JSON, in the shape of the WebAuthn Level 3 JSON types
@@ -34,7 +35,8 @@ final class PasskeyJson {
 	}
 
 	/** Discoverable credential with user verification: usable for sign-in without a password. */
-	static JsonObject creationOptions(WebAuthn.RelyingParty rp, UserAccount user, PasskeyService.CreationOptions o) {
+	static JsonObject creationOptions(WebAuthn.RelyingParty rp, UserAccount user, UserNames names,
+			PasskeyService.CreationOptions o) {
 		JsonArrayBuilder params = Json.createArrayBuilder();
 		for (int alg : new int[] { CoseKey.ES256, CoseKey.EDDSA, CoseKey.RS256 }) {
 			params.add(Json.createObjectBuilder().add("type", "public-key").add("alg", alg));
@@ -42,7 +44,7 @@ final class PasskeyJson {
 		return Json.createObjectBuilder()
 				.add("rp", Json.createObjectBuilder().add("id", rp.id()).add("name", rp.name()))
 				.add("user", Json.createObjectBuilder().add("id", WebAuthn.base64Url(o.userHandle())).add("name", user.login())
-						.add("displayName", user.displayName()))
+						.add("displayName", user.displayName(names)))
 				.add("challenge", WebAuthn.base64Url(o.challenge()))
 				.add("pubKeyCredParams", params)
 				.add("timeout", TIMEOUT_MS)

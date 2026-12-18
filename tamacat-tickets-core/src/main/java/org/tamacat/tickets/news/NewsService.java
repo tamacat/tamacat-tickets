@@ -21,11 +21,11 @@ import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.mail.MailEvents;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Redmine 7.0.3's news (T-601): {@code News}, {@code Comment}, {@code NewsController} and
@@ -86,11 +86,11 @@ public final class NewsService {
 			+ " u.login";
 	private static final String FROM = " from news join projects on projects.id = news.project_id left join users u on u.id = news.author_id";
 
-	private static News news(Row r) throws java.sql.SQLException {
+	private static News news(Row r, UserNames names) throws java.sql.SQLException {
 		Long authorId = r.getNullableLong("author_id");
 		return new News(r.getLong("id"), r.getLong("project_id"), r.getString("identifier"), r.getString("project_name"), r.getInt("status"),
 				r.getString("title"), r.getString("summary"), r.getString("description"), authorId,
-				authorId == null || r.getString("login") == null ? null : CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"),
+				authorId == null || r.getString("login") == null ? null : names.name(r.getString("firstname"), r.getString("lastname"),
 						r.getString("login")),
 				r.getInstant("created_on"), r.getInt("comments_count"));
 	}
@@ -103,23 +103,26 @@ public final class NewsService {
 
 	/** {@code NewsController#index}: the visible news (of a project, or all), the newest first. */
 	public Page list(AccessControl access, Long projectId, int offset, int limit) {
+		UserNames names = UserNames.of(db);
 		SqlFragment where = visible(access, projectId);
 		long total = db.queryOne(where.toSql("select count(*)" + FROM + " where"), r -> r.getLong(1)).orElse(0L);
 		List<News> items = db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append(
-				"order by news.created_on desc, news.id desc limit ? offset ?", limit, offset), NewsService::news);
+				"order by news.created_on desc, news.id desc limit ? offset ?", limit, offset), r -> news(r, names));
 		return new Page(total, items);
 	}
 
 	/** {@code News.latest} (the home page) or a project's latest news (the overview: the project's own, without the permission check). */
 	public List<News> latest(AccessControl access, Long projectId, int count) {
+		UserNames names = UserNames.of(db);
 		SqlFragment where = projectId == null ? visible(access, null) : SqlFragment.of("news.project_id = ?", projectId);
 		return db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append("order by news.created_on desc, news.id desc limit ?",
-				count), NewsService::news);
+				count), r -> news(r, names));
 	}
 
 	/** A news the user may see: 404 when there is none, 403 without {@code view_news}. */
 	public News find(long id, AccessControl access) {
-		News n = db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where news.id = ?", id), NewsService::news)
+		UserNames names = UserNames.of(db);
+		News n = db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where news.id = ?", id), r -> news(r, names))
 				.orElseThrow(() -> new NotFoundException("news " + id));
 		if (!access.allowedTo("view_news", n.projectId())) {
 			throw new ForbiddenException();
@@ -129,11 +132,12 @@ public final class NewsService {
 
 	/** The comments, oldest first (or newest first: the user's {@code comments_sorting} desc). */
 	public List<Comment> comments(long newsId, boolean newestFirst) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select c.id, c.commented_id, c.author_id, c.content, c.created_on, c.updated_on, u.firstname,"
 				+ " u.lastname, u.login from comments c left join users u on u.id = c.author_id where c.commented_type = ? and c.commented_id = ?"
 				+ " order by c.created_on " + (newestFirst ? "desc, c.id desc" : "asc, c.id asc"), TYPE, newsId),
 				r -> new Comment(r.getLong("id"), r.getLong("commented_id"), r.getNullableLong("author_id"),
-						r.getString("login") == null ? null : CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"),
+						r.getString("login") == null ? null : names.name(r.getString("firstname"), r.getString("lastname"),
 								r.getString("login")),
 						r.getString("content"), r.getInstant("created_on"), r.getInstant("updated_on")));
 	}

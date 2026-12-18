@@ -21,6 +21,7 @@ import org.tamacat.tickets.issue.query.QueryContext;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The spent time report (T-203, {@code Redmine::Helpers::TimeReport}): the hours of the entries
@@ -158,13 +159,15 @@ public final class TimeReport {
 				case "status" -> "select id, name from issue_statuses where";
 				case "version" -> "select id, name from versions where";
 				case "category" -> "select id, name from issue_categories where";
-				case "user" -> "select id, trim(concat(coalesce(firstname, ''), ' ', coalesce(lastname, ''))) from users where";
+				case "user" -> "select id, firstname, lastname, login from users where";
 				case "tracker" -> "select id, name from trackers where";
 				case "activity" -> "select id, name from enumerations where";
 				default -> "select i.id, concat(t.name, ' #', i.id, ': ', i.subject) from issues i join trackers t on t.id = i.tracker_id where";
 				};
+				UserNames userNames = c.equals("user") ? UserNames.of(db) : null;
 				String col = c.equals("issue") ? "i.id" : "id";
-				db.queryList(SqlFragment.in(col, ids).toSql(sql), r -> new Object[] { r.getLong(1), r.getString(2) })
+				db.queryList(SqlFragment.in(col, ids).toSql(sql), r -> new Object[] { r.getLong(1),
+						userNames == null ? r.getString(2) : userNames.name(r.getString(2), r.getString(3), r.getString(4)) })
 						.forEach(o -> m.put((Long) o[0], (String) o[1]));
 			}
 			out.put(c, m);

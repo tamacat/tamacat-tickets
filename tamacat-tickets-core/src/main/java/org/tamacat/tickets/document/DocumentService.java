@@ -23,10 +23,10 @@ import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.mail.MailEvents;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Redmine 7.0.3's documents (T-603): {@code Document}, {@code DocumentCategory} and
@@ -88,7 +88,7 @@ public final class DocumentService {
 	private static final String FROM = " from documents d join projects p on p.id = d.project_id left join enumerations e on e.id = d.category_id"
 			+ " left join attachments la on la.id = " + LAST + " left join users u on u.id = la.author_id";
 
-	private static Document document(Row r) throws java.sql.SQLException {
+	private static Document document(Row r, UserNames names) throws java.sql.SQLException {
 		Instant created = r.getInstant("created_on");
 		Instant last = r.getInstant("last_created_on");
 		Long authorId = r.getNullableLong("last_author_id");
@@ -96,20 +96,22 @@ public final class DocumentService {
 				r.getLong("category_id"), r.getString("category_name"), r.getNullableInt("category_position"), r.getString("title"),
 				r.getString("description"), created, last != null ? last : created, authorId,
 				authorId == null || r.getString("login") == null ? null
-						: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")));
+						: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")));
 	}
 
 	/** {@code project.documents}: the project's documents (by id; the screen groups and sorts them). */
 	public List<Document> documents(long projectId, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		if (!access.allowedTo("view_documents", projectId)) {
 			throw new ForbiddenException();
 		}
 		return db.queryList(PreparedSql.of("select " + COLUMNS + FROM + " where d.project_id = ? order by d.id", projectId),
-				DocumentService::document);
+				r -> document(r, names));
 	}
 
 	public Document get(long id) {
-		return db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where d.id = ?", id), DocumentService::document)
+		UserNames names = UserNames.of(db);
+		return db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where d.id = ?", id), r -> document(r, names))
 				.orElseThrow(() -> new NotFoundException("document " + id));
 	}
 

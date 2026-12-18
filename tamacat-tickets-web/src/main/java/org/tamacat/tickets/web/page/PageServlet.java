@@ -16,6 +16,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.web.AppContext;
 import org.tamacat.tickets.web.Messages;
 import org.tamacat.tickets.web.WebSession;
@@ -696,7 +697,7 @@ public class PageServlet extends HttpServlet {
 			boot.add("user", Json.createObjectBuilder()
 					.add("id", user.id())
 					.add("login", user.login())
-					.add("name", user.displayName())
+					.add("name", user.displayName(UserNames.of(app.db())))
 					.add("admin", user.admin())
 					.add("mustChangePassword", app.passwords().mustChange(user)));
 		}

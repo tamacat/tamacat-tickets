@@ -53,12 +53,8 @@ public record UserAccount(long id, String login, String firstname, String lastna
 		return (mustChangePasswd || expired) && changePasswordAllowed();
 	}
 
-	/**
-	 * "Firstname Lastname", or the login when both are empty. Redmine's {@code user_format}
-	 * setting selects other formats (COMPATIBILITY.md C-04, P1).
-	 */
-	public String displayName() {
-		String name = (firstname + " " + lastname).strip();
-		return name.isEmpty() ? login : name;
+	/** The name as the {@code user_format} setting shows it ({@code User#name}). */
+	public String displayName(UserNames names) {
+		return names.name(firstname, lastname, login);
 	}
 }

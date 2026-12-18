@@ -21,11 +21,11 @@ import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.mail.MailEvents;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.user.UserRepository;
 
 /**
@@ -89,10 +89,10 @@ public final class MessageService {
 			+ " m.created_on, m.updated_on, m.locked, m.sticky, u.firstname, u.lastname, u.login";
 	private static final String FROM = " from messages m left join users u on u.id = m.author_id";
 
-	private static Message message(Row r) throws java.sql.SQLException {
+	private static Message message(Row r, UserNames names) throws java.sql.SQLException {
 		return new Message(r.getLong("id"), r.getLong("board_id"), r.getNullableLong("parent_id"), r.getString("subject"), r.getString("content"),
 				r.getNullableLong("author_id"), r.getString("login") == null ? null
-						: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
+						: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
 				r.getInt("replies_count"), r.getNullableLong("last_reply_id"), r.getInstant("created_on"), r.getInstant("updated_on"),
 				r.getBoolean("locked"), r.getInt("sticky") == 1);
 	}
@@ -107,6 +107,7 @@ public final class MessageService {
 	 * topic, the default).
 	 */
 	public Page topics(BoardService.Board board, String sort, boolean desc, int offset, int limit) {
+		UserNames names = UserNames.of(db);
 		String column = switch (sort == null ? "" : sort) {
 		case "created_on" -> "m.id";
 		case "replies" -> "m.replies_count";
@@ -116,13 +117,14 @@ public final class MessageService {
 				r -> r.getLong(1)).orElse(0L);
 		List<Message> items = db.queryList(PreparedSql.of("select " + COLUMNS + FROM + " where m.board_id = ? and m.parent_id is null"
 				+ " order by m.sticky desc, " + column + (desc ? " desc" : " asc") + " limit ? offset ?", board.id(), limit, offset),
-				MessageService::message);
+				r -> message(r, names));
 		return new Page(total, items);
 	}
 
 	/** A message without checking the user (404 when missing). */
 	public Message get(long id) {
-		return db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where m.id = ?", id), MessageService::message)
+		UserNames names = UserNames.of(db);
+		return db.queryOne(PreparedSql.of("select " + COLUMNS + FROM + " where m.id = ?", id), r -> message(r, names))
 				.orElseThrow(() -> new NotFoundException("message " + id));
 	}
 
@@ -138,9 +140,10 @@ public final class MessageService {
 
 	/** The replies of a topic, oldest first, a page at a time. */
 	public Page replies(long topicId, int offset, int limit) {
+		UserNames names = UserNames.of(db);
 		long total = db.queryOne(PreparedSql.of("select count(*) from messages where parent_id = ?", topicId), r -> r.getLong(1)).orElse(0L);
 		List<Message> items = db.queryList(PreparedSql.of("select " + COLUMNS + FROM + " where m.parent_id = ?"
-				+ " order by m.created_on asc, m.id asc limit ? offset ?", topicId, limit, offset), MessageService::message);
+				+ " order by m.created_on asc, m.id asc limit ? offset ?", topicId, limit, offset), r -> message(r, names));
 		return new Page(total, items);
 	}
 
@@ -213,21 +216,24 @@ public final class MessageService {
 	}
 
 	public List<Watcher> watchers(long topicId) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select u.id, u.type, u.firstname, u.lastname, u.login from watchers w join users u on u.id = w.user_id"
-				+ " where w.watchable_type = ? and w.watchable_id = ? order by w.id", TYPE, topicId), r -> watcher(r));
+				+ " where w.watchable_type = ? and w.watchable_id = ? order by w.id", TYPE, topicId), r -> watcher(r, names));
 	}
 
 	/** {@code users_for_new_watcher}: active users and groups of the project not watching yet. */
 	public List<Watcher> watcherCandidates(long projectId, long topicId) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from members m join users u"
 				+ " on u.id = m.user_id where m.project_id = ? and u.status = 1 and u.type in ('User', 'Group') and u.id not in"
-				+ " (select w.user_id from watchers w where w.watchable_type = ? and w.watchable_id = ?) order by u.id", projectId, TYPE, topicId),
-				r -> watcher(r));
+				+ " (select w.user_id from watchers w where w.watchable_type = ? and w.watchable_id = ?) order by "
+				+ names.principalOrder("u"), projectId, TYPE, topicId),
+				r -> watcher(r, names));
 	}
 
-	private static Watcher watcher(Row r) throws java.sql.SQLException {
+	private static Watcher watcher(Row r, UserNames names) throws java.sql.SQLException {
 		boolean user = "User".equals(r.getString("type"));
-		return new Watcher(r.getLong("id"), user ? CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login"))
+		return new Watcher(r.getLong("id"), user ? names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login"))
 				: r.getString("lastname"), !user);
 	}
 

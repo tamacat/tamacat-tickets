@@ -33,6 +33,7 @@ import org.tamacat.tickets.permission.PermissionCatalog;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The project settings of Redmine 7.0.3 (T-208, DESIGN.md 5.15): the project's information
@@ -179,26 +180,19 @@ public final class ProjectSettingsService {
 
 	/** {@code project_default_assigned_to_options}: the assignable users (and the default assignee). */
 	private List<Option> assignables(long projectId, Long current) {
+		UserNames names = UserNames.of(db);
 		boolean groups = "1".equals(settings.raw("issue_group_assignment").orElse("0").strip());
 		List<Option> list = new ArrayList<>(db.queryList(PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from users u"
 				+ " join members m on m.user_id = u.id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
 				+ " where u.status = 1 and m.project_id = ? and r.assignable = ? and u.type in ('User'" + (groups ? ", 'Group'" : "") + ")",
-				projectId, true), r -> new Option(r.getLong(1), principalName(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))));
+				projectId, true), r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))));
 		if (current != null && list.stream().noneMatch(o -> o.id() == current)) {
 			db.queryOne(PreparedSql.of("select id, type, firstname, lastname, login from users where id = ?", current),
-					r -> new Option(r.getLong(1), principalName(r.getString(2), r.getString(3), r.getString(4), r.getString(5))))
+					r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5))))
 					.ifPresent(list::add);
 		}
 		list.sort(Comparator.comparing((Option o) -> o.name().toLowerCase(Locale.ROOT)).thenComparingLong(Option::id));
 		return list;
-	}
-
-	static String principalName(String type, String first, String last, String login) {
-		if (!"User".equals(type)) {
-			return last == null ? "" : last;
-		}
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
 	}
 
 	/** {@code Role.givable}: roles given to members, by position. */
@@ -236,6 +230,7 @@ public final class ProjectSettingsService {
 
 	/** The project's memberships ({@code memberships.sorted}: by the first role's position, then the principal). */
 	List<MemberView> members(Project p, List<Long> managed) {
+		UserNames names = UserNames.of(db);
 		List<Object[]> rows = db.queryList(PreparedSql.of("select m.id, m.user_id, u.type, u.firstname, u.lastname, u.login from members m"
 				+ " join users u on u.id = m.user_id where m.project_id = ? order by m.id", p.id()), r -> new Object[] { r.getLong(1), r.getLong(2),
 						r.getString(3), r.getString(4), r.getString(5), r.getString(6) });
@@ -258,7 +253,7 @@ public final class ProjectSettingsService {
 					// role_inheritance: the project of the member the role comes from, or its group in the same project
 					db.queryOne(PreparedSql.of("select m.project_id, p.name, u.type, u.firstname, u.lastname, u.login from member_roles mr"
 							+ " join members m on m.id = mr.member_id join projects p on p.id = m.project_id join users u on u.id = m.user_id"
-							+ " where mr.id = ?", from), r -> r.getLong(1) == p.id() ? principalName(r.getString(3), r.getString(4), r.getString(5),
+							+ " where mr.id = ?", from), r -> r.getLong(1) == p.id() ? names.principal(r.getString(3), r.getString(4), r.getString(5),
 									r.getString(6)) : r.getString(2)).ifPresent(inheritedFrom::add);
 				}
 				boolean inherited = (v != null && v.inherited()) || from != null;
@@ -266,7 +261,7 @@ public final class ProjectSettingsService {
 			}
 			List<Long> roleIds = new ArrayList<>(byRole.keySet());
 			boolean deletable = !anyInherited && managed.containsAll(roleIds);
-			MemberView mv = new MemberView(memberId, (Long) row[1], principalName((String) row[2], (String) row[3], (String) row[4],
+			MemberView mv = new MemberView(memberId, (Long) row[1], names.principal((String) row[2], (String) row[3], (String) row[4],
 					(String) row[5]), (String) row[2], List.copyOf(byRole.values()), deletable);
 			out.add(mv);
 			firstPosition.put(mv, mrs.isEmpty() ? Integer.MAX_VALUE : (Integer) mrs.get(0)[4]);
@@ -278,10 +273,11 @@ public final class ProjectSettingsService {
 
 	/** Principals that may become members: active users and groups that are not members yet. */
 	List<Option> candidates(Project p, UserAccount user, AccessControl access) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select id, type, firstname, lastname, login from users where status = 1"
 				+ " and type in ('User', 'Group', 'GroupNonMember', 'GroupAnonymous')"
 				+ " and id not in (select user_id from members where project_id = ?)", p.id()),
-				r -> new Option(r.getLong(1), principalName(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))).stream()
+				r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))).stream()
 				.sorted(Comparator.comparing((Option o) -> o.name().toLowerCase(Locale.ROOT)).thenComparingLong(Option::id)).toList();
 	}
 

@@ -115,7 +115,7 @@ class AuthenticationCompatTest {
 		Compat.Pair p = compat.pair("fixture");
 		try (var db = org.tamacat.tickets.store.schema.RedmineDatabase.open(compat.config(p.ticketsDb(), false))) {
 			UserAccount taro = new UserRepository(db.database()).findByLogin("taro").orElseThrow();
-			assertEquals("太郎 山田", taro.displayName());
+			assertEquals("太郎 山田", taro.displayName(org.tamacat.tickets.user.UserNames.ofFormat("firstname_lastname")));
 		}
 	}
 }

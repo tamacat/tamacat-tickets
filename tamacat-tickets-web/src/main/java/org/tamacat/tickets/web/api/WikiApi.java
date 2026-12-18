@@ -28,6 +28,7 @@ import org.tamacat.tickets.format.TextFormatter;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.wiki.WikiEditService;
 import org.tamacat.tickets.wiki.WikiService;
 import org.tamacat.tickets.wiki.WikiService.Page;
@@ -247,9 +248,10 @@ public class WikiApi extends ApiServlet {
 	}
 
 	private Map<Long, String> authorNames(List<org.tamacat.tickets.attachment.AttachmentService.Attachment> files) {
+		UserNames names = UserNames.of(app().db());
 		Map<Long, String> m = new HashMap<>();
 		for (var a : files) {
-			m.computeIfAbsent(a.authorId(), id -> app().users().findById(id).map(UserAccount::displayName).orElse(null));
+			m.computeIfAbsent(a.authorId(), id -> app().users().findById(id).map(u -> u.displayName(names)).orElse(null));
 		}
 		return m;
 	}

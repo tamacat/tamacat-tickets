@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.master.Masters.CustomField;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Custom field values as Redmine shows them ({@code format.formatted_value(..., html = false)}
@@ -121,12 +122,14 @@ public final class CustomFieldValues {
 		case "enumeration":
 			return lookup("select name, position from custom_field_enumerations where id = ? and custom_field_id = ?", raw, cf.id(),
 					"text", (name, pos) -> pos);
-		case "user":
+		case "user": {
+			UserNames userNames = UserNames.of(db);
 			return db.queryOne(PreparedSql.of("select id, firstname, lastname, login from users where id = ? and type in (?, ?)",
 					toLong(raw), "User", "AnonymousUser"), r -> {
-						String n = names(r.getString("firstname"), r.getString("lastname"), r.getString("login"));
+						String n = userNames.name(r.getString("firstname"), r.getString("lastname"), r.getString("login"));
 						return new Typed(new Value("user", n, r.getLong("id")), n.toLowerCase(Locale.ROOT));
 					}).orElse(null);
+		}
 		case "version":
 			return db.queryOne(PreparedSql.of("select id, name, effective_date from versions where id = ?", toLong(raw)), r -> {
 				LocalDate d = r.getLocalDate("effective_date");
@@ -152,11 +155,5 @@ public final class CustomFieldValues {
 	static long toLong(String raw) {
 		Matcher m = INT.matcher(raw == null ? "" : raw);
 		return m.find() ? Long.parseLong(m.group().strip().replace("+", "")) : 0;
-	}
-
-	/** "Firstname Lastname" (default {@code user_format}), or the login. */
-	public static String names(String first, String last, String login) {
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? (login == null ? "" : login) : n;
 	}
 }

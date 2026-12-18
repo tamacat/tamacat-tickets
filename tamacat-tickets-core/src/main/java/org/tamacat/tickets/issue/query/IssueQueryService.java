@@ -29,6 +29,7 @@ import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectRepository;
 import org.tamacat.tickets.setting.SettingsRepository;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Runs an {@link IssueQuery} like Redmine's {@code IssueQuery#issues} / {@code #issue_count}
@@ -103,8 +104,8 @@ public final class IssueQueryService {
 			Map.entry("status", List.of("issue_statuses.position")),
 			Map.entry("priority", List.of("enumerations.position")),
 			Map.entry("subject", List.of("lower(issues.subject)")),
-			Map.entry("author", List.of("lower(authors.firstname)", "lower(authors.lastname)", "authors.id")),
-			Map.entry("assigned_to", List.of("lower(users.firstname)", "lower(users.lastname)", "users.id")),
+			Map.entry("author", List.of("authors.id")), // by user_format: see sortable(String, UserNames)
+			Map.entry("assigned_to", List.of("users.id")),
 			Map.entry("updated_on", List.of("issues.updated_on")),
 			Map.entry("category", List.of("lower(issue_categories.name)")),
 			Map.entry("fixed_version", List.of("(CASE WHEN versions.effective_date IS NULL THEN 1 ELSE 0 END)",
@@ -116,6 +117,15 @@ public final class IssueQueryService {
 			Map.entry("created_on", List.of("issues.created_on")),
 			Map.entry("closed_on", List.of("issues.closed_on")),
 			Map.entry("is_private", List.of("issues.is_private")));
+
+	/** A column's expressions; users by the fields of {@code user_format} ({@code User.fields_for_order_statement}). */
+	private static List<String> sortable(String column, UserNames names) {
+		return switch (column) {
+			case "author" -> names.orderIgnoreCase("authors");
+			case "assigned_to" -> names.orderIgnoreCase("users");
+			default -> SORTS.get(column);
+		};
+	}
 
 	private static final String FROM = " from issues"
 			+ " join issue_statuses on issue_statuses.id = issues.status_id"
@@ -151,18 +161,20 @@ public final class IssueQueryService {
 
 	/** The issues from {@code offset} (any number, as the REST API's offset / limit) and the total count. */
 	public Result run(IssueQuery query, AccessControl access, QueryContext ctx, long offset, int limit) {
+		UserNames names = UserNames.of(db);
 		touchPreferences(ctx);
 		SqlFragment where = where(query, access, ctx);
 		long total = db.queryOne(where.toSql("select count(*)" + FROM + " where"), r -> r.getLong(1)).orElse(0L);
-		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query, ctx))
+		PreparedSql sql = where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy(query, ctx, names))
 				.append("limit ? offset ?", limit, offset);
-		List<Row> rows = db.queryList(sql, IssueQueryService::row);
+		List<Row> rows = db.queryList(sql, r -> row(r, names));
 		return new Result(rows, total, query.page(), query.perPage());
 	}
 
 	/** Issues for a condition (which must include the visibility condition), with this ORDER BY. */
 	public List<Row> rows(SqlFragment where, String orderBy) {
-		return db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy), IssueQueryService::row);
+		UserNames names = UserNames.of(db);
+		return db.queryList(where.toSql("select " + COLUMNS + FROM + " where").append("order by " + orderBy), r -> row(r, names));
 	}
 
 	/**
@@ -182,19 +194,21 @@ public final class IssueQueryService {
 	 * {@code limit} (none when null).
 	 */
 	public List<Row> ganttIssues(IssueQuery query, AccessControl access, QueryContext ctx, Integer limit) {
+		UserNames names = UserNames.of(db);
 		touchPreferences(ctx);
 		PreparedSql sql = where(query, access, ctx).toSql("select " + COLUMNS + FROM + " where").append("order by projects.lft ASC, issues.id ASC");
 		if (limit != null) {
 			sql = sql.append("limit ?", limit);
 		}
-		return db.queryList(sql, IssueQueryService::row);
+		return db.queryList(sql, r -> row(r, names));
 	}
 
 	/** All matching ids in order (tests, exports). */
 	public List<Long> ids(IssueQuery query, AccessControl access, QueryContext ctx) {
+		UserNames names = UserNames.of(db);
 		touchPreferences(ctx);
 		return db.queryList(where(query, access, ctx).toSql("select issues.id" + FROM + " where")
-				.append("order by " + orderBy(query, ctx)), r -> r.getLong(1));
+				.append("order by " + orderBy(query, ctx, names)), r -> r.getLong(1));
 	}
 
 	/**
@@ -736,18 +750,18 @@ public final class IssueQueryService {
 	// ---- sort ------------------------------------------------------------------------------
 
 	/** {@code group_by_sort_order} (the group column, in the sort's or its default order), then the sort criteria. */
-	static String orderBy(IssueQuery query, QueryContext ctx) {
-		String group = groupSortOrder(query, ctx);
-		String sort = orderBy(query.sort());
+	static String orderBy(IssueQuery query, QueryContext ctx, UserNames names) {
+		String group = groupSortOrder(query, ctx, names);
+		String sort = orderBy(query.sort(), names);
 		return group == null ? sort : group + ", " + sort;
 	}
 
 	/** The sort criteria, then {@code issues.id DESC} unless the issue id is already sorted on. */
-	static String orderBy(List<Sort> sort) {
+	static String orderBy(List<Sort> sort, UserNames names) {
 		List<String> parts = new ArrayList<>();
 		boolean hasId = false;
 		for (Sort s : sort) {
-			List<String> exprs = SORTS.get(s.column());
+			List<String> exprs = sortable(s.column(), names);
 			if (exprs == null) {
 				continue; // Redmine ignores unknown columns
 			}
@@ -806,14 +820,14 @@ public final class IssueQueryService {
 		return TIMESTAMPS.contains(column) ? timestampToDate(g, ctx) : g;
 	}
 
-	private static String groupSortOrder(IssueQuery query, QueryContext ctx) {
+	private static String groupSortOrder(IssueQuery query, QueryContext ctx, UserNames names) {
 		String column = query.groupBy();
 		if (column == null || !GROUPS.containsKey(column)) {
 			return null;
 		}
 		String order = query.sort().stream().filter(x -> x.column().equals(column)).findFirst().map(x -> x.desc() ? "DESC" : "ASC")
 				.orElse(DESC_BY_DEFAULT.contains(column) ? "DESC" : "ASC");
-		List<String> exprs = TIMESTAMPS.contains(column) ? List.of(timestampToDate(SORTS.get(column).get(0), ctx)) : SORTS.get(column);
+		List<String> exprs = TIMESTAMPS.contains(column) ? List.of(timestampToDate(SORTS.get(column).get(0), ctx)) : sortable(column, names);
 		List<String> parts = new ArrayList<>();
 		for (String e : exprs) {
 			parts.add(e + " " + order);
@@ -836,6 +850,7 @@ public final class IssueQueryService {
 	 * sorted list. Empty when the query is not grouped.
 	 */
 	public List<Group> groups(IssueQuery query, AccessControl access, QueryContext ctx) {
+		UserNames names = UserNames.of(db);
 		String g = groupStatement(query.groupBy(), ctx);
 		if (g == null) {
 			return List.of();
@@ -851,7 +866,7 @@ public final class IssueQueryService {
 		// the groups in the order they come in the sorted list
 		List<Object> order = new ArrayList<>();
 		java.util.Set<Object> seen = new java.util.HashSet<>();
-		db.queryList(where.toSql("select " + g + FROM + " where").append("order by " + orderBy(query, ctx)),
+		db.queryList(where.toSql("select " + g + FROM + " where").append("order by " + orderBy(query, ctx, names)),
 				r -> new Object[] { key(groupValue(r.resultSet().getObject(1))) }).forEach(o -> {
 					if (seen.add(o[0])) {
 						order.add(o[0]);
@@ -979,6 +994,7 @@ public final class IssueQueryService {
 
 	/** The names of group values (projects, trackers, statuses, priorities, users, categories, versions); others as they are. */
 	public Map<Object, String> groupLabels(String groupBy, java.util.Collection<Object> values) {
+		UserNames names = UserNames.of(db);
 		Map<Object, String> labels = new java.util.HashMap<>();
 		String table = switch (groupBy == null ? "" : groupBy) {
 			case "project" -> "projects";
@@ -1000,7 +1016,7 @@ public final class IssueQueryService {
 			}
 			String name = table.equals("users")
 					? db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", id),
-							r -> "User".equals(r.getString(1)) ? userName(r.getString(2), r.getString(3), r.getString(4)) : r.getString(3))
+							r -> names.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
 							.orElse(String.valueOf(id))
 					: db.queryOne(PreparedSql.of("select name from " + table + " where id = ?", id), r -> r.getString(1)).orElse(String.valueOf(id));
 			labels.put(v, name);
@@ -1018,33 +1034,17 @@ public final class IssueQueryService {
 
 	// ---- rows ------------------------------------------------------------------------------
 
-	private static Row row(org.tamacat.sql.Row r) throws java.sql.SQLException {
+	private static Row row(org.tamacat.sql.Row r, UserNames names) throws java.sql.SQLException {
 		return new Row(r.getLong("id"), r.getLong("project_id"), r.getString("project_name"), r.getString("identifier"),
 				r.getLong("tracker_id"), r.getString("tracker_name"), r.getLong("status_id"), r.getString("status_name"),
 				r.getBoolean("is_closed"), r.getLong("priority_id"), r.getString("priority_name"), r.getString("subject"),
-				r.getNullableLong("assigned_to_id"), principalName(r, "assignee"), r.getNullableLong("author_id"),
-				userName(r.getString("author_first"), r.getString("author_last"), r.getString("author_login")),
+				r.getNullableLong("assigned_to_id"), r.getString("assignee_type") == null ? null
+						: names.principal(r.getString("assignee_type"), r.getString("assignee_first"), r.getString("assignee_last"), r.getString("assignee_login")), r.getNullableLong("author_id"),
+				r.getString("author_login") == null ? null : names.name(r.getString("author_first"), r.getString("author_last"), r.getString("author_login")),
 				r.getNullableLong("fixed_version_id"), r.getString("version_name"), r.getNullableLong("category_id"),
 				r.getString("category_name"), r.getLocalDate("start_date"), r.getLocalDate("due_date"),
 				r.getNullableInt("done_ratio"), r.getBigDecimal("estimated_hours"), r.getBoolean("is_private"),
 				r.getNullableLong("parent_id"), r.getInstant("created_on"), r.getInstant("updated_on"), r.getInstant("closed_on"));
-	}
-
-	private static String principalName(org.tamacat.sql.Row r, String prefix) throws java.sql.SQLException {
-		String type = r.getString(prefix + "_type");
-		if (type == null) {
-			return null;
-		}
-		if (!"User".equals(type)) {
-			return r.getString(prefix + "_last"); // a group's name
-		}
-		return userName(r.getString(prefix + "_first"), r.getString(prefix + "_last"), r.getString(prefix + "_login"));
-	}
-
-	/** "Firstname Lastname" (default {@code user_format}). */
-	private static String userName(String first, String last, String login) {
-		String n = ((first == null ? "" : first) + " " + (last == null ? "" : last)).strip();
-		return n.isEmpty() ? login : n;
 	}
 
 	/** Used by the sort test and the API: the default columns ({@code issue_list_default_columns}). */

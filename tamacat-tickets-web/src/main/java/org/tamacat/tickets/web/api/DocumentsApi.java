@@ -29,6 +29,7 @@ import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.project.Project;
 import org.tamacat.tickets.project.ProjectOverviewService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.web.WebSession;
 
 /**
@@ -209,12 +210,13 @@ public class DocumentsApi extends ApiServlet {
 
 	private JsonArrayBuilder attachmentsJson(List<AttachmentService.Attachment> files) {
 		Map<Long, String> authors = new HashMap<>();
+		UserNames names = UserNames.of(app().db());
 		JsonArrayBuilder atts = Json.createArrayBuilder();
 		for (AttachmentService.Attachment a : files) {
 			JsonObjectBuilder o = Json.createObjectBuilder().add("id", a.id()).add("filename", a.filename()).add("filesize", a.filesize());
 			ApiSupport.addNullable(o, "description", a.description());
 			ApiSupport.addNullable(o, "author", authors.computeIfAbsent(a.authorId(),
-					x -> app().users().findById(x).map(UserAccount::displayName).orElse(null)));
+					x -> app().users().findById(x).map(u -> u.displayName(names)).orElse(null)));
 			ApiSupport.addInstant(o, "createdOn", a.createdOn());
 			o.add("thumbnail", org.tamacat.tickets.attachment.Thumbnails.thumbnailable(a.filename()));
 			atts.add(o);

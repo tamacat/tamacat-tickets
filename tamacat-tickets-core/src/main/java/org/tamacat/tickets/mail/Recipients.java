@@ -20,6 +20,7 @@ import org.tamacat.sql.Database;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.user.UserRepository;
 import org.tamacat.tickets.yaml.RubySymbol;
 import org.tamacat.tickets.yaml.RubyYaml;
@@ -34,7 +35,7 @@ final class Recipients {
 
 	/** A principal: a user, or a group ({@code type} {@code Group} / {@code GroupBuiltin}). */
 	record Person(long id, String type, String login, String firstname, String lastname, String mailNotification, String language,
-			int status) {
+			int status, String name) {
 
 		boolean user() {
 			return "User".equals(type);
@@ -42,11 +43,6 @@ final class Recipients {
 
 		boolean active() {
 			return status == UserAccount.STATUS_ACTIVE;
-		}
-
-		String name() {
-			String n = ((firstname == null ? "" : firstname) + " " + (lastname == null ? "" : lastname)).strip();
-			return n.isEmpty() ? (login == null ? "" : login) : n;
 		}
 	}
 
@@ -58,19 +54,22 @@ final class Recipients {
 			+ " users.language, users.status";
 
 	private final Database db;
+	private final UserNames names;
 	private final Map<Long, Optional<Person>> people = new HashMap<>();
 	private final Map<Long, AccessControl> access = new HashMap<>();
 	private final Map<Long, Optional<String>> mails = new HashMap<>();
 
 	Recipients(Database db) {
 		this.db = Objects.requireNonNull(db, "db");
+		this.names = UserNames.of(db);
 	}
 
 	// ---- principals -----------------------------------------------------------------------------
 
-	private static Person person(org.tamacat.sql.Row r) throws java.sql.SQLException {
+	private Person person(org.tamacat.sql.Row r) throws java.sql.SQLException {
 		return new Person(r.getLong("id"), r.getString("type"), r.getString("login"), r.getString("firstname"), r.getString("lastname"),
-				r.getString("mail_notification"), r.getString("language"), r.getInt("status"));
+				r.getString("mail_notification"), r.getString("language"), r.getInt("status"),
+				names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")));
 	}
 
 	Optional<Person> principal(Long id) {
@@ -78,13 +77,13 @@ final class Recipients {
 			return Optional.empty();
 		}
 		return people.computeIfAbsent(id, k -> db.queryOne(PreparedSql.of("select " + COLUMNS + " from users where users.id = ?", k),
-				Recipients::person));
+				this::person));
 	}
 
 	/** A group's users ({@code Group#users}), active only when asked. */
 	private List<Person> groupUsers(long groupId, boolean activeOnly) {
 		List<Person> l = db.queryList(PreparedSql.of("select " + COLUMNS + " from users join groups_users gu on gu.user_id = users.id"
-				+ " where gu.group_id = ? and users.type = 'User' order by users.id", groupId), Recipients::person);
+				+ " where gu.group_id = ? and users.type = 'User' order by users.id", groupId), this::person);
 		l.forEach(p -> people.putIfAbsent(p.id(), Optional.of(p)));
 		return activeOnly ? l.stream().filter(Person::active).toList() : l;
 	}
@@ -182,14 +181,14 @@ final class Recipients {
 		return db.queryList(PreparedSql.of("select " + COLUMNS + " from members join users on users.id = members.user_id"
 				+ " where members.project_id = ? and users.type = 'User' and users.status = ?"
 				+ " and (members.mail_notification = ? or users.mail_notification = 'all') order by members.id", projectId,
-				UserAccount.STATUS_ACTIVE, true), Recipients::person);
+				UserAccount.STATUS_ACTIVE, true), this::person);
 	}
 
 	/** {@code Project#users}: the active users who are members. */
 	List<Person> projectUsers(long projectId) {
 		return db.queryList(PreparedSql.of("select " + COLUMNS + " from members join users on users.id = members.user_id"
 				+ " where members.project_id = ? and users.type = 'User' and users.status = ? order by members.id", projectId,
-				UserAccount.STATUS_ACTIVE), Recipients::person);
+				UserAccount.STATUS_ACTIVE), this::person);
 	}
 
 	/** {@code IssuePriority#high?}: above the default priority (or the middle active one). */
@@ -235,7 +234,7 @@ final class Recipients {
 	List<Person> notifiedWatchers(String watchableType, long watchableId, Predicate<Person> visible) {
 		List<Person> watchers = db.queryList(PreparedSql.of("select " + COLUMNS + " from watchers join users on users.id = watchers.user_id"
 				+ " where watchers.watchable_type = ? and watchers.watchable_id = ? and users.status = ? order by watchers.id", watchableType,
-				watchableId, UserAccount.STATUS_ACTIVE), Recipients::person);
+				watchableId, UserAccount.STATUS_ACTIVE), this::person);
 		Map<Long, Person> notified = new LinkedHashMap<>();
 		for (Person w : watchers) {
 			if (w.user()) {
@@ -264,7 +263,7 @@ final class Recipients {
 		String marks = String.join(", ", java.util.Collections.nCopies(lower.size(), "?"));
 		List<Person> found = new ArrayList<>();
 		for (Person p : db.queryList(PreparedSql.of("select " + COLUMNS + " from users where users.type = 'User' and users.status = ?"
-				+ " and lower(users.login) in (" + marks + ") order by users.id", args.toArray()), Recipients::person)) {
+				+ " and lower(users.login) in (" + marks + ") order by users.id", args.toArray()), this::person)) {
 			if (userVisibleTo(p.id(), actorId)) {
 				found.add(p);
 			}

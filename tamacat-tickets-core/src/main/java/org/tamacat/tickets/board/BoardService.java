@@ -20,9 +20,9 @@ import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Forums (T-602), Redmine's {@code Board} and {@code BoardsController}: the boards of a project as a
@@ -125,6 +125,7 @@ public final class BoardService {
 
 	/** The last messages of boards (or the last replies of topics), by id. */
 	public Map<Long, LastMessage> messages(List<Long> ids) {
+		UserNames names = UserNames.of(db);
 		Map<Long, LastMessage> out = new java.util.HashMap<>();
 		List<Long> l = ids.stream().filter(Objects::nonNull).distinct().toList();
 		if (l.isEmpty()) {
@@ -134,7 +135,7 @@ public final class BoardService {
 				+ " m.author_id, m.created_on, u.firstname, u.lastname, u.login from messages m left join users u on u.id = m.author_id where"),
 				r -> new LastMessage(r.getLong("id"), r.getLong("board_id"), r.getNullableLong("parent_id"), r.getString("subject"),
 						r.getNullableLong("author_id"), r.getString("login") == null ? null
-								: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
+								: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
 						r.getInstant("created_on")))
 				.forEach(m -> out.put(m.id(), m));
 		return out;

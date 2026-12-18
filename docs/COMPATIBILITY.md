@@ -60,6 +60,25 @@ Redmine 7.0.3 の検証環境（podman、MySQL 8.4）で 2026-11-27 に確認し
 ### 2.4 ポリモーフィック関連
 `*_type` に Ruby のクラス名を入れる：`journals.journalized_type = 'Issue'`、`attachments.container_type`（`Issue`、`WikiPage`、`Project`、`Version`、`Document`、`Message`、`News`、`Journal`）、`custom_values.customized_type`（`Issue`、`Project`、`Principal`、`TimeEntry`、`Version` ...）、`watchers.watchable_type`、`reactions.reactable_type`。
 
+### 2.5 ユーザーの表示名（`user_format`、7.0.3 のソース `User::USER_FORMATS` で確認）
+
+| 値 | 表示（名 太郎、姓 山田、ログイン taro） | 並び順 |
+|---|---|---|
+| `firstname_lastname`（既定） | 太郎 山田 | 名、姓、id |
+| `firstname_lastinitial` | 太郎 山. | 名、姓、id |
+| `firstinitial_lastname` | 太. 山田 | 名、姓、id |
+| `firstname` | 太郎 | 名、id |
+| `lastname_firstname` | 山田 太郎 | 姓、名、id |
+| `lastnamefirstname` | 山田太郎 | 姓、名、id |
+| `lastname_comma_firstname` | 山田, 太郎 | 姓、名、id |
+| `lastname` | 山田 | 姓、id |
+| `username` | taro | ログイン、id |
+
+- 未知の値は既定の形式。グループと匿名ユーザーの名前は `lastname` にあり、形式によらない。
+- チケット・作業時間の一覧の並び替えとグループ化は上の列の順（`User.fields_for_order_statement`）。ウォッチャーなどユーザーとグループの一覧は `type DESC`、上の列、`lastname`、id（`Principal.fields_for_order_statement`）。
+- 名前が空で表示するものがないときはログインを表示する（tamacat-tickets 独自。Redmine は空のまま表示する）。
+- 実装は `org.tamacat.tickets.user.UserNames` の 1 か所（画面、CSV、REST API、メール）。
+
 ---
 
 ## 3. 組み込みデータ（初期データ投入直後、確認済み）
@@ -352,7 +371,7 @@ journal_details
 | C-01 | 主要テーブル（issues、projects、users、journals、attachments、time_entries、versions、members）の新規作成時の全列の値 | P1 |
 | C-02 | `settings.yml` のシリアライズ対象と既定値の一覧 | P1 |
 | C-03 | 権限の一覧（モジュール、公開権限、`require`） | P1 ✅（T-101。`redmine-7.0.3-permissions.txt`、DESIGN.md 5.1） |
-| C-04 | `user_format` ごとの表示名、`users_visibility` | P1 |
+| C-04 | `user_format` ごとの表示名、`users_visibility` | `user_format` は P1 ✅（2.5。`UserNames`、UserNamesTest、UserFormatTest）、`users_visibility` は一部のみ（活動、本文中のユーザーへのリンク、リアクション、メンションの通知、REST のユーザーなど。ほかの一覧・選択肢は未対応） |
 | C-05 | ワークフローの author / assignee 遷移、複数ロール時の項目権限 | P1 ✅（T-106。IssueEditCompatTest、DESIGN.md 5.2） |
 | C-06 | 親チケットの再計算、`closed_on`、削除の連鎖 | 再計算・`closed_on` は P1 ✅（T-106）、削除の連鎖は P2 ✅（T-206。BulkCompatTest） |
 | C-07 | CommonMark の HTML 出力（Redmine のサニタイズ後）と Redmine 記法・マクロ | P1 ✅（T-109。マクロ・構文ハイライトは P2、TextFormatCompatTest） |

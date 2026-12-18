@@ -34,6 +34,7 @@ import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 import org.tamacat.tickets.yaml.RubySymbol;
 import org.tamacat.tickets.yaml.RubyYaml;
 import org.tamacat.tickets.yaml.UnsupportedYamlException;
@@ -214,12 +215,13 @@ public final class IssueDetailService {
 	// ---- attachments, relations, watchers --------------------------------------------------
 
 	private List<AttachmentView> attachments(long issueId) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select a.id, a.filename, a.filesize, a.content_type, a.description, a.author_id, a.created_on,"
 				+ " u.firstname, u.lastname, u.login from attachments a left join users u on u.id = a.author_id"
 				+ " where a.container_type = ? and a.container_id = ? order by a.created_on, a.id", "Issue", issueId),
 				r -> new AttachmentView(r.getLong("id"), r.getString("filename"), r.getLong("filesize"), r.getString("content_type"),
 						r.getString("description"), r.getNullableLong("author_id"), r.getNullableLong("author_id") == null ? null
-								: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
+								: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
 						r.getInstant("created_on")));
 	}
 
@@ -255,12 +257,13 @@ public final class IssueDetailService {
 
 	/** {@code watcher_users.sorted}: users before groups, then by name and id. */
 	private List<Watcher> watchers(long issueId) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select u.id, u.type, u.firstname, u.lastname, u.login from watchers w"
 				+ " join users u on u.id = w.user_id where w.watchable_type = ? and w.watchable_id = ?"
-				+ " order by u.type desc, lower(u.firstname), lower(u.lastname), u.id", "Issue", issueId), r -> {
+				+ " order by " + names.principalOrderIgnoreCase("u"), "Issue", issueId), r -> {
 					boolean group = !"User".equals(r.getString("type"));
 					String name = group ? r.getString("lastname")
-							: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login"));
+							: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login"));
 					return new Watcher(r.getLong("id"), name, group);
 				});
 	}
@@ -272,6 +275,7 @@ public final class IssueDetailService {
 
 	/** Redmine's {@code visible_journals_with_index}, oldest first. */
 	private List<JournalView> journals(Row issue, AccessControl access, UserAccount user) {
+		UserNames names = UserNames.of(db);
 		record J(long id, Long userId, String userName, String notes, boolean privateNotes, Instant createdOn, Instant updatedOn,
 				Long updatedById, String updatedByName) {
 		}
@@ -280,10 +284,10 @@ public final class IssueDetailService {
 				+ " from journals j left join users u on u.id = j.user_id left join users b on b.id = j.updated_by_id"
 				+ " where j.journalized_type = ? and j.journalized_id = ? order by j.created_on, j.id", "Issue", issue.id()),
 				r -> new J(r.getLong("id"), r.getNullableLong("user_id"), r.getString("type") == null ? null
-						: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
+						: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
 						r.getString("notes"), r.getBoolean("private_notes"), r.getInstant("created_on"), r.getInstant("updated_on"),
 						r.getNullableLong("updated_by_id"), r.getNullableLong("updated_by_id") == null ? null
-								: CustomFieldValues.names(r.getString("b_first"), r.getString("b_last"), r.getString("b_login"))));
+								: names.name(r.getString("b_first"), r.getString("b_last"), r.getString("b_login"))));
 		if (all.isEmpty()) {
 			return List.of();
 		}
@@ -323,6 +327,7 @@ public final class IssueDetailService {
 	/** Redmine's {@code visible_details} and {@code show_detail}, without the wording. */
 	private final class DetailFormatter {
 
+		private final UserNames userNames = UserNames.of(db);
 		private final Row issue;
 		private final AccessControl access;
 		private final Map<Long, Optional<CustomField>> fields = new HashMap<>();
@@ -483,9 +488,7 @@ public final class IssueDetailService {
 			case "category" -> single("select name from issue_categories where id = ?", id);
 			case "fixed_version" -> single("select name from versions where id = ?", id);
 			case "assigned_to" -> db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", id),
-					r -> "User".equals(r.getString("type")) || "AnonymousUser".equals(r.getString("type"))
-							? CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login"))
-							: r.getString("lastname"));
+					r -> userNames.principal(r.getString("type"), r.getString("firstname"), r.getString("lastname"), r.getString("login")));
 			default -> Optional.empty();
 			};
 		}

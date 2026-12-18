@@ -22,11 +22,11 @@ import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Reactions (T-501): Redmine 7.0.3's {@code reactions} ("thumbs up", one per user and object) on
@@ -80,11 +80,12 @@ public final class ReactionService {
 		}
 		record R(long id, long objectId, long userId, String name, int status) {
 		}
+		UserNames names = UserNames.of(db);
 		List<R> rows = db.queryList(SqlFragment.of("r.reactable_type = ?", type).and(SqlFragment.in("r.reactable_id", ids))
 				.toSql("select r.id, r.reactable_id, r.user_id, u.firstname, u.lastname, u.login, u.status from reactions r"
 						+ " join users u on u.id = r.user_id where").append("order by r.id desc"),
 				r -> new R(r.getLong("id"), r.getLong("reactable_id"), r.getLong("user_id"),
-						CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")), r.getInt("status")));
+						names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")), r.getInt("status")));
 		Set<Long> visible = visibleUsers(access, viewer, rows.stream().map(R::userId).distinct().toList(),
 				rows.stream().filter(r -> r.status() == UserAccount.STATUS_ACTIVE).map(R::userId).collect(java.util.stream.Collectors.toSet()));
 		Map<Long, List<R>> byObject = new LinkedHashMap<>();

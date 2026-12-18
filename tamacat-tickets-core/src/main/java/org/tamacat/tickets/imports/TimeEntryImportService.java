@@ -37,6 +37,7 @@ import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.timelog.TimeEntryService;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Redmine 7.0.3's time entry import ({@code TimeEntryImport}, T-503), with the file kept in the
@@ -344,9 +345,10 @@ public final class TimeEntryImportService {
 			List<String> roles = strings(f.formatStore().get("user_role"));
 			String extra = roles.isEmpty() ? "" : " and m.id in (select mr.member_id from member_roles mr where mr.role_id in ("
 					+ String.join(",", roles.stream().map(x -> String.valueOf(ImportSupport.rubyToI(x))).toList()) + "))";
+			UserNames names = UserNames.of(db);
 			return db.queryList(PreparedSql.of("select distinct u.id, u.firstname, u.lastname, u.login from users u join members m on m.user_id = u.id"
-					+ " where m.project_id = ? and u.type = ? and u.status = ?" + extra + " order by u.firstname, u.lastname, u.id", projectId, "User", 1),
-					r -> new Option(String.valueOf(r.getLong(1)), (nz(r.getString(2)) + " " + nz(r.getString(3))).strip()));
+					+ " where m.project_id = ? and u.type = ? and u.status = ?" + extra + " order by " + String.join(", ", names.order("u")), projectId, "User", 1),
+					r -> new Option(String.valueOf(r.getLong(1)), names.name(r.getString(2), r.getString(3), r.getString(4))));
 		}
 		case "version" -> {
 			if (projectId == null) {
@@ -399,13 +401,14 @@ public final class TimeEntryImportService {
 	public Result result(AccessControl access, UserAccount user, String filename) {
 		authorize(access);
 		Imp imp = find(user, filename).orElseThrow(() -> new NotFoundException("import " + filename));
+		UserNames names = UserNames.of(db);
 		List<SavedEntry> saved = db.queryList(PreparedSql.of("select t.id, t.project_id, p.name, p.identifier, t.user_id, u.firstname, u.lastname,"
 				+ " u.login, e.name, t.issue_id, tr.name, i.subject, t.spent_on, t.hours, t.comments from import_items ii"
 				+ " join time_entries t on t.id = ii.obj_id join projects p on p.id = t.project_id left join users u on u.id = t.user_id"
 				+ " left join enumerations e on e.id = t.activity_id left join issues i on i.id = t.issue_id left join trackers tr on tr.id = i.tracker_id"
 				+ " where ii.import_id = ? order by t.id", imp.id()),
 				r -> new SavedEntry(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getLong(5),
-						(nz(r.getString(6)) + " " + nz(r.getString(7))).strip(), r.getString(9), r.getNullableLong(10), r.getString(11),
+						names.name(r.getString(6), r.getString(7), r.getString(8)), r.getString(9), r.getNullableLong(10), r.getString(11),
 						r.getString(12), String.valueOf(r.getLocalDate(13)), r.getDouble(14), r.getString(15)));
 		List<Failed> failed = support.failed(imp.id());
 		return new Result(imp.filename(), imp.totalItems() == null ? 0 : imp.totalItems(), imp.finished(), saved, failed);

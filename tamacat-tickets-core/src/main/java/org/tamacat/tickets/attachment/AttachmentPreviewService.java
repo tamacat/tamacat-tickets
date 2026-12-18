@@ -25,6 +25,7 @@ import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The preview page of an attachment (T-211, Redmine's {@code GET /attachments/{id}}): the view
@@ -68,11 +69,9 @@ public final class AttachmentPreviewService {
 		List<Attachment> siblings = container == null ? List.of()
 				: db.queryList(PreparedSql.of("select " + AttachmentService.COLUMNS + " from attachments where container_type = ?"
 						+ " and container_id = ? order by created_on, id", a.containerType(), a.containerId()), AttachmentService::map);
-		String author = db.queryOne(PreparedSql.of("select firstname, lastname, login from users where id = ?", a.authorId()), r -> {
-			String n = ((r.getString("firstname") == null ? "" : r.getString("firstname")) + " "
-					+ (r.getString("lastname") == null ? "" : r.getString("lastname"))).strip();
-			return n.isEmpty() ? r.getString("login") : n;
-		}).orElse(null);
+		UserNames names = UserNames.of(db);
+		String author = db.queryOne(PreparedSql.of("select firstname, lastname, login from users where id = ?", a.authorId()),
+				r -> names.name(r.getString(1), r.getString(2), r.getString(3))).orElse(null);
 		return new Preview(a, author, view, text, container, siblings, Thumbnails.thumbnailable(a.filename()));
 	}
 

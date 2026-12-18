@@ -20,6 +20,7 @@ import org.tamacat.tickets.master.Masters.Tracker;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.permission.SqlFragment;
 import org.tamacat.tickets.setting.SettingsRepository;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * The project overview (Redmine's {@code ProjectsController#show}, T-103): members by role,
@@ -81,6 +82,7 @@ public final class ProjectOverviewService {
 
 	/** Redmine's {@code principals_by_role}: active principals' roles; roles by position, principals by name. */
 	List<RoleMembers> members(Project p) {
+		UserNames names = UserNames.of(db);
 		Map<Long, RoleMembers> byRole = new LinkedHashMap<>();
 		db.queryList(PreparedSql.of("select r.id role_id, r.name role_name, r.position, u.id user_id, u.type, u.firstname,"
 				+ " u.lastname, u.login from members m join users u on u.id = m.user_id join member_roles mr on mr.member_id = m.id"
@@ -90,7 +92,7 @@ public final class ProjectOverviewService {
 				.forEach(row -> {
 					long roleId = (Long) row[0];
 					boolean group = !"User".equals(row[3]);
-					String name = group ? nz(row[5]) : displayName(nz(row[4]), nz(row[5]), nz(row[6]));
+					String name = names.principal(nz(row[3]), nz(row[4]), nz(row[5]), nz(row[6]));
 					RoleMembers rm = byRole.computeIfAbsent(roleId, k -> new RoleMembers(roleId, (String) row[1], new ArrayList<>()));
 					Principal principal = new Principal((Long) row[2], name, group);
 					if (!rm.principals().contains(principal)) {
@@ -108,12 +110,6 @@ public final class ProjectOverviewService {
 
 	private static String nz(Object o) {
 		return o == null ? "" : (String) o;
-	}
-
-	/** "Firstname Lastname" (the default {@code user_format}; others come with C-04). */
-	private static String displayName(String first, String last, String login) {
-		String n = (first + " " + last).strip();
-		return n.isEmpty() ? login : n;
 	}
 
 	/**

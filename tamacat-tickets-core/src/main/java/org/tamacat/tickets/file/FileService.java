@@ -21,10 +21,10 @@ import org.tamacat.tickets.attachment.AttachmentService;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
 import org.tamacat.tickets.common.ValidationException;
-import org.tamacat.tickets.issue.CustomFieldValues;
 import org.tamacat.tickets.mail.MailEvents;
 import org.tamacat.tickets.permission.AccessControl;
 import org.tamacat.tickets.user.UserAccount;
+import org.tamacat.tickets.user.UserNames;
 
 /**
  * Redmine 7.0.3's files (T-604): {@code FilesController}, the attachments of a project and of its
@@ -70,11 +70,11 @@ public final class FileService {
 	private static final String COLUMNS = "a.id, a.filename, a.filesize, a.content_type, a.description, a.author_id, a.created_on, a.downloads,"
 			+ " a.digest, u.firstname, u.lastname, u.login";
 
-	private static FileRow file(Row r) throws java.sql.SQLException {
+	private static FileRow file(Row r, UserNames names) throws java.sql.SQLException {
 		Long authorId = r.getNullableLong("author_id");
 		return new FileRow(r.getLong("id"), r.getString("filename"), r.getLong("filesize"), r.getString("content_type"), r.getString("description"),
 				authorId, authorId == null || r.getString("login") == null ? null
-						: CustomFieldValues.names(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
+						: names.name(r.getString("firstname"), r.getString("lastname"), r.getString("login")),
 				r.getInstant("created_on"), r.getInt("downloads"), r.getString("digest"));
 	}
 
@@ -106,8 +106,9 @@ public final class FileService {
 	}
 
 	private List<FileRow> files(String type, long id, String order) {
+		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select " + COLUMNS + " from attachments a left join users u on u.id = a.author_id"
-				+ " where a.container_type = ? and a.container_id = ?" + order, type, id), FileService::file);
+				+ " where a.container_type = ? and a.container_id = ?" + order, type, id), r -> file(r, names));
 	}
 
 	/**
