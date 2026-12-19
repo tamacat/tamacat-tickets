@@ -5,10 +5,8 @@
 package org.tamacat.tickets.project;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -80,7 +78,7 @@ public final class ProjectOverviewService {
 				withSubprojects), withSubprojects);
 	}
 
-	/** Redmine's {@code principals_by_role}: active principals' roles; roles by position, principals by name. */
+	/** Redmine's {@code principals_by_role}: active principals' roles; roles by position, users before groups, by name. */
 	List<RoleMembers> members(Project p) {
 		UserNames names = UserNames.of(db);
 		Map<Long, RoleMembers> byRole = new LinkedHashMap<>();
@@ -102,7 +100,7 @@ public final class ProjectOverviewService {
 		List<RoleMembers> result = new ArrayList<>();
 		for (RoleMembers rm : byRole.values()) {
 			List<Principal> sorted = new ArrayList<>(rm.principals());
-			sorted.sort(Comparator.comparing((Principal x) -> x.name().toLowerCase(Locale.ROOT)).thenComparing(Principal::id));
+			sorted.sort(UserNames.byName(Principal::group, Principal::name).thenComparing(Principal::id));
 			result.add(new RoleMembers(rm.roleId(), rm.roleName(), List.copyOf(sorted)));
 		}
 		return result;

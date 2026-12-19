@@ -897,7 +897,7 @@ public class IssuesApi extends ApiServlet {
 			boolean group = !"User".equals(r.getString("type"));
 			return new Object[] { r.getLong("id"), names.principal(r.getString("type"), r.getString("firstname"),
 					r.getString("lastname"), r.getString("login")), group };
-		}).stream().sorted((a, b) -> ((String) a[1]).compareToIgnoreCase((String) b[1]))
+		}).stream().sorted(UserNames.byName((Object[] a) -> (Boolean) a[2], a -> (String) a[1]))
 				.forEach(a -> assignees.add(Json.createObjectBuilder().add("id", (Long) a[0]).add("name", (String) a[1]).add("group", (Boolean) a[2])));
 		// T-205: custom field filters, groups, roles, projects (relations "in project"), grouping and totals
 		JsonArrayBuilder cfs = Json.createArrayBuilder();

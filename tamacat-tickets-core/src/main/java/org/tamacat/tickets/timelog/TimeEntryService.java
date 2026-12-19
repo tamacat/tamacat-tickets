@@ -477,7 +477,9 @@ public final class TimeEntryService {
 		AccessControl access = AccessControl.forUser(db, user);
 		boolean others = projectId != null && access.allowedTo("log_time_for_other_users", projectId);
 		return new Form(activities(projectId), defaultActivityId(user, projectId),
-				projectId == null ? List.of(new Option(user.id(), user.displayName(UserNames.of(db)))) : assignableUsers(projectId, user), others, customFields());
+				projectId == null ? List.of(new Option(user.id(), user.displayName(UserNames.of(db))))
+						// principals_options_for_select: by name, the user too
+						: assignableUsers(projectId, user).stream().sorted(UserNames.byName(o -> false, Option::name)).toList(), others, customFields());
 	}
 
 	// =========================================================================================

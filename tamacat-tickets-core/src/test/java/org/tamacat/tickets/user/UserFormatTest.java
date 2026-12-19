@@ -28,11 +28,14 @@ import org.tamacat.tickets.config.AppConfig;
 import org.tamacat.tickets.config.DatabaseFactory;
 import org.tamacat.tickets.config.DatabaseFactory.PooledDatabase;
 import org.tamacat.tickets.issue.IssueDetailService;
+import org.tamacat.tickets.issue.edit.IssueEditService;
 import org.tamacat.tickets.issue.query.CsvExport;
 import org.tamacat.tickets.issue.query.IssueQuery;
 import org.tamacat.tickets.issue.query.IssueQueryService;
 import org.tamacat.tickets.issue.query.QueryContext;
 import org.tamacat.tickets.permission.AccessControl;
+import org.tamacat.tickets.project.ProjectOverviewService;
+import org.tamacat.tickets.project.ProjectSettingsService;
 import org.tamacat.tickets.setting.SettingsRepository;
 import org.tamacat.tickets.store.schema.DatabaseInitializer;
 import org.tamacat.tickets.timelog.TimeEntryService;
@@ -155,5 +158,44 @@ class UserFormatTest {
 		assertEquals(order, time.assignableUsers(1, null).stream().map(o -> o.id()).toList());
 		assertEquals(order, new CategoryService(db, settings).assignable(1).stream().map(o -> o.id()).toList());
 		assertEquals(order, new IssueDetailService(db, settings).detail(10, access, admin).watchers().stream().map(w -> w.id()).toList());
+	}
+
+	/** Users before groups in the lists to choose from and the members ({@code Principal#<=>}, {@code Principal.sorted}). */
+	@Test
+	void groupsAfterUsers() {
+		format("firstname_lastname");
+		sql("delete from settings where name = 'issue_group_assignment'");
+		sql("insert into settings (name, `value`) values ('issue_group_assignment', '1')");
+		sql("insert into users (id, login, hashed_password, firstname, lastname, admin, status, language, type, mail_notification,"
+				+ " must_change_passwd, twofa_required) values (20, '', '', '', 'Boards', ?, 1, '', 'Group', '', ?, ?)", false, false, false);
+		sql("insert into members (id, user_id, project_id, created_on, mail_notification) values (20, 20, 1, ?, ?)", NOW, false);
+		sql("insert into member_roles (member_id, role_id) values (20, 50)");
+		List<String> expected = List.of("Anna 阿部", "Bob Adams", "太郎 山田", "Boards");
+		Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+		assertEquals(expected, new CategoryService(db, settings).assignable(1).stream().map(o -> o.name()).toList());
+		assertEquals(expected, new ProjectOverviewService(db, settings).overview("p", access).members().get(0).principals().stream()
+				.map(x -> x.name()).toList());
+		var project = new ProjectSettingsService(db, settings, clock).settings(1, admin);
+		assertEquals(expected, project.members().stream().map(m -> m.name()).toList());
+		assertEquals(expected, project.assignables().stream().map(o -> o.name()).toList());
+		assertEquals(expected, new IssueEditService(db, settings, clock).form(admin, 10L, Map.of()).assignees().stream().map(o -> o.name())
+				.toList());
+		// the user is among the others, not at the end
+		assertEquals(List.of("Anna 阿部", "Bob Adams", "Redmine Admin", "太郎 山田"), new TimeEntryService(db, settings, clock).form(admin, 1L)
+				.users().stream().map(o -> o.name()).toList());
+	}
+
+	/** A user field in the spent time CSV is a name, not an id. */
+	@Test
+	void userFieldInTheTimeEntriesCsv() {
+		format("lastname_firstname");
+		sql("insert into custom_fields (id, type, name, field_format, is_required, is_for_all, is_filter, searchable, editable, visible, multiple,"
+				+ " position) values (30, 'TimeEntryCustomField', 'Reviewer', 'user', ?, ?, ?, ?, ?, ?, ?, 1)", false, true, false, false, true,
+				true, false);
+		sql("insert into custom_values (customized_type, customized_id, custom_field_id, `value`)"
+				+ " select 'TimeEntry', id, 30, '12' from time_entries where user_id = 10");
+		String csv = new String(new CsvExport(db, settings).timeEntries(1L, List.of(), List.of(), List.of("user", "cf_30"), "en", "UTF-8", null,
+				access, ctx), StandardCharsets.UTF_8);
+		assertTrue(csv.contains("山田 太郎,Adams Bob"), csv);
 	}
 }

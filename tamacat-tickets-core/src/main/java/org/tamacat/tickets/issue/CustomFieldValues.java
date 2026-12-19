@@ -10,7 +10,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -127,7 +126,7 @@ public final class CustomFieldValues {
 			return db.queryOne(PreparedSql.of("select id, firstname, lastname, login from users where id = ? and type in (?, ?)",
 					toLong(raw), "User", "AnonymousUser"), r -> {
 						String n = userNames.name(r.getString("firstname"), r.getString("lastname"), r.getString("login"));
-						return new Typed(new Value("user", n, r.getLong("id")), n.toLowerCase(Locale.ROOT));
+						return new Typed(new Value("user", n, r.getLong("id")), UserNames.foldCase(n));
 					}).orElse(null);
 		}
 		case "version":

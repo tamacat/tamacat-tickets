@@ -4,9 +4,11 @@
  */
 package org.tamacat.tickets.version;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
@@ -79,16 +81,21 @@ public final class CategoryService {
 
 	/**
 	 * {@code project.assignable_users}: active users (and groups when {@code issue_group_assignment}
-	 * is on) with an assignable role in the project, {@code Principal.sorted}.
+	 * is on) with an assignable role in the project, as {@code principals_options_for_select} sorts them.
 	 */
 	public List<Option> assignable(long projectId) {
 		UserNames names = UserNames.of(db);
 		boolean groups = settings.getInt("issue_group_assignment", 0) == 1;
+		Set<Long> groupIds = new HashSet<>();
 		return db.queryList(PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from users u"
 				+ " join members m on m.user_id = u.id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
-				+ " where u.status = ? and m.project_id = ? and r.assignable = ? and u.type in (?, ?)"
-				+ " order by " + names.principalOrder("u"), 1, projectId, true, "User", groups ? "Group" : "User"),
-				r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5))));
+				+ " where u.status = ? and m.project_id = ? and r.assignable = ? and u.type in (?, ?)",
+				1, projectId, true, "User", groups ? "Group" : "User"), r -> {
+					if ("Group".equals(r.getString(2))) {
+						groupIds.add(r.getLong(1));
+					}
+					return new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
+				}).stream().sorted(UserNames.byName((Option o) -> groupIds.contains(o.id()), Option::name).thenComparingLong(Option::id)).toList();
 	}
 
 	private static Long assignee(Object v) {

@@ -5,10 +5,13 @@
 package org.tamacat.tickets.user;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import org.tamacat.sql.SqlOperations;
@@ -133,6 +136,27 @@ public final class UserNames {
 		columns.add(table + ".lastname"); // a group's name
 		columns.add(table + ".id");
 		return List.copyOf(columns);
+	}
+
+	/**
+	 * {@code Principal#<=>}: users before groups, then by the name shown. Redmine sorts the lists
+	 * to choose from (assignees, watchers, who spent the time) and the members box this way; lists
+	 * it reads with {@code sorted} are in {@link #order} or {@link #principalOrder} instead.
+	 */
+	public static <T> Comparator<T> byName(Predicate<T> group, Function<T, String> name) {
+		return Comparator.comparing((T x) -> group.test(x)).thenComparing(x -> foldCase(name.apply(x)));
+	}
+
+	/** What Ruby's {@code casecmp} compares: only the case of ASCII letters is ignored. */
+	public static String foldCase(String s) {
+		StringBuilder b = new StringBuilder(nz(s));
+		for (int i = 0; i < b.length(); i++) {
+			char c = b.charAt(i);
+			if (c >= 'A' && c <= 'Z') {
+				b.setCharAt(i, (char) (c + 32));
+			}
+		}
+		return b.toString();
 	}
 
 	private static List<String> ignoreCase(List<String> columns, String table) {

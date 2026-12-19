@@ -399,7 +399,7 @@ public final class CsvExport {
 			}
 			List<String> out = new ArrayList<>();
 			for (String v : sorted) {
-				String f = formatCustom(cf, v);
+				String f = formatCustom(cf, v, l, userNames);
 				if (f != null) {
 					out.add(f);
 				}
@@ -408,34 +408,6 @@ public final class CsvExport {
 				return null; // the formatted value is nil: an empty, unquoted field
 			}
 			return String.join(", ", out);
-		}
-
-		private String formatCustom(CustomField cf, String v) {
-			if (v == null || v.isEmpty()) {
-				return null;
-			}
-			return switch (cf.fieldFormat()) {
-				case "bool" -> "1".equals(v) ? l.yes() : "0".equals(v) ? l.no() : null;
-				case "date" -> {
-					try {
-						yield date(LocalDate.parse(v), l);
-					} catch (RuntimeException e) {
-						yield v;
-					}
-				}
-				case "float" -> {
-					try {
-						yield hours(Double.parseDouble(v));
-					} catch (NumberFormatException e) {
-						yield v;
-					}
-				}
-				case "user" -> db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", v.matches("\\d{1,18}")
-						? Long.parseLong(v) : -1L), r -> userNames.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(v);
-				case "version" -> db.queryOne(PreparedSql.of("select name from versions where id = ?", v.matches("\\d{1,18}") ? Long.parseLong(v)
-						: -1L), r -> r.getString(1)).orElse(v);
-				default -> v;
-			};
 		}
 	}
 
@@ -581,12 +553,12 @@ public final class CsvExport {
 							long cfId = Long.parseLong(c.substring(9));
 							CustomField cf = cfs.get(cfId);
 							yield issue == null || cf == null || !masters.visibleBy(cf, (Long) issue.get("project_id"), access) ? ""
-									: joinValues(cf, cvs.getOrDefault(-issueId, Map.of()).get(cfId), l);
+									: joinValues(cf, cvs.getOrDefault(-issueId, Map.of()).get(cfId), l, userNames);
 						}
 						if (c.startsWith("cf_")) {
 							long cfId = Long.parseLong(c.substring(3));
 							CustomField cf = cfs.get(cfId);
-							yield cf == null ? "" : joinValues(cf, cvs.getOrDefault(id, Map.of()).get(cfId), l);
+							yield cf == null ? "" : joinValues(cf, cvs.getOrDefault(id, Map.of()).get(cfId), l, userNames);
 						}
 						yield "";
 					}
@@ -620,7 +592,36 @@ public final class CsvExport {
 				}).forEach(m -> into.put((Long) m.get("id"), m));
 	}
 
-	private String joinValues(CustomField cf, List<String> values, CsvLocale l) {
+	/** One value of a custom field as {@code format_object} shows it, or null for none. */
+	private String formatCustom(CustomField cf, String v, CsvLocale l, UserNames userNames) {
+		if (v == null || v.isEmpty()) {
+			return null;
+		}
+		return switch (cf.fieldFormat()) {
+			case "bool" -> "1".equals(v) ? l.yes() : "0".equals(v) ? l.no() : null;
+			case "date" -> {
+				try {
+					yield date(LocalDate.parse(v), l);
+				} catch (RuntimeException e) {
+					yield v;
+				}
+			}
+			case "float" -> {
+				try {
+					yield hours(Double.parseDouble(v));
+				} catch (NumberFormatException e) {
+					yield v;
+				}
+			}
+			case "user" -> db.queryOne(PreparedSql.of("select type, firstname, lastname, login from users where id = ?", v.matches("\\d{1,18}")
+					? Long.parseLong(v) : -1L), r -> userNames.principal(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).orElse(v);
+			case "version" -> db.queryOne(PreparedSql.of("select name from versions where id = ?", v.matches("\\d{1,18}") ? Long.parseLong(v)
+					: -1L), r -> r.getString(1)).orElse(v);
+			default -> v;
+		};
+	}
+
+	private String joinValues(CustomField cf, List<String> values, CsvLocale l, UserNames userNames) {
 		if (values == null || values.isEmpty()) {
 			return "";
 		}
@@ -630,12 +631,9 @@ public final class CsvExport {
 			sorted.sort(Comparator.comparing(v -> v == null ? "" : v));
 		}
 		for (String v : sorted) {
-			if (v != null && !v.isEmpty()) {
-				out.add(switch (cf.fieldFormat()) {
-					case "bool" -> "1".equals(v) ? l.yes() : l.no();
-					case "float" -> hours(Double.parseDouble(v));
-					default -> v;
-				});
+			String f = formatCustom(cf, v, l, userNames);
+			if (f != null) {
+				out.add(f);
 			}
 		}
 		return out.isEmpty() ? null : String.join(", ", out);

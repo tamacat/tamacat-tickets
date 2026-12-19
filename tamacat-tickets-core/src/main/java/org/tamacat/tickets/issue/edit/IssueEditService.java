@@ -557,15 +557,33 @@ public final class IssueEditService {
 				versions, fields, safe.contains("notes"), safe.contains("private_notes"), watchers, projects);
 	}
 
-	/** Names of users and groups, sorted by name. */
+	/** Names of users and groups, users first, sorted by name ({@code principals_options_for_select}). */
 	private List<Option> principals(Set<Long> ids) {
 		if (ids.isEmpty()) {
 			return List.of();
 		}
 		UserNames names = UserNames.of(db);
-		return db.queryList(SqlFragment.in("id", new ArrayList<>(ids)).toSql("select id, type, firstname, lastname, login from users where"),
-				x -> new Option(String.valueOf(x.getLong("id")), names.principal(x.getString("type"), x.getString("firstname"),
-						x.getString("lastname"), x.getString("login")))).stream().sorted((a, b) -> a.name().compareToIgnoreCase(b.name())).toList();
+		Set<String> groupIds = new HashSet<>();
+		return db.queryList(SqlFragment.in("id", new ArrayList<>(ids)).toSql("select id, type, firstname, lastname, login from users where")
+				.append("order by id"), x -> {
+					String id = String.valueOf(x.getLong("id"));
+					if (!"User".equals(x.getString("type"))) {
+						groupIds.add(id);
+					}
+					return new Option(id, names.principal(x.getString("type"), x.getString("firstname"), x.getString("lastname"),
+							x.getString("login")));
+				}).stream().sorted(UserNames.byName((Option o) -> groupIds.contains(o.id()), Option::name)).toList();
+	}
+
+	/** The users to choose from in a user field ({@code User.sorted}). */
+	private List<Option> users(Set<String> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		UserNames names = UserNames.of(db);
+		return db.queryList(SqlFragment.in("id", ids.stream().map(Long::valueOf).toList()).toSql(
+				"select id, firstname, lastname, login from users where").append("order by " + String.join(", ", names.orderIgnoreCase("users"))),
+				x -> new Option(String.valueOf(x.getLong("id")), names.name(x.getString("firstname"), x.getString("lastname"), x.getString("login"))));
 	}
 
 	private List<Option> cfOptions(Cf cf) {
@@ -582,7 +600,7 @@ public final class IssueEditService {
 		case "user", "version" -> {
 			Set<String> ids = recordOptions(cf, format, null);
 			if (format.equals("user")) {
-				yield principals(ids.stream().map(Long::valueOf).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
+				yield users(ids);
 			}
 			yield masters.sharedVersions(currentProjectId).stream().filter(v -> ids.contains(String.valueOf(v.id())))
 					.map(v -> new Option(String.valueOf(v.id()), v.name())).toList();

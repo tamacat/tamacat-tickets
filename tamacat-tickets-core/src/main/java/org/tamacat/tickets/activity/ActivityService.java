@@ -17,7 +17,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -583,7 +582,7 @@ public final class ActivityService {
 				+ " u.login u_login, u.type u_type from members m join users u on u.id = m.user_id join projects on projects.id = m.project_id"
 				+ " where u.type = 'User' and u.status = 1 and"), r -> new Author(r.getLong("id"), userName(r, names))));
 		authors.removeIf(a -> visibleActiveUser(String.valueOf(a.id()), user, access).isEmpty());
-		authors.sort(Comparator.comparing((Author a) -> a.name().toLowerCase(Locale.ROOT)).thenComparingLong(Author::id));
+		authors.sort(UserNames.byName((Author a) -> false, Author::name).thenComparingLong(Author::id));
 		return authors;
 	}
 

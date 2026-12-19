@@ -4,16 +4,17 @@
  */
 package org.tamacat.tickets.project;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -21,6 +22,7 @@ import java.util.Set;
 import org.tamacat.dao.BindValue;
 import org.tamacat.dao.PreparedSql;
 import org.tamacat.sql.Database;
+import org.tamacat.sql.Row;
 import org.tamacat.sql.SqlOperations;
 import org.tamacat.tickets.common.ForbiddenException;
 import org.tamacat.tickets.common.NotFoundException;
@@ -182,17 +184,25 @@ public final class ProjectSettingsService {
 	private List<Option> assignables(long projectId, Long current) {
 		UserNames names = UserNames.of(db);
 		boolean groups = "1".equals(settings.raw("issue_group_assignment").orElse("0").strip());
+		Set<Long> groupIds = new HashSet<>();
 		List<Option> list = new ArrayList<>(db.queryList(PreparedSql.of("select distinct u.id, u.type, u.firstname, u.lastname, u.login from users u"
 				+ " join members m on m.user_id = u.id join member_roles mr on mr.member_id = m.id join roles r on r.id = mr.role_id"
 				+ " where u.status = 1 and m.project_id = ? and r.assignable = ? and u.type in ('User'" + (groups ? ", 'Group'" : "") + ")",
-				projectId, true), r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))));
+				projectId, true), r -> option(r, names, groupIds)));
 		if (current != null && list.stream().noneMatch(o -> o.id() == current)) {
 			db.queryOne(PreparedSql.of("select id, type, firstname, lastname, login from users where id = ?", current),
-					r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5))))
-					.ifPresent(list::add);
+					r -> option(r, names, groupIds)).ifPresent(list::add);
 		}
-		list.sort(Comparator.comparing((Option o) -> o.name().toLowerCase(Locale.ROOT)).thenComparingLong(Option::id));
+		list.sort(UserNames.byName((Option o) -> groupIds.contains(o.id()), Option::name).thenComparingLong(Option::id));
 		return list;
+	}
+
+	/** A user or group of a row (id, type, firstname, lastname, login); the groups' ids are added to {@code groupIds}. */
+	private static Option option(Row r, UserNames names, Set<Long> groupIds) throws SQLException {
+		if (!"User".equals(r.getString(2))) {
+			groupIds.add(r.getLong(1));
+		}
+		return new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
 	}
 
 	/** {@code Role.givable}: roles given to members, by position. */
@@ -232,7 +242,7 @@ public final class ProjectSettingsService {
 	List<MemberView> members(Project p, List<Long> managed) {
 		UserNames names = UserNames.of(db);
 		List<Object[]> rows = db.queryList(PreparedSql.of("select m.id, m.user_id, u.type, u.firstname, u.lastname, u.login from members m"
-				+ " join users u on u.id = m.user_id where m.project_id = ? order by m.id", p.id()), r -> new Object[] { r.getLong(1), r.getLong(2),
+				+ " join users u on u.id = m.user_id where m.project_id = ? order by " + names.principalOrderIgnoreCase("u"), p.id()), r -> new Object[] { r.getLong(1), r.getLong(2),
 						r.getString(3), r.getString(4), r.getString(5), r.getString(6) });
 		List<MemberView> out = new ArrayList<>();
 		Map<MemberView, Integer> firstPosition = new LinkedHashMap<>();
@@ -266,19 +276,17 @@ public final class ProjectSettingsService {
 			out.add(mv);
 			firstPosition.put(mv, mrs.isEmpty() ? Integer.MAX_VALUE : (Integer) mrs.get(0)[4]);
 		}
-		out.sort(Comparator.comparing((MemberView m) -> firstPosition.get(m)).thenComparing(m -> m.name().toLowerCase(Locale.ROOT))
-				.thenComparingLong(MemberView::id));
+		out.sort(Comparator.comparing((MemberView m) -> firstPosition.get(m))); // stable: the principals stay in order
 		return out;
 	}
 
-	/** Principals that may become members: active users and groups that are not members yet. */
+	/** Principals that may become members ({@code sorted}): active users and groups that are not members yet. */
 	List<Option> candidates(Project p, UserAccount user, AccessControl access) {
 		UserNames names = UserNames.of(db);
 		return db.queryList(PreparedSql.of("select id, type, firstname, lastname, login from users where status = 1"
 				+ " and type in ('User', 'Group', 'GroupNonMember', 'GroupAnonymous')"
-				+ " and id not in (select user_id from members where project_id = ?)", p.id()),
-				r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5)))).stream()
-				.sorted(Comparator.comparing((Option o) -> o.name().toLowerCase(Locale.ROOT)).thenComparingLong(Option::id)).toList();
+				+ " and id not in (select user_id from members where project_id = ?) order by " + names.principalOrderIgnoreCase("users"), p.id()),
+				r -> new Option(r.getLong(1), names.principal(r.getString(2), r.getString(3), r.getString(4), r.getString(5))));
 	}
 
 	// =========================================================================================
