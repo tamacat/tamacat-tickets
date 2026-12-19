@@ -71,7 +71,7 @@ public final class TrackerAdmin {
 
 	/** {@code GET /trackers/new[?copy=id]}: the form of a new tracker (the first status, or a copy without name and position). */
 	public Detail newTracker(Long copyFrom) {
-		Long firstStatus = db.queryOne(PreparedSql.of("select id from issue_statuses order by position, id"), r -> r.getLong(1)).orElse(null);
+		Long firstStatus = db.queryOne(PreparedSql.of("select id from issue_statuses order by position, id limit 1"), r -> r.getLong(1)).orElse(null);
 		if (copyFrom != null) {
 			var src = db.queryOne(PreparedSql.of("select " + COLUMNS + " from trackers where id = ?", copyFrom), TrackerAdmin::map);
 			if (src.isPresent()) {
