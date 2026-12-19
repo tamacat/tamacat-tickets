@@ -15,4 +15,4 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | [ISSUES.md](ISSUES.md) | 未決事項と決定事項 |
 | [reference/](reference/README.md) | 検証用 Redmine 7.0.3 環境の作り方、スキーマ DDL、`schema_migrations` 一覧 |
 
-参考にした実装: [tamacat-monitor](https://github.com/tamacat/tamacat-monitor)（技術スタック、DAO、認証・パスキー、Cloudscape UI、コンテナ構成）
+参考にした実装: [tamacat-monitor](https://github.com/tamacat/tamacat-monitor)（技術スタック、DAO、認証・パスキー、Svelte の UI、コンテナ構成）

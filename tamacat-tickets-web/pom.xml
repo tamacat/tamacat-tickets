@@ -123,7 +123,7 @@
         <artifactId>maven-war-plugin</artifactId>
         <configuration>
           <webResources>
-            <!-- Cloudscape page bundles built by tamacat-tickets-ui (served under /static) -->
+            <!-- Svelte page bundles built by tamacat-tickets-ui (served under /static) -->
             <resource>
               <directory>../tamacat-tickets-ui/dist</directory>
               <excludes>

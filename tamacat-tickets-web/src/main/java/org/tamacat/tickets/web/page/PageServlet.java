@@ -22,7 +22,7 @@ import org.tamacat.tickets.web.Messages;
 import org.tamacat.tickets.web.WebSession;
 
 /**
- * Renders the page shell ({@code /WEB-INF/jsp/page.jsp}) that loads the Cloudscape bundle of a
+ * Renders the page shell ({@code /WEB-INF/jsp/page.jsp}) that loads the Svelte bundle of a
  * page (DESIGN.md 5.8). Page data comes from the JSON APIs; the shell passes only the bootstrap
  * object (user, CSRF token, language, read-only mode, messages).
  * <p>

@@ -1,0 +1,107 @@
+/*
+ * Color themes over the tokens of @tamacat/svelte-ui: <html data-color="tamacat | forest | sunset | slate">
+ * ("standard", the look of the library, changes nothing), together with data-theme="light | dark".
+ * The dark mode changes the accent and the navigation only.
+ */
+:root {
+  --radius-control: 6px;
+  --sidebar-strong: #ffffff;
+  --sidebar-hover: rgb(255 255 255 / 8%);
+}
+
+:root[data-color='tamacat'] {
+  --accent: #5b4bdb;
+  --accent-bg: #efedfc;
+  --bg: #f6f5fb;
+  --surface-2: #f1effa;
+  --sidebar: #2b2470;
+  --sidebar-fg: #d6d1ff;
+  --sidebar-dim: #aca4e6;
+  --sidebar-active: #43399c;
+  --radius: 14px;
+  --radius-control: 8px;
+}
+:root[data-color='tamacat'][data-theme='dark'] {
+  --accent: #a99cff;
+  --accent-bg: #2a2550;
+  --bg: #11151c;
+  --surface-2: #1f2531;
+  --sidebar: #17133d;
+  --sidebar-active: #332b7a;
+}
+
+:root[data-color='forest'] {
+  --accent: #0f7b6c;
+  --accent-bg: #e3f3ef;
+  --bg: #f3f7f5;
+  --surface-2: #ebf3f0;
+  --sidebar: #12352f;
+  --sidebar-fg: #bfe3db;
+  --sidebar-dim: #8dbab0;
+  --sidebar-active: #1f544a;
+  --radius: 10px;
+}
+:root[data-color='forest'][data-theme='dark'] {
+  --accent: #5fd3bf;
+  --accent-bg: #163d37;
+  --bg: #11151c;
+  --surface-2: #1f2531;
+  --sidebar: #0b211d;
+  --sidebar-active: #17433b;
+}
+
+:root[data-color='sunset'] {
+  --accent: #b83c14;
+  --accent-bg: #fdeee6;
+  --bg: #fbf7f2;
+  --surface-2: #f7f0e8;
+  --sidebar: #3b2418;
+  --sidebar-fg: #f3d4c3;
+  --sidebar-dim: #c9a38f;
+  --sidebar-active: #643c27;
+  --radius: 16px;
+  --radius-control: 10px;
+}
+:root[data-color='sunset'][data-theme='dark'] {
+  --accent: #ff9a6b;
+  --accent-bg: #4a2a1d;
+  --bg: #11151c;
+  --surface-2: #1f2531;
+  --sidebar: #24150d;
+  --sidebar-active: #4a2b1b;
+}
+
+:root[data-color='slate'] {
+  --accent: #1f2937;
+  --accent-bg: #eef0f3;
+  --bg: #f8fafc;
+  --surface-2: #f1f3f6;
+  --sidebar: #ffffff;
+  --sidebar-fg: #374151;
+  --sidebar-dim: #667085;
+  --sidebar-strong: #111827;
+  --sidebar-active: #e5e7eb;
+  --sidebar-hover: #f3f4f6;
+  --radius: 6px;
+  --radius-control: 4px;
+}
+:root[data-color='slate'][data-theme='dark'] {
+  --accent: #e5e7eb;
+  --accent-bg: #2b3340;
+  --bg: #11151c;
+  --surface-2: #1f2531;
+  --sidebar: #0c1119;
+  --sidebar-fg: #c0cad9;
+  --sidebar-dim: #8a95a6;
+  --sidebar-strong: #ffffff;
+  --sidebar-active: #2b3340;
+  --sidebar-hover: rgb(255 255 255 / 8%);
+}
+
+button,
+.button,
+input:not([type='checkbox'], [type='radio']),
+select,
+textarea {
+  border-radius: var(--radius-control);
+}

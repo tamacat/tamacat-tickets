@@ -31,7 +31,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 ### 1.3 対象外（当面）
 - Redmine のプラグイン（Ruby）の実行。プラグインが作ったテーブルは触らない。
 - リポジトリ（SCM）連携、メール受信（MailHandler）、LDAP 認証、OAuth2 プロバイダ（Doorkeeper）、Webhook、リアクション、インポート、ガントチャート。段階的に検討する（[ROADMAP.md](ROADMAP.md)）。
-- Redmine のテーマ・画面の再現。UI は Cloudscape で作り直す。
+- Redmine のテーマ・画面の再現。UI は Svelte（tamacat-svelte-ui）で作り直す。
 
 ### 1.4 ライセンス上の注意
 Redmine は GPL-2.0。tamacat-tickets は Apache-2.0（予定）とし、**Redmine のソースコード・ビュー・CSS・翻訳ファイル（`config/locales/*.yml`）を複製しない**。互換性はスキーマ・保存形式・外部仕様（REST API、URL）の観察に基づいて自前で実装する（ISSUES.md Q-02）。
@@ -66,7 +66,7 @@ tamacat-monitor の構成を踏襲する。
 | 言語 | Java 25 | 仮想スレッド、record、sealed |
 | Web/AP | tamacat-httpd 1.7 + Tomcat Embedded 11（tamacat-secure-embed） | Jakarta Servlet 6.1 / JSP 4.0。WAR を `webapps/` に配置 |
 | View | JSP + JSTL | 画面シェル、認証状態、CSRF、i18n 初期化 |
-| UI | Cloudscape Design System（React） | 画面ごとのアイランドを JSP に埋め込む（npm / esbuild はビルド時のみ） |
+| UI | Svelte 5 + tamacat-svelte-ui（共通部品。GitHub Release の tgz） | 画面ごとのアイランドを JSP に埋め込む（npm / esbuild はビルド時のみ） |
 | JSON | Jakarta JSON-P（Eclipse Parsson） | |
 | DB アクセス | tamacat-dao 2.0 改良版（tamacat-monitor-dao を流用） | bind 専用 SQL、方言、トランザクション、独自コネクションプール |
 | DB | MySQL 8.4 互換（本番）、H2 2.x MySQL モード（ローカル開発・テスト） | |
@@ -85,7 +85,7 @@ tamacat-monitor の構成を踏襲する。
 ## 3. 全体アーキテクチャ
 
 ```
-[Browser]  Cloudscape (React islands) + JSP
+[Browser]  Svelte (islands) + JSP
     │ HTTPS
 [tamacat-httpd 1.7 + Tomcat 11 Embed (secure-embed)]   ※同一プロセス
     └ tickets.war
@@ -110,7 +110,7 @@ tamacat-monitor の構成を踏襲する。
 | `tamacat-tickets-format` | CommonMark / Textile の HTML 変換、Redmine 記法、サニタイズ | 新規 |
 | `tamacat-tickets-storage` | `AttachmentStorage` SPI と `local` 実装 | 新規 |
 | `tamacat-tickets-storage-s3` | S3 互換実装（SigV4 自前） | 新規。別 JAR で、使わない環境には入れない |
-| `tamacat-tickets-ui` | Cloudscape React バンドル | `tamacat-monitor-ui`（DataTable、テーマ切替、パンくず、i18n） |
+| `tamacat-tickets-ui` | Svelte の画面バンドル（`src/pages` の `*.ts` が画面ごとの入口、`src/app` が画面間の共通部品、`src/lib` が API と定義） | `tamacat-monitor-ui`（画面の枠、パンくず、i18n） |
 | `tamacat-tickets-web` | Servlet / JSP / Filter / JSON API / REST API。WAR を生成 | `tamacat-monitor-admin`（Filter 群、ApiServlet 基盤、ログイン・MFA・パスキー API） |
 | `tamacat-tickets-httpd` | tamacat-httpd の `TomcatHandler` の拡張（クエリのエンコード）。`/app/conf` に置き、WAR には入れない | 新規 |
 | `tamacat-tickets-compat-test` | Redmine 7.0.3 コンテナとの正解比較テスト（4 章） | tamacat-monitor の `GoldenMaster` の考え方 |
@@ -122,7 +122,7 @@ tamacat-monitor の構成を踏襲する。
 - エンコードしていない `[ ]` や `|` を含むクエリ（`?f[]=status_id`、`?tracker_id=1|2`）は、tamacat-httpd 1.7 が 404（`java.net.URI` の解析）、`[ ]` は Tomcat が 400 で拒否し、`components.xml` では変えられない。`tamacat-tickets-httpd` の `QueryEncodingTomcatHandler` が、クエリの `` " < > [ \ ] ^ ` { | } ``（Tomcat の `relaxedQueryChars` で許せる文字と同じ）だけを `%xx` にしてから渡す。パスと不正な `%` は変えず、従来どおり拒否する。
 - 公開ポートと待ち受けポートをそろえる（tamacat-httpd 1.7 の Host ヘッダ書き換えの制約。tamacat-monitor ISSUES Q-07）。
 - Web 基盤（T-008）の Filter の順序：セキュリティヘッダ → CSRF → 参照専用（状態を変える要求を 503 `error.readOnly`。サインイン・サインアウト・言語の変更はセッションしか変えないので通す）→ 認証（`users` を要求ごとに読み直す。Redmine でロックされたユーザーはすぐにサインアウト。`must_change_passwd` ならパスワード変更画面だけ）→ 言語（セッションで選んだ言語 → `users.language` → Accept-Language → 英語）。
-- 画面はページごとの Cloudscape バンドルを JSP のシェル（`page.jsp`）が読み込む。データは JSON API から取り、シェルは起動用 JSON（ユーザー、CSRF トークン、言語、参照専用か、メッセージ）だけを `<script type="application/json">` で渡す（インラインスクリプトなし、CSP `script-src 'self'`）。画面の文言は自前で書き、Redmine の翻訳ファイルは使わない（1.4）。
+- 画面はページごとの Svelte のバンドルを JSP のシェル（`page.jsp`）が読み込む。データは JSON API から取り、シェルは起動用 JSON（ユーザー、CSRF トークン、言語、参照専用か、メッセージ）だけを `<script type="application/json">` で渡す（インラインスクリプトなし、CSP `script-src 'self'`）。画面の文言は自前で書き、Redmine の翻訳ファイルは使わない（1.4）。
 
 ### 3.2 パッケージ構成（core）
 ```
@@ -392,7 +392,7 @@ public interface AttachmentStorage {
   - Redmine 7.0.3 と突き合わせ済み（TwofaCompatTest：コードの受理と再利用の拒否、バックアップコード、誤ったコード、パスワード段階、設定による要求、暗号化された鍵）。
 
 ### 5.8 画面（UI）
-- tamacat-monitor と同じく **JSP がシェル、Cloudscape React のアイランドが各画面**。データは画面用 JSON API（`/api/ui/...`）から取得する。
+- tamacat-monitor と同じく **JSP がシェル、Svelte のアイランドが各画面**。データは画面用 JSON API（`/api/ui/...`）から取得する。
 - 主要画面と URL（Redmine と同じ形）：
 
 | 画面 | URL |
@@ -409,10 +409,10 @@ public interface AttachmentStorage {
 | 管理 | `/admin`、`/users`、`/groups`、`/roles`、`/trackers`、`/issue_statuses`、`/workflows`、`/custom_fields`、`/enumerations`、`/settings` |
 | アカウント | `/login`、`/logout`、`/my/account`、`/my/twofa/...` |
 
-- 一覧は tamacat-monitor の `DataTable`（プロパティフィルター、列設定、ページ分割）を基本にしつつ、**チケット一覧は件数が多いのでサーバー側で絞り込み・並べ替え・ページ分割**する（Redmine のクエリと同じ条件を API に渡す）。
+- 一覧は tamacat-svelte-ui の表（行の絞り込み、列設定、ページ分割）を基本にしつつ、**チケット一覧は件数が多いのでサーバー側で絞り込み・並べ替え・ページ分割**する（Redmine のクエリと同じ条件を API に渡す）。
 - テキスト入力は Markdown のプレビュー付きエディタ（サーバーで整形した HTML を表示）。
 - i18n：英語・日本語。文言は `messages*.properties` に自前で用意する（Redmine の翻訳ファイルは複製しない）。ただし**ステータス名・トラッカー名などは DB の値をそのまま表示する**。
-- 表示設定（テーマ・密度・ダークモード）は tamacat-monitor と同じ。
+- 表示設定（利用者ごと、ブラウザーの localStorage）：配色（システム・ライト・ダーク）と密度は tamacat-svelte-ui の `data-theme` / `data-density`。テーマ（Tamacat・フォレスト・サンセット・スレート・標準）は tamacat-svelte-ui にないので、その CSS 変数を `src/app/themes.css` の `data-color` で上書きする。ほかにチケット一覧の行の色分け。
 
 ### 5.9 Redmine 互換 REST API（T-401）
 `org.tamacat.tickets.web.rest`（`RestFilter`、`RestApi` のルート表、リソースごとのクラス）。Redmine と同じ URL に `.json` を付けた要求に答える。
@@ -691,7 +691,7 @@ Redmine 7.0.3 の `CalendarsController#show` と `Redmine::Helpers::Calendar`。
 - **月**：`year`（1900 より大きいとき）と `month`（1〜12、`year` があるときだけ）、ほかは利用者の時間帯の今日の月。表示は月の最初の日を含む週の最初の日から、最後の日を含む週の最後の日まで。週の始まりは設定 `start_of_week` が 1・6・7 のときその曜日、ほかは日曜（英語・日本語の `general_first_day_of_week`）。週番号は `Calendar#week_number`。休日（`non_working_week_days`）と今日は色を変える。
 - **絞り込み**：チケット一覧と同じ（`query_id` の保存したクエリ、フィルターのパラメーター、どちらもなければ既定のクエリか未完了）。グループと並べ替えは使わない。チケットは開始日か期日がその範囲にあるもの（`issues.id DESC`）。バージョンは、見えるもの（`view_issues`）でクエリのプロジェクト（サブプロジェクトの扱いを含む `project_statement`）の、期日がその範囲にあるもの。フィルターの値が誤っていればカレンダーの代わりにエラーを出す。
 - **表示**：日ごとに、その日が期日のもの（チケット、続いてバージョン）、その日が開始日のチケットの順で、重ねて出さない（`Calendar#events_on`）。チケットは開始・終了・開始と終了の印、「トラッカー #番号: 題名（30 文字まで）」、ツールチップに Redmine と同じ項目（プロジェクト・ステータスと完了日・開始日・期日・担当者・優先度）。ほかのプロジェクトのものは「プロジェクト名 - 」を前に付ける。
-- **画面**：フィルター（チケット一覧と共通の部品 `lib/filters.tsx` に移した）、前月・来月、月と年の選択、適用・クリア、保存したクエリの選択。保存・編集・削除はチケット一覧で行う（カレンダーからはしない）。プロジェクトの概要に「カレンダー」へのリンク。
+- **画面**：フィルター（チケット一覧と共通の部品 `app/FilterRows.svelte` に移した）、前月・来月、月と年の選択、適用・クリア、保存したクエリの選択。保存・編集・削除はチケット一覧で行う（カレンダーからはしない）。プロジェクトの概要に「カレンダー」へのリンク。
 - 確かめたこと：Redmine 7.0.3 と同じ DB で、全体・プロジェクト・翌月・全ステータス・保存したクエリ 2 件（見えないものは 404）・誤った月・月だけ・権限のないプロジェクト（403）・バージョンだけのプロジェクトの 10 通りについて、Redmine の画面の各日の内容（チケットとバージョン、順番、開始・終了の印、ほかの月の日、週番号）とこの API の結果が一致すること。画面をブラウザーで確認。
 
 ### 5.34 ガントチャート（T-606）

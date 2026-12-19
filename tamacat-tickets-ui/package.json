@@ -2,25 +2,23 @@
   "name": "tamacat-tickets-ui",
   "version": "0.1.0",
   "private": true,
-  "description": "Cloudscape page bundles for tamacat-tickets",
+  "description": "Svelte page bundles for tamacat-tickets",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && node build.mjs",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build": "npm run typecheck && node build.mjs",
     "sbom": "cyclonedx-npm --omit dev --spec-version 1.6 --output-reproducible --output-format JSON --output-file target/bom.json"
   },
   "dependencies": {
-    "@cloudscape-design/components": "3.0.1436",
-    "@cloudscape-design/global-styles": "1.0.73",
+    "@tamacat/svelte-ui": "https://github.com/tamacat/tamacat-svelte-ui/releases/download/v0.1.0/tamacat-svelte-ui-0.1.0.tgz",
     "qrcode-generator": "2.0.4",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "svelte": "5.61.1"
   },
   "devDependencies": {
     "@cyclonedx/cyclonedx-npm": "7.0.1",
-    "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
+    "@sveltejs/ts-content-mapper": "0.2.1",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "svelte-check": "4.8.1",
+    "typescript": "7.1.2"
   }
 }
