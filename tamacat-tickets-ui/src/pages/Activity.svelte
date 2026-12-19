@@ -6,9 +6,10 @@
 
   import { api, errorText } from '../lib/api';
   import { boot, t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { projectPath } from '../lib/projects';
   import { titleAndHref, type ActivityData } from '../app/activity-data.ts';
-  import { formatDate, today } from '../app/days.ts';
+  import { today } from '../app/days.ts';
   import { flash } from '../app/flash.svelte.ts';
   import Shell from '../app/Shell.svelte';
 
@@ -78,14 +79,14 @@
 <Shell active="/activity" {title} path={projectKey
   ? [{ text: t('nav.projects'), href: '/projects' }, { text: data?.project?.name ?? projectKey, href: projectPath(projectKey) }, { text: t('activity.title'), href: `${projectPath(projectKey)}/activity` }]
   : [{ text: t('activity.title'), href: '/activity' }]}>
-  {#snippet description()}{data ? t('activity.range', { from: data.from, to: data.to }) : ''}{/snippet}
+  {#snippet description()}{data ? t('activity.range', { from: dateText(data.from), to: dateText(data.to) }) : ''}{/snippet}
   {#if !data}
     <Spinner />
   {:else}
     <div class="ttkt-side">
       <div class="stack" class:busy={loading}>
         {#each data.eventDays as d (d.date)}
-          <Section title={d.date === today() ? t('activity.today') : formatDate(d.date)}>
+          <Section title={d.date === today() ? t('activity.today') : dateText(d.date)}>
             <div class="ttkt-events">
               {#each d.events as e (`${e.kind}-${e.id}`)}
                 {@const [text, href] = titleAndHref(e)}

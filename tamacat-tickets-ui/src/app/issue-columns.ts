@@ -1,5 +1,6 @@
 // The columns of the issue list and the marks of its rows.
 import { t } from '../lib/boot';
+import { dateText } from '../lib/dates';
 import { formatTime, type IssueRow } from '../lib/issues';
 import { today } from './days.ts';
 import { priorityLevel } from './values.ts';
@@ -16,8 +17,8 @@ export const COLUMNS: Record<string, { label: string; text: (i: IssueRow) => str
   updated_on: { label: 'field.updatedOn', text: (i) => formatTime(i.updatedOn) },
   category: { label: 'field.category', text: (i) => i.category?.name ?? '' },
   fixed_version: { label: 'field.fixedVersion', text: (i) => i.fixedVersion?.name ?? '' },
-  start_date: { label: 'field.startDate', text: (i) => i.startDate ?? '' },
-  due_date: { label: 'field.dueDate', text: (i) => i.dueDate ?? '' },
+  start_date: { label: 'field.startDate', text: (i) => dateText(i.startDate) },
+  due_date: { label: 'field.dueDate', text: (i) => dateText(i.dueDate) },
   estimated_hours: { label: 'field.estimatedHours', text: (i) => i.estimatedHours?.toFixed(2) ?? '' },
   done_ratio: { label: 'field.doneRatio', text: (i) => (i.doneRatio == null ? '' : `${i.doneRatio}%`) },
   is_private: { label: 'field.private', text: (i) => t(i.isPrivate ? 'common.yes' : 'common.no') },

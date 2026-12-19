@@ -54,9 +54,10 @@
   import { SvelteSet } from 'svelte/reactivity';
 
   import { t, url } from '../lib/boot';
+  import { dateText, monthText } from '../lib/dates';
   import { issuePath } from '../lib/issues';
   import { projectPath } from '../lib/projects';
-  import { addDays, addMonths, cwday, cweek, daysBetween, formatDate, monthName, parse, shortDayName } from './days.ts';
+  import { addDays, addMonths, cwday, cweek, daysBetween, monthName, parse, shortDayName } from './days.ts';
 
   /** The Gantt chart (T-606), at the positions the server computed. Read only. */
   let { data, relations }: { data: Chart; relations: boolean } = $props();
@@ -104,7 +105,7 @@
     let left = 0;
     for (let m = 0, f = from; m < data.months; m++, f = addMonths(f, 1)) {
       const w = daysBetween(f, addMonths(f, 1)) * zoom;
-      cells.push({ left, width: w, text: `${f.getUTCFullYear()}-${f.getUTCMonth() + 1}`, title: `${monthName(f.getUTCMonth() + 1)} ${f.getUTCFullYear()}` });
+      cells.push({ left, width: w, text: monthText(f.getUTCFullYear(), f.getUTCMonth() + 1), title: `${monthName(f.getUTCMonth() + 1)} ${f.getUTCFullYear()}` });
       left += w;
     }
     return cells;
@@ -161,8 +162,8 @@
       '',
       `${t('field.project')}: ${i.project.name}`,
       `${t('field.status')}: ${i.status}`,
-      `${t('field.startDate')}: ${formatDate(i.startDate)}`,
-      `${t('field.dueDate')}: ${formatDate(i.dueDate)}`,
+      `${t('field.startDate')}: ${dateText(i.startDate)}`,
+      `${t('field.dueDate')}: ${dateText(i.dueDate)}`,
       `${t('field.assignedTo')}: ${i.assignedTo ?? ''}`,
       `${t('field.priority')}: ${i.priority}`,
     ].join('\n');
@@ -218,7 +219,7 @@
           <div class="tip" title={tooltip(r)} style:top="{top(n)}px" style:left="{c.barStart}px" style:width="{c.barEnd - c.barStart}px"></div>
         {/if}
       {/each}
-      {#if todayLeft !== null}<div class="today" title={formatDate(data.today)} style:left="{todayLeft}px" style:top="{headers + 1}px" style:height="{body}px"></div>{/if}
+      {#if todayLeft !== null}<div class="today" title={dateText(data.today)} style:left="{todayLeft}px" style:top="{headers + 1}px" style:height="{body}px"></div>{/if}
       {#if arrows.length > 0}
         <svg {width} height={headers + body} aria-hidden="true">
           {#each arrows as a (a.key)}<polyline points={a.points} fill="none" stroke={a.color} stroke-width="1.5" /><polygon points={a.head} fill={a.color} />{/each}

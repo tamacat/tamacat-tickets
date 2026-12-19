@@ -6,6 +6,7 @@
 
   import { api, errorText } from '../lib/api';
   import { t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { issuePath } from '../lib/issues';
   import { projectPath } from '../lib/projects';
   import FileInput from '../app/FileInput.svelte';
@@ -130,7 +131,7 @@
           { id: 'user', header: t('field.user'), text: (e) => e.user },
           { id: 'activity', header: t('timelog.activity'), text: (e) => e.activity },
           { id: 'issue', header: t('timelog.issue'), text: (e) => e.issue ?? '', cell: entryIssue },
-          { id: 'spentOn', header: t('timelog.date'), text: (e) => e.spentOn },
+          { id: 'spentOn', header: t('timelog.date'), text: (e) => dateText(e.spentOn) },
           { id: 'hours', header: t('timelog.hours'), text: (e) => e.hours.toFixed(2) },
           { id: 'comments', header: t('timelog.comments'), text: (e) => e.comments },
         ]} />

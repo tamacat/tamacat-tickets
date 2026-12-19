@@ -130,7 +130,7 @@
             { id: 'ja', text: '日本語', checked: boot.locale === 'ja' },
             { id: 'logout', text: t('nav.logout'), separated: true },
           ]}>
-          {#snippet trigger()}<Icon name="user" />{boot.user?.name}<Icon name="down" />{/snippet}
+          {#snippet trigger()}<Icon name="user" /><span class="user">{boot.user?.name}</span><Icon name="down" />{/snippet}
         </Menu>
       {/if}
     </header>
@@ -301,6 +301,17 @@
   @media (max-width: 860px) {
     main {
       padding: 12px;
+    }
+    /* room for the path: the page and the one above it */
+    .path > :global(:not(:nth-last-child(-n + 3))) {
+      display: none;
+    }
+    .user {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
     aside,
     aside.closed {

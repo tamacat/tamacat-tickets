@@ -6,12 +6,13 @@
 
   import { api, errorText } from '../lib/api';
   import { boot, t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { projectPath } from '../lib/projects';
   import { loadMenu, runAction, type ContextMenuData } from '../app/bulk.ts';
   import CsvExport from '../app/CsvExport.svelte';
   import DeleteIssues from '../app/DeleteIssues.svelte';
   import FilterRows from '../app/FilterRows.svelte';
-  import { filterParams, setCurrentOptions, type Filter, type Options } from '../app/filters.ts';
+  import { fieldDef, filterParams, setCurrentOptions, type Filter, type Options } from '../app/filters.ts';
   import { flash } from '../app/flash.svelte.ts';
   import { COLUMNS } from '../app/issue-columns.ts';
   import IssueMenu from '../app/IssueMenu.svelte';
@@ -198,10 +199,12 @@
   const totalText = (values: Record<string, number>) =>
     Object.entries(values).map(([k, v]) => `${totalLabel(k)}: ${k.startsWith('cf_') && Number.isInteger(v) ? v : v.toFixed(2)}`).join('  ');
 
+  const isDate = (column: string | null | undefined) => !!column && ['date', 'date_past'].includes(fieldDef(column)?.type ?? '');
+
   function groupLabel(g: Group): string {
     if (g.label === null) return t('query.none');
     const by = data?.query.groupBy;
-    return by === 'is_private' ? t(g.label === '1' ? 'common.yes' : 'common.no') : by === 'done_ratio' ? `${g.label}%` : g.label;
+    return by === 'is_private' ? t(g.label === '1' ? 'common.yes' : 'common.no') : by === 'done_ratio' ? `${g.label}%` : /^\d{4}-\d\d-\d\d$/.test(g.label) && isDate(by) ? dateText(g.label) : g.label;
   }
 
   const project = $derived(data?.project);

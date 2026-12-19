@@ -35,9 +35,9 @@
 
 <script lang="ts">
   import { t, url } from '../lib/boot';
-  import { dayText } from '../lib/dates';
+  import { dateText, dayText } from '../lib/dates';
   import { issuePath } from '../lib/issues';
-  import { addDays, cwday, cweek, dayName, formatDate, iso, parse, shortDayName } from './days.ts';
+  import { addDays, cwday, cweek, dayName, iso, parse, shortDayName } from './days.ts';
 
   /** The month with the issues and versions on their days (Redmine's calendar). */
   let { data }: { data: Month } = $props();
@@ -76,8 +76,8 @@
     '',
     `${t('field.project')}: ${i.project.name}`,
     `${t('field.status')}: ${i.status}${i.closed && i.closedOn ? ` (${dayText(i.closedOn)})` : ''}`,
-    `${t('field.startDate')}: ${formatDate(i.startDate)}`,
-    `${t('field.dueDate')}: ${formatDate(i.dueDate)}`,
+    `${t('field.startDate')}: ${dateText(i.startDate)}`,
+    `${t('field.dueDate')}: ${dateText(i.dueDate)}`,
     `${t('field.assignedTo')}: ${i.assignedTo ?? ''}`,
     `${t('field.priority')}: ${i.priority}`,
   ].join('\n');
@@ -107,7 +107,7 @@
               <div class="day">{day.getUTCDate()} <span class="muted small">({shortDayName(cwday(day))})</span></div>
               {#each ending.get(key) ?? [] as i (i.id)}{@render issue(i, key)}{/each}
               {#each versions.get(key) ?? [] as v (v.id)}
-                <div class="event" title={formatDate(v.date)}><span aria-hidden="true">📦</span> {data.project?.id === v.project.id ? '' : `${v.project.name} - `}<a href={url(`/versions/${v.id}`)}>{v.name}</a></div>
+                <div class="event" title={dateText(v.date)}><span aria-hidden="true">📦</span> {data.project?.id === v.project.id ? '' : `${v.project.name} - `}<a href={url(`/versions/${v.id}`)}>{v.name}</a></div>
               {/each}
               {#each starting.get(key) ?? [] as i (i.id)}{@render issue(i, key)}{/each}
             </td>

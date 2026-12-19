@@ -3,6 +3,7 @@
 
   import { api, errorText } from '../lib/api';
   import { t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { projectPath } from '../lib/projects';
   import { ask } from '../app/ask.svelte.ts';
   import { flash } from '../app/flash.svelte.ts';
@@ -91,7 +92,7 @@
 <ServerTable rows={rows ?? []} empty={t(rows ? 'roadmap.noData' : 'common.loading')} columns={[
   { id: 'name', header: t('version.name'), cell: nameCell, rowHeader: true },
   { id: 'default', header: t('version.defaultVersion'), cell: defaultCell },
-  { id: 'date', header: t('version.effectiveDate'), text: (v) => v.version.effectiveDate ?? '', nowrap: true },
+  { id: 'date', header: t('version.effectiveDate'), text: (v) => dateText(v.version.effectiveDate), nowrap: true },
   { id: 'description', header: t('field.description'), text: (v) => v.version.description ?? '' },
   { id: 'status', header: t('field.status'), text: (v) => t(`version.status.${v.version.status}`), nowrap: true },
   { id: 'sharing', header: t('version.sharing'), text: (v) => t(`version.sharing.${v.version.sharing}`) },

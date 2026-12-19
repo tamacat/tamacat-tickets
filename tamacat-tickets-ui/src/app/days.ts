@@ -1,6 +1,5 @@
 // Plain dates ("YYYY-MM-DD") of the calendar, the Gantt chart and the forms, counted in UTC.
 import { boot } from '../lib/boot';
-import { dateText } from '../lib/dates';
 
 export const parse = (s: string) => new Date(`${s}T00:00:00Z`);
 export const iso = (d: Date) => d.toISOString().substring(0, 10);
@@ -30,4 +29,3 @@ export const dayName = (wday: number) => weekday(wday, 'long');
 export const shortDayName = (wday: number) => weekday(wday, 'short');
 export const monthName = (m: number) =>
   new Intl.DateTimeFormat(boot.locale, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2023, m - 1, 1)));
-export const formatDate = (s: string | null | undefined) => (s ? dateText(parse(s)) : '');

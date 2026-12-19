@@ -8,6 +8,7 @@
 
   import { api, errorText } from '../lib/api';
   import { boot, t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { formatTime, hoursText, issuePath, type IssueRow } from '../lib/issues';
   import { projectPath } from '../lib/projects';
   import { revisionPath } from '../lib/repository';
@@ -135,9 +136,9 @@
           {#if i.parentId}<div>{t('field.parent')}: <a href={url(issuePath(i.parentId))}>#{i.parentId}</a></div>{/if}
           <dl class="facts">
             <div><dt>{t('field.status')}</dt><dd>{i.status.name}</dd></div>
-            {#if enabled('start_date')}<div><dt>{t('field.startDate')}</dt><dd>{i.startDate ?? '-'}</dd></div>{/if}
+            {#if enabled('start_date')}<div><dt>{t('field.startDate')}</dt><dd>{dateText(i.startDate) || '-'}</dd></div>{/if}
             {#if enabled('priority_id')}<div><dt>{t('field.priority')}</dt><dd>{i.priority.name}</dd></div>{/if}
-            {#if enabled('due_date')}<div><dt>{t('field.dueDate')}</dt><dd>{i.dueDate ?? '-'}</dd></div>{/if}
+            {#if enabled('due_date')}<div><dt>{t('field.dueDate')}</dt><dd>{dateText(i.dueDate) || '-'}</dd></div>{/if}
             {#if enabled('assigned_to_id')}<div><dt>{t('field.assignedTo')}</dt><dd>{i.assignedTo?.name ?? '-'}</dd></div>{/if}
             {#if enabled('done_ratio')}<div><dt>{t('field.doneRatio')}</dt><dd class="done"><progress max="100" value={i.doneRatio ?? 0} aria-label={t('field.doneRatio')}></progress>{i.doneRatio ?? 0}%</dd></div>{/if}
             {#if data.showCategory}<div><dt>{t('field.category')}</dt><dd>{i.category?.name ?? '-'}</dd></div>{/if}

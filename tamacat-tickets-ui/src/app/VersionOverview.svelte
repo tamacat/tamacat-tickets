@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { projectPath } from '../lib/projects';
   import { daysBetween, parse, today } from './days.ts';
   import type { Item } from './version-data.ts';
@@ -24,7 +25,7 @@
 {#snippet count(n: number, status: string, text: string)}{#if n > 0}<a href={issues(status)}>{text}</a>{:else}{text}{/if}{/snippet}
 
 {#if v.effectiveDate}
-  <div>{#if item.completed}{v.effectiveDate}{:else}<strong>{days < 0 ? t('roadmap.late', { days: -days }) : days === 0 ? t('roadmap.dueToday') : t('roadmap.dueIn', { days })}</strong> ({v.effectiveDate}){/if}</div>
+  <div>{#if item.completed}{dateText(v.effectiveDate)}{:else}<strong>{days < 0 ? t('roadmap.late', { days: -days }) : days === 0 ? t('roadmap.dueToday') : t('roadmap.dueIn', { days })}</strong> ({dateText(v.effectiveDate)}){/if}</div>
 {/if}
 {#if v.description}<div>{v.description}</div>{/if}
 {#if item.customValues.length > 0}<dl class="facts">{#each item.customValues as c, i (i)}<div><dt>{c.name}</dt><dd>{c.value}</dd></div>{/each}</dl>{/if}

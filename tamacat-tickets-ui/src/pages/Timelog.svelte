@@ -6,6 +6,7 @@
 
   import { api, errorText } from '../lib/api';
   import { boot, t, url } from '../lib/boot';
+  import { dateText } from '../lib/dates';
   import { issuePath } from '../lib/issues';
   import { projectPath } from '../lib/projects';
   import { ask } from '../app/ask.svelte.ts';
@@ -113,7 +114,7 @@
       </div>
       <ServerTable rows={data.entries} empty={t('timelog.noEntries')} sort={data.query.sort[0]} onsort={(c, desc) => go({ sort: desc ? `${c}:desc` : c })} columns={[
         ...(data.project ? [] : [{ id: 'project', header: t('field.project'), sort: 'project', cell: projectCell }]),
-        { id: 'spent_on', header: t('timelog.date'), sort: 'spent_on', text: (e) => e.spentOn, nowrap: true },
+        { id: 'spent_on', header: t('timelog.date'), sort: 'spent_on', text: (e) => dateText(e.spentOn), nowrap: true },
         { id: 'user', header: t('field.user'), sort: 'user', text: (e) => e.user.name, nowrap: true },
         { id: 'activity', header: t('timelog.activity'), sort: 'activity', text: (e) => e.activity.name, nowrap: true },
         { id: 'issue', header: t('timelog.issue'), sort: 'issue', cell: issueCell },

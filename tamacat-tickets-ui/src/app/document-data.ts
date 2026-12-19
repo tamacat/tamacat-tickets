@@ -1,5 +1,6 @@
 // Documents (T-603) as /api/documents gives them. Redmine's /projects/{id}/documents[/new], /documents/{id}[/edit].
 import { t } from '../lib/boot';
+import { dateText } from '../lib/dates';
 import type { CustomField } from './CustomFields.svelte';
 import { projectCrumbs, segments, type Crumb, type ProjectRef } from './crumbs.ts';
 
@@ -53,8 +54,10 @@ export function groups(docs: Doc[], sortBy: SortBy): { key: string; label: strin
     let key: string;
     let label: string;
     let order: string | number;
-    if (sortBy === 'date') key = label = order = dayOf(d.updatedOn);
-    else if (sortBy === 'title') key = label = order = (Array.from(d.title)[0] ?? '').toUpperCase();
+    if (sortBy === 'date') {
+      key = order = dayOf(d.updatedOn);
+      label = dateText(key);
+    } else if (sortBy === 'title') key = label = order = (Array.from(d.title)[0] ?? '').toUpperCase();
     else if (sortBy === 'author') {
       key = String(d.lastAuthor!.id);
       label = d.lastAuthor!.name;

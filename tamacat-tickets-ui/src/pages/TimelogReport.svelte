@@ -5,6 +5,7 @@
 
   import { api, errorText } from '../lib/api';
   import { t, url } from '../lib/boot';
+  import { dateText, monthText } from '../lib/dates';
   import { flash } from '../app/flash.svelte.ts';
   import ServerTable from '../app/ServerTable.svelte';
   import Shell from '../app/Shell.svelte';
@@ -70,6 +71,13 @@
     const text = (l: Line) => l.values.map((v, i) => name(data!.criteria[i], v)).join('\u0000');
     return [...found.values()].sort((a, b) => text(a).localeCompare(text(b)));
   });
+  /** The server's "2026-12-01", "2026-12", "2026-49" (a week) or "2026". */
+  function periodText(p: string): string {
+    if (data?.columns === 'day') return dateText(p);
+    if (data?.columns !== 'month') return p;
+    const [year, month] = p.split('-').map(Number);
+    return monthText(year!, month!);
+  }
   const periodTotal = (p: string) => lines.reduce((s, l) => s + (l.byPeriod.get(p) ?? 0), 0);
 </script>
 
@@ -92,7 +100,7 @@
       {:else}
         <ServerTable rows={lines} empty={t('timelog.noEntries')} columns={[
           ...data.criteria.map((c, i) => ({ id: c, header: label(c), text: (l: Line) => name(c, l.values[i]) })),
-          ...data.periods.map((p) => ({ id: `p-${p}`, header: p, end: true, text: (l: Line) => (l.byPeriod.get(p) ? hours(l.byPeriod.get(p)!) : '') })),
+          ...data.periods.map((p) => ({ id: `p-${p}`, header: periodText(p), end: true, text: (l: Line) => (l.byPeriod.get(p) ? hours(l.byPeriod.get(p)!) : '') })),
           { id: 'total', header: t('timelog.total'), end: true, text: (l: Line) => hours(l.total) },
         ]}>
           {#snippet foot()}

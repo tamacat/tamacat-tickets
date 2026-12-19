@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { IssueRow } from '../lib/issues';
+  import { dateText } from '../lib/dates';
 
   export interface Group {
     key: string;
@@ -112,7 +113,7 @@
   {#if c === 'project'}<a href={url(projectPath(i.project.identifier))}>{i.project.name}</a>
   {:else if c === 'subject'}<a href={url(`/issues/${i.id}`)}>{i.subject}</a>
   {:else if c === 'parent'}{#if i.parentId}<a href={url(`/issues/${i.parentId}`)}>#{i.parentId}</a>{/if}
-  {:else if c === 'due_date' && overdue(i)}<span class="ttkt-overdue">{i.dueDate}</span>
+  {:else if c === 'due_date' && overdue(i)}<span class="ttkt-overdue">{dateText(i.dueDate)}</span>
   {:else}{COLUMNS[c].text(i)}{/if}
 {/snippet}
 
