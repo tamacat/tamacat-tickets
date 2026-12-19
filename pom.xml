@@ -51,7 +51,7 @@
     <parsson.version>1.1.9</parsson.version>
     <commonmark.version>0.33.0</commonmark.version>
     <jsoup.version>1.24.1</jsoup.version>
-    <angus-mail.version>2.0.3</angus-mail.version>
+    <angus-mail.version>2.0.5</angus-mail.version>
     <jstl-api.version>3.0.2</jstl-api.version>
     <jstl-impl.version>3.0.1</jstl-impl.version>
 
