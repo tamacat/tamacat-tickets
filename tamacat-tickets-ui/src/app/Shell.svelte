@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import Alert from '@tamacat/svelte-ui/Alert.svelte';
   import Icon from '@tamacat/svelte-ui/Icon.svelte';
   import Menu from '@tamacat/svelte-ui/Menu.svelte';
@@ -33,8 +34,38 @@
   ];
 
   let display = $state(false);
-  let nav = $state(false);
+  // On a narrow page the navigation lies over the page and starts closed; beside it, the choice is kept in the browser.
+  const NAV = 'ttkt.ui.nav';
+  const narrow = new MediaQuery('max-width: 860px');
+  let over = $state(false);
+  let beside = $state(stored() !== 'closed');
+  const open = $derived(narrow.current ? over : beside);
+  let toggle = $state<HTMLButtonElement>();
+  let closer = $state<HTMLButtonElement>();
   takeFlashes();
+
+  function stored(): string | null {
+    try {
+      return window.localStorage.getItem(NAV);
+    } catch {
+      return null; // storage off
+    }
+  }
+
+  async function show(value: boolean) {
+    if (narrow.current) {
+      over = value;
+      await tick();
+      (value ? closer : toggle)?.focus();
+      return;
+    }
+    beside = value;
+    try {
+      window.localStorage.setItem(NAV, value ? 'open' : 'closed');
+    } catch {
+      // storage off: for this page only
+    }
+  }
 
   async function onMenu(id: string) {
     try {
@@ -55,12 +86,15 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape') nav = false; }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && over && narrow.current) void show(false); }} />
 
 <div class="frame">
   {#if navigation}
-    <aside class:open={nav}>
-      <a class="brand" href={url('/')}>{t('app.title')}</a>
+    <aside class:over class:closed={!beside}>
+      <div class="top">
+        <a class="brand" href={url('/')}>{t('app.title')}</a>
+        <button bind:this={closer} type="button" class="ghost icon close" aria-label={t('ui.close')} title={t('ui.close')} onclick={() => void show(false)}><Icon name="close" /></button>
+      </div>
       <nav id="navigation" aria-label={t('ui.navigation')}>
         {#each links as [key, href] (href)}
           <a href={url(href)} aria-current={href === active ? 'page' : undefined}>{t(key)}</a>
@@ -71,12 +105,12 @@
         {/if}
       </nav>
     </aside>
-    {#if nav}<button type="button" class="veil" aria-label={t('ui.close')} onclick={() => (nav = false)}></button>{/if}
+    {#if over}<button type="button" class="veil" tabindex="-1" aria-label={t('ui.close')} onclick={() => void show(false)}></button>{/if}
   {/if}
 
   <div class="main">
     <header>
-      {#if navigation}<span class="toggle"><button type="button" class="ghost icon" aria-label={t('ui.navigation')} aria-expanded={nav} aria-controls="navigation" onclick={() => (nav = true)}><Icon name="menu" /></button></span>{/if}
+      {#if navigation}<button bind:this={toggle} type="button" class="ghost icon" aria-label={t('ui.navigation')} title={t('ui.navigation')} aria-expanded={open} aria-controls="navigation" onclick={() => void show(!open)}><Icon name="menu" /></button>{/if}
       <nav class="path" aria-label={t('nav.breadcrumbs')}>
         {#each path.length > 0 ? [{ text: t('nav.home'), href: '/' }, ...path] : [] as p, i (i)}
           {#if i > 0}<span class="muted" aria-hidden="true">/</span>{/if}
@@ -143,6 +177,22 @@
     outline-color: var(--sidebar-fg);
     outline-offset: -2px;
   }
+  aside.closed {
+    display: none;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 8px;
+  }
+  .top .close {
+    display: none;
+    color: inherit;
+  }
+  .top .close:hover {
+    background: var(--sidebar-hover);
+  }
   aside .brand {
     padding: 12px 18px;
     font-size: var(--fs-l);
@@ -185,7 +235,7 @@
     align-items: center;
     gap: 8px;
     min-height: 40px;
-    padding: 4px 8px 4px 20px;
+    padding: 4px 8px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
@@ -244,22 +294,17 @@
     margin-top: 2px;
     overflow-wrap: anywhere;
   }
-  .toggle,
   .veil {
     display: none;
   }
 
   @media (max-width: 860px) {
-    .toggle {
-      display: block;
-    }
-    header {
-      padding-left: 8px;
-    }
     main {
       padding: 12px;
     }
-    aside {
+    aside,
+    aside.closed {
+      display: flex;
       position: fixed;
       inset: 0 auto 0 0;
       width: 220px;
@@ -268,11 +313,16 @@
       translate: -100% 0;
       transition: translate 0.15s, visibility 0.15s;
     }
-    aside.open {
+    aside.over {
       visibility: visible;
+      transition: translate 0.15s; /* visible at once: it gets the focus */
       translate: 0 0;
     }
-    .veil {
+    .top .close {
+      display: inline-flex;
+    }
+    .veil,
+    .veil:hover:not(:disabled) {
       display: block;
       position: fixed;
       inset: 0;

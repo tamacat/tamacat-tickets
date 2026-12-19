@@ -412,7 +412,7 @@ public interface AttachmentStorage {
 - 一覧は tamacat-svelte-ui の表（行の絞り込み、列設定、ページ分割）を基本にしつつ、**チケット一覧は件数が多いのでサーバー側で絞り込み・並べ替え・ページ分割**する（Redmine のクエリと同じ条件を API に渡す）。
 - テキスト入力は Markdown のプレビュー付きエディタ（サーバーで整形した HTML を表示）。
 - i18n：英語・日本語。文言は `messages*.properties` に自前で用意する（Redmine の翻訳ファイルは複製しない）。ただし**ステータス名・トラッカー名などは DB の値をそのまま表示する**。
-- 表示設定（利用者ごと、ブラウザーの localStorage）：配色（システム・ライト・ダーク）と密度は tamacat-svelte-ui の `data-theme` / `data-density`。テーマ（Tamacat・フォレスト・サンセット・スレート・標準）は tamacat-svelte-ui にないので、その CSS 変数を `src/app/themes.css` の `data-color` で上書きする。ほかにチケット一覧の行の色分け。
+- 表示設定（利用者ごと、ブラウザーの localStorage）：配色（システム・ライト・ダーク）と密度は tamacat-svelte-ui の `data-theme` / `data-density`。テーマ（Tamacat・フォレスト・サンセット・スレート・標準）は tamacat-svelte-ui にないので、その CSS 変数を `src/app/themes.css` の `data-color` で上書きする。ほかにチケット一覧の行の色分け。左メニューは見出しのボタンで開閉し、広い画面での開閉もブラウザーに残す。
 
 ### 5.9 Redmine 互換 REST API（T-401）
 `org.tamacat.tickets.web.rest`（`RestFilter`、`RestApi` のルート表、リソースごとのクラス）。Redmine と同じ URL に `.json` を付けた要求に答える。
