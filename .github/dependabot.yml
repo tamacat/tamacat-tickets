@@ -10,10 +10,8 @@ updates:
     schedule:
       interval: weekly
     groups:
-      cloudscape:
-        patterns: ["@cloudscape-design/*"]
-      react:
-        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      svelte:
+        patterns: ["svelte", "svelte-check", "@sveltejs/*"]
   - package-ecosystem: docker
     directory: /docker/tickets
     schedule:

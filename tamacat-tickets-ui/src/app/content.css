@@ -1,0 +1,281 @@
+/* Styles of contents the components do not cover: formatted texts, diffs, the issues' menu, row colors. */
+/* text shown as written (project descriptions until text formatting arrives, T-109) */
+.ttkt-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* changes in an issue's history */
+.ttkt-details {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* formatted texts (T-109): Redmine's markup, sanitized on the server */
+.ttkt-wiki { overflow-wrap: anywhere; line-height: 1.5; }
+.ttkt-wiki > :first-child { margin-top: 0; }
+.ttkt-wiki > :last-child { margin-bottom: 0; }
+.ttkt-wiki table { border-collapse: collapse; margin: 0.5rem 0; }
+.ttkt-wiki th, .ttkt-wiki td { border: 1px solid rgba(127, 127, 127, 0.45); padding: 0.25rem 0.5rem; }
+.ttkt-wiki pre { background: rgba(127, 127, 127, 0.15); padding: 0.75rem; overflow-x: auto; border-radius: 4px; }
+.ttkt-wiki code { font-family: monospace; font-size: 0.9em; }
+.ttkt-wiki blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid rgba(127, 127, 127, 0.45); opacity: 0.85; }
+.ttkt-wiki img { max-width: 100%; }
+.ttkt-wiki ul.contains-task-list { list-style: none; padding-left: 1.25rem; }
+.ttkt-wiki .markdown-alert { border-left: 4px solid var(--accent); padding: 0.25rem 0.75rem; margin: 0.5rem 0; }
+.ttkt-wiki .markdown-alert-warning, .ttkt-wiki .markdown-alert-caution { border-left-color: var(--bad); }
+.ttkt-wiki .markdown-alert-tip { border-left-color: var(--ok); }
+.ttkt-wiki .markdown-alert-title { font-weight: bold; margin: 0.25rem 0; }
+.ttkt-wiki a.wiki-anchor { visibility: hidden; margin-left: 0.25rem; text-decoration: none; }
+.ttkt-wiki h1:hover a.wiki-anchor, .ttkt-wiki h2:hover a.wiki-anchor, .ttkt-wiki h3:hover a.wiki-anchor,
+.ttkt-wiki h4:hover a.wiki-anchor, .ttkt-wiki h5:hover a.wiki-anchor, .ttkt-wiki h6:hover a.wiki-anchor { visibility: visible; }
+.ttkt-wiki a.issue.closed { text-decoration: line-through; }
+.ttkt-wiki a.wiki-page.new { color: var(--bad); }
+
+/* wiki diff (Redmine's diff_in / diff_out) */
+.ttkt-wiki-diff {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: monospace;
+  line-height: 1.6;
+}
+.ttkt-wiki-diff .diff_in {
+  background: rgba(46, 160, 67, 0.25);
+}
+.ttkt-wiki-diff .diff_out {
+  background: rgba(248, 81, 73, 0.25);
+  text-decoration: line-through;
+}
+
+/* wiki macros (T-202) */
+.ttkt-wiki ul.toc {
+  list-style: none;
+  padding: 8px 16px;
+  margin: 0 0 1em;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 8px;
+  display: inline-block;
+  min-width: 200px;
+}
+.ttkt-wiki ul.toc ul {
+  list-style: none;
+  padding-left: 16px;
+}
+.ttkt-wiki ul.toc.right {
+  float: right;
+  margin-left: 16px;
+}
+.ttkt-wiki ul.toc.left {
+  float: left;
+  margin-right: 16px;
+}
+.ttkt-wiki .flash.error {
+  border: 1px solid rgba(248, 81, 73, 0.6);
+  background: rgba(248, 81, 73, 0.12);
+  border-radius: 8px;
+  padding: 6px 12px;
+  margin: 0.5em 0;
+}
+.ttkt-wiki a.collapsible {
+  cursor: pointer;
+}
+.ttkt-wiki a.collapsible.icon-collapsed .icon-label::before {
+  content: '\25B8\00A0';
+}
+.ttkt-wiki a.collapsible.icon-expanded .icon-label::before {
+  content: '\25BE\00A0';
+}
+.ttkt-wiki a.thumbnail img {
+  max-width: 200px;
+  max-height: 200px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+/* the roadmap: closed issues, then the done ratio of the open ones (Redmine's progress_bar) */
+.ttkt-progress {
+  display: flex;
+  flex: none;
+  height: 12px;
+  width: 320px;
+  max-width: 100%;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(128, 128, 128, 0.12);
+}
+.ttkt-progress .closed {
+  background: #2e7d32;
+}
+.ttkt-progress .done {
+  background: #9ccc65;
+}
+.ttkt-issue-closed {
+  text-decoration: line-through;
+}
+
+/* the issues' right-click menu (T-206): Redmine's context menu, submenus on hover */
+.ttkt-cm {
+  position: fixed;
+  z-index: 2000;
+  min-width: 200px;
+  font-size: 14px;
+}
+.ttkt-cm ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+.ttkt-cm li {
+  position: relative;
+}
+.ttkt-cm .ttkt-cm-item {
+  border-radius: 0;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ttkt-cm .ttkt-cm-item:hover,
+.ttkt-cm li.ttkt-cm-folder:hover > .ttkt-cm-item {
+  background: rgba(127, 127, 127, 0.18);
+}
+.ttkt-cm .ttkt-cm-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ttkt-cm .ttkt-cm-checked::before {
+  content: "\2713\00a0";
+  margin-left: -1em;
+}
+.ttkt-cm li.ttkt-cm-folder > .ttkt-cm-item::after {
+  content: "\203a";
+  float: right;
+  margin-left: 1em;
+}
+.ttkt-cm li > ul {
+  display: none;
+  position: absolute;
+  left: 100%;
+  top: -4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.ttkt-cm li.ttkt-cm-folder:is(:hover, :focus-within) > ul {
+  display: block;
+}
+/* activity and search (T-207) */
+.ttkt-events { display: flex; flex-direction: column; gap: 10px; }
+.ttkt-event-grouped { margin-left: 24px; }
+.ttkt-event-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.ttkt-event-body { margin-left: 18px; font-size: 0.92em; overflow-wrap: anywhere; }
+.ttkt-event-description { white-space: pre-line; }
+.ttkt-event-icon { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #8d99a8; flex: none; margin-right: 4px; }
+.ttkt-type-issue, .ttkt-type-issue-edit { background: #0972d3; }
+.ttkt-type-issue-closed { background: #037f0c; }
+.ttkt-type-issue-note { background: #8d6605; }
+.ttkt-type-wiki-page { background: #7d3dd3; }
+.ttkt-type-time-entry { background: #d45b07; }
+.ttkt-type-attachment, .ttkt-type-project { background: #5f6b7a; }
+.ttkt-highlight { padding: 0 2px; border-radius: 2px; color: #000716; }
+.ttkt-token-0 { background: #faee8a; }
+.ttkt-token-1 { background: #a0e8a0; }
+.ttkt-token-2 { background: #a7d2fb; }
+.ttkt-token-3 { background: #f8b9b9; }
+
+/* thumbnails of image attachments (T-211, Redmine's div.thumbnails) */
+.ttkt-thumbnails { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ttkt-thumbnail a { display: inline-block; padding: 2px; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 4px; line-height: 0; }
+.ttkt-thumbnail img { display: block; }
+
+/* the preview page of an attachment (T-211) */
+.ttkt-filecontent { overflow: auto; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 4px; }
+.ttkt-filecontent table { border-collapse: collapse; width: 100%; font-family: Monaco, Menlo, Consolas, "Courier New", monospace; font-size: 12px; }
+.ttkt-filecontent th.line-num { width: 1%; padding: 0 8px; text-align: right; color: #7d8998; background: rgba(127, 127, 127, 0.12); border-right: 1px solid rgba(127, 127, 127, 0.4); font-weight: normal; user-select: none; vertical-align: top; }
+.ttkt-filecontent th.line-num a { color: inherit; text-decoration: none; }
+.ttkt-filecontent td.line-code { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.ttkt-filecontent tr:target td, .ttkt-filecontent tr:target th { background: rgba(255, 200, 0, 0.25); }
+.ttkt-filecontent td.diff_in { background: rgba(255, 60, 60, 0.18); }
+.ttkt-filecontent td.diff_out { background: rgba(40, 200, 40, 0.18); }
+.ttkt-filecontent th.diff_in, .ttkt-filecontent th.diff_out { background: rgba(127, 127, 127, 0.12); }
+.ttkt-filecontent tr.hunk td { background: rgba(80, 140, 230, 0.15); color: #7d8998; }
+.ttkt-filecontent-image { max-width: 100%; height: auto; }
+.ttkt-filecontent-media { max-width: 100%; }
+.ttkt-filecontent-pdf { width: 100%; height: 80vh; border: 1px solid rgba(127, 127, 127, 0.4); }
+
+/* the matrices of the administration pages (T-301): workflows, permissions */
+.ttkt-matrix { border-collapse: collapse; font-size: 14px; }
+.ttkt-matrix th, .ttkt-matrix td { border: 1px solid rgba(127, 127, 127, 0.35); padding: 4px 8px; }
+.ttkt-matrix thead th { background: rgba(127, 127, 127, 0.1); font-weight: bold; white-space: nowrap; }
+.ttkt-matrix th.ttkt-matrix-group { text-align: left; background: rgba(127, 127, 127, 0.18); }
+.ttkt-matrix td.ttkt-matrix-cell { text-align: center; }
+.ttkt-matrix td.ttkt-matrix-cell > * { display: inline-block; }
+
+/*
+ * The issue list's rows (display setting "rowColors"): the marker in the # cell names the row's colors;
+ * a stripe at the left edge and a light tint over the row. Translucent, so that they suit light and dark.
+ */
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-highest) { --ttkt-row-bg: rgba(220, 38, 38, 0.11); --ttkt-row-edge: #dc2626; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-high) { --ttkt-row-bg: rgba(245, 158, 11, 0.13); --ttkt-row-edge: #f59e0b; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-low) { --ttkt-row-bg: rgba(59, 130, 246, 0.06); --ttkt-row-edge: #93c5fd; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-lowest) { --ttkt-row-bg: rgba(59, 130, 246, 0.09); --ttkt-row-edge: #60a5fa; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-closed) { --ttkt-row-bg: rgba(127, 127, 127, 0.10); --ttkt-row-edge: #9ca3af; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row):not(.chosen) > :is(td, th) {
+  background-image: linear-gradient(var(--ttkt-row-bg, transparent), var(--ttkt-row-bg, transparent));
+}
+html[data-ttkt-rows="on"] tr:has(.ttkt-row) > td:first-child {
+  box-shadow: inset 4px 0 0 var(--ttkt-row-edge, transparent);
+}
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-closed) > :is(td, th) > * { opacity: 0.6; }
+html[data-ttkt-rows="on"] tr:has(.ttkt-row-closed) > td:first-child > * { opacity: 1; }
+html[data-ttkt-rows="on"] .ttkt-overdue { color: var(--bad); font-weight: bold; }
+
+
+/* the content of a card that is no Section */
+.ttkt-pad { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; }
+
+/* a card with two columns */
+.ttkt-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 24px; padding: 12px 16px; }
+
+/* a link that looks like a button without a frame */
+a.button.ghost:not(:hover) { border-color: transparent; background: transparent; }
+
+/* a card with a table up to its edges */
+.ttkt-list { overflow: hidden; }
+
+/* a page with a column at its side */
+.ttkt-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 1000px) {
+  .ttkt-side { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* what happened to a file in a revision (T-607) */
+.ttkt-change-A { color: var(--ok); }
+.ttkt-change-M { color: var(--info); }
+.ttkt-change-C { color: var(--accent); }
+.ttkt-change-R { color: var(--warn); }
+.ttkt-change-D { color: var(--bad); }
+
+/* a wide table in a card; its heading stays in sight */
+.ttkt-scroll { max-height: 75vh; overflow: auto; }
+.ttkt-scroll .ttkt-matrix thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); }
+
+/* many tabs on a narrow page: they scroll, the page does not */
+.tabs[role='tablist'] { overflow-x: auto; }
+.tabs[role='tablist'] > button { flex: none; white-space: nowrap; }

@@ -27,7 +27,7 @@
 | # | 内容 | 日付 |
 |---|---|---|
 | D-01 | 互換対象は Redmine 7.0.3（検証環境で確認）。Redmine のテーブルには DDL を実行しない | 2026-11-27 |
-| D-02 | 技術スタックは tamacat-monitor と同じ（Java 25、tamacat-httpd 1.7 + secure-embed、tamacat-logging、tamacat-dao 改良版、JSP + Cloudscape）。Spring は使わない | 2026-11-27 |
+| D-02 | 技術スタックは tamacat-monitor と同じ（Java 25、tamacat-httpd 1.7 + secure-embed、tamacat-logging、tamacat-dao 改良版、JSP + Svelte（tamacat-svelte-ui。2026-12-19 に Cloudscape / React から移行））。Spring は使わない | 2026-11-27 |
 | D-03 | DB は MySQL 8.4 互換、ローカル開発・テストは H2（MySQL モード） | 2026-11-27 |
 | D-04 | 添付ファイルは `AttachmentStorage` SPI（ServiceLoader）で local / S3 互換を切り替える | 2026-11-27 |
 | D-05 | 主要機能から段階的に実装する（ROADMAP.md の P0〜P4） | 2026-11-27 |

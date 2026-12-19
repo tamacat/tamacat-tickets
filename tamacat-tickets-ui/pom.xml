@@ -12,7 +12,7 @@
   <artifactId>tamacat-tickets-ui</artifactId>
   <packaging>pom</packaging>
   <name>tamacat-tickets-ui</name>
-  <description>Cloudscape (React) page bundles built with esbuild into dist/static, packaged by tamacat-tickets-web.</description>
+  <description>Svelte page bundles built with esbuild into dist/static, packaged by tamacat-tickets-web.</description>
 
   <properties>
     <!-- mvn -Dskip.ui : skip npm (uses the existing dist/) -->
