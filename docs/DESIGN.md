@@ -112,12 +112,14 @@ tamacat-monitor の構成を踏襲する。
 | `tamacat-tickets-storage-s3` | S3 互換実装（SigV4 自前） | 新規。別 JAR で、使わない環境には入れない |
 | `tamacat-tickets-ui` | Cloudscape React バンドル | `tamacat-monitor-ui`（DataTable、テーマ切替、パンくず、i18n） |
 | `tamacat-tickets-web` | Servlet / JSP / Filter / JSON API / REST API。WAR を生成 | `tamacat-monitor-admin`（Filter 群、ApiServlet 基盤、ログイン・MFA・パスキー API） |
+| `tamacat-tickets-httpd` | tamacat-httpd の `TomcatHandler` の拡張（クエリのエンコード）。`/app/conf` に置き、WAR には入れない | 新規 |
 | `tamacat-tickets-compat-test` | Redmine 7.0.3 コンテナとの正解比較テスト（4 章） | tamacat-monitor の `GoldenMaster` の考え方 |
 | `docker/` | アプリのイメージ、MySQL、検証用 Redmine 7.0.3 の compose | `tamacat-monitor/docker` |
 
 - core / format / storage は Servlet API にも Tomcat にも依存しない。web も Jakarta 標準 API（`provided`）だけを使う。
 - tamacat-secure-embed の Tomcat はコンテナ管理セキュリティが無いため、`<security-constraint>` は書かず、認証・認可は Filter で行う（tamacat-monitor と同じ）。
 - tamacat-httpd の `TomcatHandler` は既定で GET / HEAD / POST / OPTIONS だけを通す。REST API の PUT / DELETE のため `allowMethods` を広げる。
+- エンコードしていない `[ ]` や `|` を含むクエリ（`?f[]=status_id`、`?tracker_id=1|2`）は、tamacat-httpd 1.7 が 404（`java.net.URI` の解析）、`[ ]` は Tomcat が 400 で拒否し、`components.xml` では変えられない。`tamacat-tickets-httpd` の `QueryEncodingTomcatHandler` が、クエリの `` " < > [ \ ] ^ ` { | } ``（Tomcat の `relaxedQueryChars` で許せる文字と同じ）だけを `%xx` にしてから渡す。パスと不正な `%` は変えず、従来どおり拒否する。
 - 公開ポートと待ち受けポートをそろえる（tamacat-httpd 1.7 の Host ヘッダ書き換えの制約。tamacat-monitor ISSUES Q-07）。
 - Web 基盤（T-008）の Filter の順序：セキュリティヘッダ → CSRF → 参照専用（状態を変える要求を 503 `error.readOnly`。サインイン・サインアウト・言語の変更はセッションしか変えないので通す）→ 認証（`users` を要求ごとに読み直す。Redmine でロックされたユーザーはすぐにサインアウト。`must_change_passwd` ならパスワード変更画面だけ）→ 言語（セッションで選んだ言語 → `users.language` → Accept-Language → 英語）。
 - 画面はページごとの Cloudscape バンドルを JSP のシェル（`page.jsp`）が読み込む。データは JSON API から取り、シェルは起動用 JSON（ユーザー、CSRF トークン、言語、参照専用か、メッセージ）だけを `<script type="application/json">` で渡す（インラインスクリプトなし、CSP `script-src 'self'`）。画面の文言は自前で書き、Redmine の翻訳ファイルは使わない（1.4）。

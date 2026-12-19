@@ -1,4 +1,5 @@
 # The image needs only the configuration and the WAR (node_modules and sources stay out of the context)
 *
 !docker/tickets/conf/**
+!tamacat-tickets-httpd/target/classes/**
 !tamacat-tickets-web/target/tickets.war

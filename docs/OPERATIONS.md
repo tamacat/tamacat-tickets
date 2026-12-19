@@ -109,6 +109,7 @@ Redmine を止めずに、tamacat-tickets を同じ DB で並べて動かす。�
    - パスを分ける場合は、Redmine の URL を tamacat-tickets にリダイレクトする（`/issues/123` → `/tickets/issues/123`）。
    - 管理画面の設定「ホスト名とパス」を新しい URL にする（通知メールのリンクに使われる）。
    - リバースプロキシの公開ポートと tamacat-httpd の待ち受けポートは同じ番号にする（README.md「動かす」）。
+   - tamacat-httpd を自分で構成する場合は、`tamacat-tickets-httpd` のクラスをクラスパス（`conf/`）に置き、`components.xml` の `TomcatHandler` のクラスを `org.tamacat.tickets.httpd.QueryEncodingTomcatHandler` にする（`docker/tickets/` の例を参照）。しないと、Redmine で使えた `?f[]=status_id` や `?tracker_id=1|2` のような URL が 400 / 404 になる。
 4. HTTPS で公開する。`TTKT_SESSION_COOKIE_SECURE` は既定（`true`）のままにする。
 5. 管理画面の「情報」と「監査ログ」で、サインインとメール送信が動いていることを確かめる。
 

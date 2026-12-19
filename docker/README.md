@@ -12,6 +12,7 @@
 
 - httpd はコンテナ内で **8080** を待ち受け、内部の Tomcat は 127.0.0.1:8081。
 - JSON API が PUT / DELETE を使うため、`conf/tomcat/components.xml` で TomcatHandler の `allowMethods` を広げている。
+- `TomcatHandler` は `tamacat-tickets-httpd` のクラス（`?f[]=status_id` のようなエンコードしていないクエリも受け付ける）。イメージでは `/app/conf` に入る。リポジトリの `components.xml` を素の tamacat-httpd のイメージにマウントするときは、`tamacat-tickets-httpd/target/classes/org` も `/app/conf/org` にマウントする（ないと `/tickets/` が動かない）。
 - **公開ポートも 8080 にそろえる**（`-p 8080:8080`）。tamacat-httpd 1.7 は、外から見たポートと待ち受けポートが違うと Host ヘッダを壊し、Tomcat が 400 を返す。別の番号で公開するときは `server.properties` の `Port` も同じ番号にしたファイルを `/app/conf/server.properties` にマウントする。
 - ビルドの文脈はリポジトリのルート。`.dockerignore` で設定と WAR 以外を除いている（`node_modules` を送らない）。
 

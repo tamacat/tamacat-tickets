@@ -15,6 +15,7 @@ Redmine 7.0 とデータ互換のある課題管理 Web アプリケーション
 | [tamacat-tickets-dao](tamacat-tickets-dao/README.md) | bind 専用 SQL、方言（MySQL / H2 / PostgreSQL）、トランザクション、コネクションプール |
 | tamacat-tickets-ui | Cloudscape（React）の画面バンドル（esbuild。ビルド時だけ npm を使う） |
 | tamacat-tickets-web | Servlet / JSP / Filter / JSON API。`tickets.war` を作る |
+| tamacat-tickets-httpd | tamacat-httpd の `TomcatHandler` の拡張。`?f[]=status_id`、`?tracker_id=1\|2` のようにエンコードしていないクエリを Redmine と同じく受け付ける。WAR ではなく tamacat-httpd のクラスパス（`/app/conf`）に置く |
 | tamacat-tickets-compat-test | Redmine 7.0.3 との正解比較テスト（同じ操作で同じ行が変わるか）。検証環境があるときだけ動く |
 | tamacat-tickets-core | 設定（`AppConfig`）、DB 接続の生成（`DatabaseFactory`）、新規 DB の作成（`DatabaseInitializer`）、スキーマ検査（`SchemaCheck` / `RedmineDatabase`）、拡張テーブルのマイグレーション（`Migrator`）、Redmine の YAML の読み書き（`RubyYaml`） |
 

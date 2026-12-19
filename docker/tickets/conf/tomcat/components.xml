@@ -15,8 +15,12 @@
     </property>
   </bean>
 
-  <!-- Embedded Tomcat, reachable only from tamacat-httpd in the same process (127.0.0.1:8081) -->
-  <bean id="TomcatHandler" class="org.tamacat.httpd.tomcat.TomcatHandler">
+  <!--
+    Embedded Tomcat, reachable only from tamacat-httpd in the same process (127.0.0.1:8081).
+    The class (tamacat-tickets-httpd, copied to /app/conf) is org.tamacat.httpd.tomcat.TomcatHandler that also
+    accepts the queries Redmine accepts: ?f[]=status_id, ?tracker_id=1|2
+  -->
+  <bean id="TomcatHandler" class="org.tamacat.tickets.httpd.QueryEncodingTomcatHandler">
     <property name="httpFilter">
       <ref bean="AccessLogFilter" />
     </property>
