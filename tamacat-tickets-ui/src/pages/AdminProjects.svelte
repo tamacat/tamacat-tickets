@@ -2,7 +2,8 @@
   import Badge from '@tamacat/svelte-ui/Badge.svelte';
 
   import { api } from '../lib/api';
-  import { boot, t, url } from '../lib/boot';
+  import { t, url } from '../lib/boot';
+  import { dayText } from '../lib/dates';
   import { projectPath } from '../lib/projects';
   import { act, writable } from '../app/admin.ts';
   import AdminShell from '../app/AdminShell.svelte';
@@ -73,7 +74,7 @@
       { id: 'name', header: t('field.name'), cell: nameCell, rowHeader: true },
       { id: 'identifier', header: t('field.identifier'), text: (p) => p.identifier },
       { id: 'public', header: t('field.public'), text: (p) => t(p.isPublic ? 'common.yes' : 'common.no') },
-      { id: 'created', header: t('field.createdOn'), text: (p) => (p.createdOn ? new Date(p.createdOn).toLocaleDateString(boot.locale) : ''), nowrap: true },
+      { id: 'created', header: t('field.createdOn'), text: (p) => dayText(p.createdOn), nowrap: true },
       { id: 'status', header: t('field.status'), cell: statusCell },
       { id: 'actions', header: '', cell: actionsCell, nowrap: true, end: true },
     ]} />

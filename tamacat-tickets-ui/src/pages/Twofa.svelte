@@ -8,6 +8,7 @@
 
   import { api, errorText, fieldError, setCsrfToken } from '../lib/api';
   import { boot, t, url } from '../lib/boot';
+  import { timestampText } from '../lib/dates';
   import { flash } from '../app/flash.svelte.ts';
   import { focus, formError } from '../app/form.ts';
   import Shell from '../app/Shell.svelte';
@@ -178,7 +179,7 @@
 
     {#if codes}
       <Section title={t('twofa.backupCodes')} help={t('twofa.backupCodesHint')}>
-        {#if codes.previous}<Alert tone="warn">{t('twofa.backupCodesReplaced', { time: new Date(codes.previous).toLocaleString(boot.locale) })}</Alert>{/if}
+        {#if codes.previous}<Alert tone="warn">{t('twofa.backupCodesReplaced', { time: timestampText(codes.previous) })}</Alert>{/if}
         <div>{#each codes.codes as c (c)}<div><code>{grouped(c)}</code></div>{/each}</div>
       </Section>
     {/if}

@@ -1,4 +1,5 @@
-import { boot, t } from './boot';
+import { t } from './boot';
+import { timestampText } from './dates';
 
 export interface Ref {
   id: number;
@@ -35,7 +36,7 @@ export function issuePath(id: number): string {
 
 /** A date-time in the browser's zone and the page's language. */
 export function formatTime(s: string | null): string {
-  return s ? new Date(s).toLocaleString(boot.locale) : '';
+  return timestampText(s);
 }
 
 /** Hours already formatted by the server ("2:30" or "2.50"), with the unit. */

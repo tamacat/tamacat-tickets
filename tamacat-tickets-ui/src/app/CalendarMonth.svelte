@@ -34,7 +34,8 @@
 </script>
 
 <script lang="ts">
-  import { boot, t, url } from '../lib/boot';
+  import { t, url } from '../lib/boot';
+  import { dayText } from '../lib/dates';
   import { issuePath } from '../lib/issues';
   import { addDays, cwday, cweek, dayName, formatDate, iso, parse, shortDayName } from './days.ts';
 
@@ -74,7 +75,7 @@
     `${i.tracker} #${i.id}: ${i.subject}`,
     '',
     `${t('field.project')}: ${i.project.name}`,
-    `${t('field.status')}: ${i.status}${i.closed && i.closedOn ? ` (${new Date(i.closedOn).toLocaleDateString(boot.locale)})` : ''}`,
+    `${t('field.status')}: ${i.status}${i.closed && i.closedOn ? ` (${dayText(i.closedOn)})` : ''}`,
     `${t('field.startDate')}: ${formatDate(i.startDate)}`,
     `${t('field.dueDate')}: ${formatDate(i.dueDate)}`,
     `${t('field.assignedTo')}: ${i.assignedTo ?? ''}`,

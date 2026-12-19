@@ -3,7 +3,8 @@
   import Tabs from '@tamacat/svelte-ui/Tabs.svelte';
 
   import { api, errorText } from '../lib/api';
-  import { boot, t, url } from '../lib/boot';
+  import { t, url } from '../lib/boot';
+  import { dayText } from '../lib/dates';
   import type { ProjectRef } from '../app/crumbs.ts';
   import { flash } from '../app/flash.svelte.ts';
   import Shell from '../app/Shell.svelte';
@@ -32,7 +33,7 @@
   const days = $derived.by(() => {
     const map = new Map<string, PageRow[]>();
     for (const x of [...pages].sort((a, b) => (b.updatedOn ?? '').localeCompare(a.updatedOn ?? ''))) {
-      const day = x.updatedOn ? new Date(x.updatedOn).toLocaleDateString(boot.locale) : '-';
+      const day = dayText(x.updatedOn) || '-';
       map.set(day, [...(map.get(day) ?? []), x]);
     }
     return [...map];
